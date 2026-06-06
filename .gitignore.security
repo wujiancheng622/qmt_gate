@@ -1,0 +1,128 @@
+# .gitignore.security - 额外的安全检查规则
+# 这个文件包含了额外的敏感文件模式，用于防止意外提交敏感信息
+# 将此文件内容追加到主 .gitignore 文件中
+
+# 敏感文件模式（使用正则表达式）
+# ===========================
+
+# 包含账户ID、密码、API Key的文件
+*account_id*
+*accountId*
+*account-id*
+*_id.*
+*user_id*
+*userID*
+*api_key*
+*apiKey*
+*api-key*
+*access_key*
+*accessKey*
+*secret_key*
+*secretKey*
+*private_key*
+*privateKey*
+
+# 包含真实账户信息的文件
+*8884542315*
+*8888*
+account.*
+accounts.*
+real_account.*
+live_account.*
+production_account.*
+
+# 包含服务器和数据库连接的文件
+*host.*
+*port.*
+*server.*
+*database.*
+*connection.*
+*connect.*
+*endpoint.*
+
+# 包含认证信息的文件
+*auth.*
+*login.*
+*password.*
+*passwd.*
+*pwd.*
+*token.*
+*credential.*
+*cert.*
+certificate.*
+
+# QMT特定模式
+*qmt_config*
+*qmt_account*
+*qmt_login*
+*qmt_userdata*
+*trading_config*
+*broker_config*
+*account_config*
+
+# Windows特定路径
+C:/国金证券*
+C:\\国金证券*
+C:/QMT*
+C:\\QMT*
+*/QMTUserData*
+*/userdata_mini*
+
+# 文件内容模式（这些文件名可能包含敏感信息）
+config.py
+config_local.py
+settings.py
+settings_local.py
+auth.py
+login.py
+account.py
+database.py
+db.py
+secrets.py
+keys.py
+
+# 备份和临时文件
+*.bak
+*.backup
+*.old
+*.orig
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# 日志文件（可能包含敏感信息）
+*.log
+log.*
+logs.*
+debug.*
+error.*
+
+# 数据文件（可能包含真实交易数据）
+*.csv
+*.xlsx
+*.xls
+*.parquet
+*.h5
+*.hdf5
+*.pkl
+*.pickle
+*.json
+*.db
+*.sqlite
+*.sqlite3
+
+# 压缩文件（可能包含敏感数据）
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+
+# 重要提示：
+# 1. 提交代码前，请运行：git check-ignore --verbose <文件名> 来确认文件被忽略
+# 2. 使用 git status --ignored 查看所有被忽略的文件
+# 3. 如必须提交某些被忽略的文件，使用：git add -f <文件名>
+# 4. 定期检查 git log --name-status 确认没有意外提交敏感文件

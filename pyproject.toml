@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qmt-data-bridge"
+version = "2.1.0"
+description = "QMT数据桥接客户端 - 用于连接QMT Bridge服务的Python SDK，支持交易、行情数据获取"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Quant Team", email = "quant@example.com"}]
+requires-python = ">=3.11"
+keywords = ["qmt", "trading", "bridge", "api", "fintech", "sdk", "client"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+
+# ============ 核心依赖 (SDK 客户端) ============
+dependencies = [
+    "aiohttp>=3.8.0",
+    "pydantic>=2.0.0",
+]
+
+# ============ 可选依赖 (服务端) ============
+[project.optional-dependencies]
+server = [
+    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.23.0",
+    "python-multipart>=0.0.6",
+    "websockets>=11.0",
+    "requests>=2.31.0",
+    "httpx>=0.24.1",
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    "python-dotenv>=1.0.0",
+    "loguru>=0.7.0",
+    "pyarrow>=14.0.0",
+    "fastparquet>=2024.2.0",
+]
+
+[project.scripts]
+qmt-bridge = "qmt_bridge.main:start"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["qmt_bridge*"]
+namespaces = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra -q"
+testpaths = [
+    "tests",
+]

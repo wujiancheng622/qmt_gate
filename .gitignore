@@ -1,0 +1,357 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+test_venv/
+
+# Environment variables file (contains sensitive data)
+.env
+.env.local
+.env.local.*
+.env.prod
+.env.dev
+
+# Allow .env.example (configuration template)
+!.env.example
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Cache and optimization files
+.pytest_cache/
+.mypy_cache/
+.numba_cache/
+.jupyter_cache/
+.matplotlib/
+cache/
+*.cache
+
+# Logs
+*.log
+logs/
+
+# Raw data files (EXCLUDE THESE FROM REPOSITORY)
+# raw/ directory is removed
+*.parquet
+*.csv
+*.h5
+*.hdf5
+*.feather
+*.pkl
+*.pickle
+*.mat
+*.bin
+*.fmp
+*.qmt
+*.vnpy
+
+# Data directories
+data/
+dataset/
+datasets/
+market_data/
+historical_data/
+tick_data/
+raw_data/
+processed_data/
+sample_data/
+test_data/
+
+# Output and results directories
+output/
+outputs/
+results/
+backtest_results/
+backtest_output/
+reports/
+generated_reports/
+analysis_results/
+
+# Model files
+models/
+model_outputs/
+saved_models/
+model_checkpoints/
+*.model
+*.joblib
+*.onnx
+*.pt
+*.pth
+
+# Temporary and working files
+temp/
+tmp/
+temporary/
+working/
+analysis_temp/
+temp_analysis/
+*.tmp
+*.temp
+*.bak
+*.backup
+
+# Large archives
+*.zip
+*.tar.gz
+*.rar
+*.7z
+
+# Development databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Local configuration
+config.local.yaml
+config.local.json
+*.local
+
+# Claude specific
+.claude/
+.claude-*
+
+# Memory bank and context files
+memory-bank/
+*.context.md
+activeContext.md
+
+# System files that should never be in git
+.bash_history
+.zsh_history
+.python_history
+
+# Backup files
+*.backup
+*.zip
+*.tar.gz
+*.rar
+*.7z
+
+# QMT Trading System Specific Files
+# ==============================
+
+# QMT userdata and account data
+userdata/
+userdata_mini/
+QMTUserData/
+*/userdata/
+*/userdata_mini/
+
+# QMT trading logs and records
+trading_logs/
+trade_records/
+order_logs/
+transaction_records/
+position_records/
+
+# QMT account and authentication files
+*.account
+*.auth
+*.token
+*.key
+*.cert
+*.pem
+*.p12
+*.pfx
+
+# QMT strategy and custom indicators (may contain alpha strategies)
+strategies/
+indicators/
+custom_strategy/
+alpha_strategies/
+trading_strategies/
+
+# QMT configuration files with sensitive data
+config_local.*
+local_config.*
+account_config.*
+trading_config.*
+broker_config.*
+login_info.*
+
+# Financial and Trading Data
+# =========================
+
+# Trading data files
+*.trade
+*.order
+*.position
+*.portfolio
+*.holdings
+*.balance
+*.equity
+*.pnl
+*.profit
+*.loss
+
+# Market data downloads
+downloaded_data/
+market_download/
+data_download/
+cache_data/
+*.md5
+*.sha256
+
+# Trading analysis and reports
+trading_analysis/
+performance_reports/
+trade_analysis/
+risk_reports/
+audit_reports/
+
+# Security and Privacy
+# ===================
+
+# Passwords and secrets
+passwords.*
+secrets.*
+credentials.*
+api_keys.*
+private_keys.*
+secret_keys.*
+
+# Session and token files
+*.session
+*.cookie
+*.token
+*.jwt
+
+# Encrypted files (may contain sensitive data)
+*.encrypted
+*.secure
+*.protected
+
+# Personal and Private Information
+# ===============================
+
+# Personal information
+personal_info/
+private_data/
+contact_info/
+user_info/
+
+# Development and Debug
+# =====================
+
+# Debug logs and crash dumps
+debug.log
+error.log
+crash.log
+*.dump
+*.dmp
+stacktrace.*
+
+# Test data with real market info
+test_data_live/
+production_test/
+integration_test_data/
+
+# Monitoring and Analytics
+# ========================
+
+# Monitoring data with sensitive metrics
+monitoring/
+metrics/
+analytics/
+performance_data/
+
+# User tracking and analytics
+user_tracking/
+analytics_data/
+usage_stats/
+
+# Cloud and Remote Service Configs
+# ================================
+
+# Cloud service configuration
+aws_config.json
+azure_config.json
+gcp_config.json
+cloud_config.json
+
+# Database connection strings
+database_config.*
+db_connections.*
+connection_strings.*
+
+# API endpoints and credentials
+api_endpoints.*
+service_config.*
+remote_config.*
+
+# Additional safety for common mistakes
+# =====================================
+
+# Files containing common sensitive keywords
+*password*
+*secret*
+*private*
+*confidential*
+*internal*
+*proprietary*
+
+# Common configuration files that might contain secrets
+settings.ini
+settings.cfg
+config.ini
+private.json
+secrets.yaml
+credentials.yml
+
+# Documentation with sensitive data
+*_internal.*
+*_private.*
+*_confidential.*
+*_draft.*
+
+# Serena and AI assistant specific
+.serena/
+
+# Local development and testing scripts
+scripts/debug/
+scripts/security/
+
+# Temporary test files
+test_*.py
+test_*.sh
+*_test.py
+*_test.sh
+
+# Version and release files that should be managed separately
+VERSION
+DEPLOYMENT_GUIDE.md
+MIGRATION_*.md
+FIXES_AND_IMPROVEMENTS.md
+API_TEST_*.md
+PROJECT_*.md
+
+# Local verification scripts
+verify_*.sh
