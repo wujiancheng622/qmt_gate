@@ -57,6 +57,11 @@
 - **[安全指南](./docs/security/guidelines.md)**: 安全最佳实践
 - **[安全审计报告](./docs/security/audit_report.md)**: 安全审计结果
 
+### 中文学习文档
+- **[系统总览](./docs/guides/system_overview_zh.md)**: 解释 QMT-bridge 在整个 ETF 系统里的定位、分层和边界
+- **[数据流与运行机制详解](./docs/guides/data_flow_and_operations_zh.md)**: 解释请求从 SDK 到 FastAPI 再到 xtquant 的完整调用链
+- **[源码阅读地图](./docs/guides/code_reading_guide_zh.md)**: 按文件和职责梳理源码阅读顺序，适合第一次系统学习
+
 ---
 
 ## 📂 项目结构

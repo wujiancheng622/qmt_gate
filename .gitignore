@@ -25,6 +25,7 @@ test_venv/
 .env.local.*
 .env.prod
 .env.dev
+xtquant_250516/
 
 # Allow .env.example (configuration template)
 !.env.example

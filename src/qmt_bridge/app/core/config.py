@@ -1,8 +1,33 @@
+"""QMT Bridge 配置中心。
+
+这个模块集中管理服务端运行所需的全部环境变量，并在导入阶段完成：
+
+1. 读取环境变量
+2. 进行默认值填充
+3. 做基础合法性校验
+4. 初始化日志系统
+
+这样其他模块只需要 `from ..core.config import settings`，
+就可以拿到一份已经完成校验和初始化的配置对象。
+"""
+
 import json
 import logging
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+# 加载 .env 文件（如果存在）
+try:
+    from dotenv import load_dotenv
+    # 从当前文件位置向上查找 .env
+    _env_file = Path(__file__).parent.parent.parent.parent.parent / ".env"
+    if _env_file.exists():
+        load_dotenv(_env_file)
+        logging.info(f"Loaded .env from: {_env_file}")
+except ImportError:
+    pass  # python-dotenv 未安装，忽略
 
 # 配置日志
 logging.basicConfig(
@@ -12,6 +37,8 @@ logging.basicConfig(
 
 
 class _JsonLogFormatter(logging.Formatter):
+    """把日志格式化成 JSON 字符串，便于文件落盘和机器分析。"""
+
     def format(self, record: logging.LogRecord) -> str:
         payload = {
             "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
@@ -24,8 +51,16 @@ class _JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 class Settings:
-    """QMT Bridge 服务配置
-    
+    """QMT Bridge 服务配置。
+
+    这个类不是单纯的“字段容器”，它还承担了以下职责：
+
+    - 从环境变量读取配置
+    - 设置默认值
+    - 对关键参数做合法性检查
+    - 初始化日志落盘
+    - 在启动时打印脱敏后的核心配置
+
     环境变量说明：
     - ACCOUNT_ID: (必需) QMT交易账号
     - MINI_QMT_PATH: QMT安装路径
@@ -38,13 +73,29 @@ class Settings:
     - API_REQUEST_TIMEOUT: API请求超时（秒，默认60）
     - MAX_RETRY_ATTEMPTS: 最大重试次数（默认3）
     """
+
     def __init__(self):
         # ============ 基础配置 ============
+        # XTQUANT_PATH: xtquant 接口库所在目录（包含 xtquant 子目录的父目录）
+        # 例如: D:/src/etf/QMT-bridge/xtquant_250516
+        # 如果设置了，会自动加到 sys.path，使 import xtquant 能正常工作
+        self.XTQUANT_PATH = os.getenv("XTQUANT_PATH", "")
+        if self.XTQUANT_PATH:
+            xtquant_dir = Path(self.XTQUANT_PATH)
+            if xtquant_dir.exists() and str(xtquant_dir) not in sys.path:
+                sys.path.insert(0, str(xtquant_dir))
+                logging.info(f"Added XTQUANT_PATH to sys.path: {xtquant_dir}")
+
+        # MINI_QMT_PATH 通常指向 mini QMT 的用户数据目录。
+        # 这里给了一个常见默认值，方便在标准部署环境中直接启动。
         self.MINI_QMT_PATH = os.getenv("MINI_QMT_PATH", r"C:/国金证券QMT交易端/userdata_mini")
+
+        # MOCK_MODE=True 时，不再依赖真实 xtquant/QMT，可用于联调和测试。
         self.MOCK_MODE = str(os.getenv("MOCK_MODE", "False")).strip().lower() == "true"
         self.ACCOUNT_ID = os.getenv("ACCOUNT_ID")
         if not self.ACCOUNT_ID:
             if self.MOCK_MODE:
+                # Mock 模式允许不给真实账号，因为不会真的发起交易或查询真实账户。
                 self.ACCOUNT_ID = "MOCK"
             else:
                 raise ValueError(
@@ -53,8 +104,11 @@ class Settings:
                 )
         self.HOST = os.getenv("HOST", "0.0.0.0")
         self.PORT = int(os.getenv("PORT", "8001"))
+
+        # 交易开关是最重要的安全阀之一。
+        # 即便服务已经连上真实 QMT，只要这里是 False，下单接口也会被路由层拒绝。
         self.TRADING_ENABLED = str(os.getenv("TRADING_ENABLED", "False")).strip().lower() == "true"
-        
+
         # ============ 超时配置 ============
         # QMT连接超时（启动时连接QMT终端）
         self.QMT_CONNECT_TIMEOUT = int(os.getenv("QMT_CONNECT_TIMEOUT", "10"))
@@ -71,17 +125,18 @@ class Settings:
         self.LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
         self.LOG_DIR = os.getenv("LOG_DIR", "logs")
         self.LOG_TO_FILE = str(os.getenv("LOG_TO_FILE", "True")).strip().lower() == "true"
-        
+
         # 确保日志目录存在
         if self.LOG_TO_FILE:
             Path(self.LOG_DIR).mkdir(parents=True, exist_ok=True)
 
-            # Add JSON file handler (keep console logging format managed by uvicorn/default handlers)
+            # 文件日志采用 JSON 格式，方便后续做结构化检索或审计。
+            # 控制台日志仍然交给 uvicorn / 默认 handler 处理，避免影响终端可读性。
             file_handler = logging.FileHandler(Path(self.LOG_DIR) / "service.log", encoding="utf-8")
             file_handler.setFormatter(_JsonLogFormatter())
             root_logger = logging.getLogger()
             root_logger.addHandler(file_handler)
-        
+
         # ============ 安全配置 ============
         # 最大并发请求数（防止过载）
         self.MAX_CONCURRENT_REQUESTS = int(os.getenv("MAX_CONCURRENT_REQUESTS", "100"))
@@ -97,6 +152,8 @@ class Settings:
         self.HEALTH_CHECK_INTERVAL = int(os.getenv("HEALTH_CHECK_INTERVAL", "30"))  # 秒
 
         # ============ 配置合法性校验 ============
+        # 这里尽量在启动阶段就把明显的错误配置拦下来，
+        # 避免服务跑起来后才在运行时暴露问题。
         for name in ("QMT_CONNECT_TIMEOUT", "QMT_OPERATION_TIMEOUT", "API_REQUEST_TIMEOUT"):
             value = getattr(self, name)
             if value <= 0:
@@ -110,22 +167,26 @@ class Settings:
         
         # 配置日志级别
         logging.getLogger().setLevel(getattr(logging, self.LOG_LEVEL))
-        
+
         # 打印配置信息（隐藏敏感数据）
         if self.MASK_SENSITIVE_DATA:
             masked_account = self.ACCOUNT_ID[:4] + "***" if len(self.ACCOUNT_ID) > 4 else "***"
         else:
             masked_account = self.ACCOUNT_ID
-        
-        logging.info(f"QMT Bridge Configuration:")
-        logging.info(f"  Account: {masked_account}")
-        logging.info(f"  Mock Mode: {self.MOCK_MODE}")
-        logging.info(f"  Trading Enabled: {self.TRADING_ENABLED}")
-        logging.info(f"  Host: {self.HOST}:{self.PORT}")
-        logging.info(f"  Connect Timeout: {self.QMT_CONNECT_TIMEOUT}s")
-        logging.info(f"  Operation Timeout: {self.QMT_OPERATION_TIMEOUT}s")
-        logging.info(f"  API Timeout: {self.API_REQUEST_TIMEOUT}s")
-        logging.info(f"  Max Retries: {self.MAX_RETRY_ATTEMPTS}")
+
+        logging.info("QMT Bridge Configuration:")
+        logging.info("  Account: %s", masked_account)
+        logging.info("  Mock Mode: %s", self.MOCK_MODE)
+        logging.info("  Trading Enabled: %s", self.TRADING_ENABLED)
+        logging.info("  Host: %s:%s", self.HOST, self.PORT)
+        if self.XTQUANT_PATH:
+            logging.info("  Xtquant Path: %s", self.XTQUANT_PATH)
+        logging.info("  Connect Timeout: %ss", self.QMT_CONNECT_TIMEOUT)
+        logging.info("  Operation Timeout: %ss", self.QMT_OPERATION_TIMEOUT)
+        logging.info("  API Timeout: %ss", self.API_REQUEST_TIMEOUT)
+        logging.info("  Max Retries: %s", self.MAX_RETRY_ATTEMPTS)
 
 
+# 在模块导入时立即创建全局配置对象。
+# 这样所有使用方都共享同一份、已校验过的配置。
 settings = Settings()

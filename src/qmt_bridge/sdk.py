@@ -1,3 +1,16 @@
+"""QMT Bridge Python SDK。
+
+这是给外部业务项目使用的客户端封装层，核心目标是让调用方不必自己处理：
+
+- URL 拼接
+- aiohttp 请求细节
+- 超时控制
+- 重试逻辑
+- WebSocket 事件监听
+
+换句话说，服务端负责“暴露能力”，SDK 负责“让能力好用”。
+"""
+
 import asyncio
 import aiohttp
 import json
@@ -10,16 +23,25 @@ logger = logging.getLogger(__name__)
 
 
 class _ServerRetryableError(Exception):
+    """内部异常：表示服务端返回了适合重试的 5xx 错误。"""
+
     def __init__(self, status: int, payload: Any):
         super().__init__(f"Server error: {status}")
         self.status = status
         self.payload = payload
 
+
 @dataclass
 class QMTClientConfig:
-    """
-    QMT Client Configuration
-    
+    """QMT 客户端配置。
+
+    调用方通常只需要关心：
+
+    - `host` / `port`: 服务地址
+    - `timeout`: 单次 HTTP 请求总超时
+    - `max_retries`: 出错后的最大重试次数
+    - `retry_delay`: 每轮重试的基础等待时间
+
     Args:
         host: QMT Service host address (default: "192.168.122.132")
         port: QMT Service port (default: 8001)
@@ -33,26 +55,31 @@ class QMTClientConfig:
     max_retries: int = 3  # 最大重试次数
     retry_delay: float = 1.0  # 重试延迟（秒）
 
+
 class QMTClient:
+    """QMT Bridge 异步客户端。
+
+    从职责上看，这个类做的是“把 HTTP / WebSocket API 再包装回 Python 方法”。
+    它不是直接连 QMT，而是连已经部署好的 QMT Bridge 服务。
     """
-    QMT Bridge Client SDK
-    
-    Provides async methods to interact with QMT Bridge Service for trading and market data.
-    Includes automatic retry logic and timeout handling for robust production use.
-    """
+
     def __init__(self, config: QMTClientConfig):
+        # base_url 统一指向 REST API 前缀，后续所有业务方法都在此基础上拼接路径。
         self.base_url = f"http://{config.host}:{config.port}/api/v1"
+        # ws_url 对应订单/成交事件的实时推送通道。
         self.ws_url = f"ws://{config.host}:{config.port}/api/v1/ws/events"
         self.running = False
         self.on_order_update: Optional[Callable[[Dict], Any]] = None
         self.on_trade_report: Optional[Callable[[Dict], Any]] = None
-        
-        # 超时和重试配置
+
+        # 把配置对象转换为 aiohttp 可直接使用的超时与重试参数。
         self.timeout = aiohttp.ClientTimeout(total=config.timeout)
         self.max_retries = config.max_retries
         self.retry_delay = config.retry_delay
 
     def _to_url(self, path_or_url: str) -> str:
+        """把相对路径转换成完整 URL。"""
+
         if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
             return path_or_url
         if not path_or_url.startswith("/"):
@@ -60,7 +87,15 @@ class QMTClient:
         return f"{self.base_url}{path_or_url}"
 
     async def _request_json_with_retry(self, method: str, path_or_url: str, **kwargs) -> tuple[int, Any]:
-        """带重试的HTTP请求，返回已解析的payload，避免返回已关闭的response对象。"""
+        """执行带重试的 HTTP 请求。
+
+        设计要点：
+
+        1. 每次请求结束后，直接把响应体解析成 Python 对象返回
+        2. 不把 `aiohttp` 的 response 对象泄漏到外层，避免 session 关闭后无法使用
+        3. 仅对 5xx / 网络错误 / 超时做重试
+        """
+
         url = self._to_url(path_or_url)
         last_error: Optional[BaseException] = None
 
@@ -74,7 +109,8 @@ class QMTClient:
                         except json.JSONDecodeError:
                             payload = text
 
-                        # Retry only on 5xx
+                        # 只对服务端 5xx 进行自动重试。
+                        # 4xx 通常意味着参数或业务错误，重试没有意义。
                         if resp.status >= 500:
                             raise _ServerRetryableError(resp.status, payload)
 
@@ -83,6 +119,8 @@ class QMTClient:
             except (_ServerRetryableError, aiohttp.ClientError, asyncio.TimeoutError) as e:
                 last_error = e
                 if attempt < self.max_retries - 1:
+                    # 简单线性退避：第 1 次失败等 retry_delay，
+                    # 第 2 次失败等 2 * retry_delay，以此类推。
                     await asyncio.sleep(self.retry_delay * (attempt + 1))
                     continue
                 raise
@@ -90,75 +128,40 @@ class QMTClient:
         raise last_error or RuntimeError("Request failed after retries")
 
     async def get_assets(self) -> AssetResponse:
-        """
-        Get current account assets (cash, market value, etc.)
-        
-        Returns:
-            AssetResponse: Asset information
-        """
+        """获取账户资产。"""
+
         status, data = await self._request_json_with_retry("GET", "/assets")
         if status != 200:
             raise RuntimeError(f"get_assets failed: {data}")
         return AssetResponse(**data)
 
     async def get_positions(self) -> List[Position]:
-        """
-        Get current account positions
-        
-        Returns:
-            List[Position]: List of current positions
-        """
+        """获取持仓列表。"""
+
         status, data = await self._request_json_with_retry("GET", "/positions")
         if status != 200:
             raise RuntimeError(f"get_positions failed: {data}")
         return [Position(**p) for p in (data or {}).get("positions", [])]
-    
+
     async def submit_order(self, order: OrderRequest) -> OrderResponse:
-        """
-        Submit a trading order
-        
-        Args:
-            order (OrderRequest): Order details
-            
-        Returns:
-            OrderResponse: Order submission result (includes order_id)
-            
-        Raises:
-            RuntimeError: If order submission fails
-        """
+        """提交订单。"""
+
         status, data = await self._request_json_with_retry("POST", "/orders", json=order.model_dump())
         if status != 200:
             raise RuntimeError(f"Order submission failed: {data}")
         return OrderResponse(**data)
 
     async def cancel_order(self, order_id: str) -> Dict:
-        """
-        Cancel a specific order
-        
-        Args:
-            order_id: ID of the order to cancel
-            
-        Returns:
-            Dict: Cancellation result
-            
-        Note:
-            Updated to use DELETE method per RESTful standards (v2.0.1)
-        """
+        """撤销指定订单。"""
+
         status, data = await self._request_json_with_retry("DELETE", f"/orders/{order_id}")
         if status != 200:
             raise RuntimeError(f"cancel_order failed: {data}")
         return data
 
     async def get_orders(self, cancelable_only: bool = False) -> Dict:
-        """
-        Query orders
-        
-        Args:
-            cancelable_only: If True, only return active/cancelable orders
-            
-        Returns:
-            Dict: List of orders
-        """
+        """查询委托列表。"""
+
         params = {"cancelable_only": str(cancelable_only).lower()}
         status, data = await self._request_json_with_retry("GET", "/orders", params=params)
         if status != 200:
@@ -166,34 +169,24 @@ class QMTClient:
         return data
 
     async def get_trades(self) -> Dict:
-        """
-        Query trade execution reports
-        
-        Returns:
-            Dict: List of trades
-        """
+        """查询成交列表。"""
+
         status, data = await self._request_json_with_retry("GET", "/trades")
         if status != 200:
             raise RuntimeError(f"get_trades failed: {data}")
         return data
 
-    async def get_kline(self, code: str, period: str = "1d", count: int = 100, 
-                       start_time: Optional[str] = None, end_time: Optional[str] = None, 
-                       dividend_type: str = "front") -> Dict:
-        """
-        Get historical K-line data
-        
-        Args:
-            code: Stock code (e.g., "600000.SH")
-            period: Bar period ("1d", "1m", "5m", etc.)
-            count: Number of bars to retrieve
-            start_time: Start time (YYYYMMDD or YYYYMMDDHHMMSS)
-            end_time: End time
-            dividend_type: Dividend adjustment ("front", "back", "none")
-            
-        Returns:
-            Dict: K-line data
-        """
+    async def get_kline(
+        self,
+        code: str,
+        period: str = "1d",
+        count: int = 100,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        dividend_type: str = "front",
+    ) -> Dict:
+        """获取历史 K 线数据。"""
+
         params = {
             "stock_code": code,
             "period": period,
@@ -210,41 +203,27 @@ class QMTClient:
         return data
 
     async def get_tick(self, code: str) -> Dict:
-        """
-        Get latest tick data
-        
-        Args:
-            code: Stock code
-            
-        Returns:
-            Dict: Tick data
-        """
+        """获取最新 Tick 数据。"""
+
         params = {"stock_code": code}
         status, data = await self._request_json_with_retry("GET", "/tick", params=params)
         if status != 200:
             raise RuntimeError(f"get_tick failed: {data}")
         return data
 
-    async def get_market_data_batch(self, stock_list: list, field_list: list = None, 
-                                  period: str = "1d", start_time: str = "", end_time: str = "", 
-                                  count: int = -1, dividend_type: str = "front", 
-                                  fill_data: bool = True) -> Dict:
-        """
-        Get batch market data for multiple stocks
-        
-        Args:
-            stock_list: List of stock codes
-            field_list: List of fields to retrieve (e.g., ["open", "close"])
-            period: Bar period
-            start_time: Start time
-            end_time: End time
-            count: Number of records
-            dividend_type: Dividend adjustment
-            fill_data: Whether to fill missing data
-            
-        Returns:
-            Dict: Batch market data
-        """
+    async def get_market_data_batch(
+        self,
+        stock_list: list,
+        field_list: list = None,
+        period: str = "1d",
+        start_time: str = "",
+        end_time: str = "",
+        count: int = -1,
+        dividend_type: str = "front",
+        fill_data: bool = True,
+    ) -> Dict:
+        """批量获取行情数据。"""
+
         payload = {
             "stock_list": stock_list,
             "field_list": field_list,
@@ -253,7 +232,7 @@ class QMTClient:
             "end_time": end_time,
             "count": count,
             "dividend_type": dividend_type,
-            "fill_data": fill_data
+            "fill_data": fill_data,
         }
         status, data = await self._request_json_with_retry("POST", "/market_data/batch", json=payload)
         if status != 200:
@@ -261,27 +240,16 @@ class QMTClient:
         return data
 
     async def get_sectors(self) -> Dict:
-        """
-        Get list of all sectors
-        
-        Returns:
-            Dict: List of sectors
-        """
+        """获取板块列表。"""
+
         status, data = await self._request_json_with_retry("GET", "/sectors")
         if status != 200:
             raise RuntimeError(f"get_sectors failed: {data}")
         return data
 
     async def get_sector_stocks(self, sector_name: str) -> Dict:
-        """
-        Get list of stocks in a specific sector
-        
-        Args:
-            sector_name: Name of the sector
-            
-        Returns:
-            Dict: List of stock codes in the sector
-        """
+        """获取指定板块的成分股。"""
+
         params = {"sector_name": sector_name}
         status, data = await self._request_json_with_retry("GET", "/sector_stocks", params=params)
         if status != 200:
@@ -289,15 +257,8 @@ class QMTClient:
         return data
 
     async def get_instrument_info(self, stock_code: str) -> Dict:
-        """
-        Get instrument detail information
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: Instrument details
-        """
+        """获取证券合约详情。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/instrument", params=params)
         if status != 200:
@@ -305,109 +266,66 @@ class QMTClient:
         return data
 
     async def get_credit_detail(self) -> Dict:
-        """
-        Get margin/credit account detail
-        
-        Returns:
-            Dict: Credit account details
-        """
+        """获取融资融券账户详情。"""
+
         status, data = await self._request_json_with_retry("GET", "/credit_detail")
         if status != 200:
             raise RuntimeError(f"get_credit_detail failed: {data}")
         return data
 
     async def get_credit_liability(self) -> Dict:
-        """
-        Get credit liabilities
-        
-        Returns:
-            Dict: List of liabilities
-        """
+        """获取融资负债信息。"""
+
         status, data = await self._request_json_with_retry("GET", "/credit/liability")
         if status != 200:
             raise RuntimeError(f"get_credit_liability failed: {data}")
         return data
 
     async def get_credit_compacts(self) -> Dict:
-        """
-        Get credit compacts
-        
-        Returns:
-            Dict: List of compacts
-        """
+        """获取融资融券合约信息。"""
+
         status, data = await self._request_json_with_retry("GET", "/credit/compacts")
         if status != 200:
             raise RuntimeError(f"get_credit_compacts failed: {data}")
         return data
-    
+
     async def get_new_purchase_limit(self) -> Dict:
-        """
-        Get new stock purchase limits
-        
-        Returns:
-            Dict: Purchase limits
-        """
+        """获取新股申购额度。"""
+
         status, data = await self._request_json_with_retry("GET", "/purchase_limit")
         if status != 200:
             raise RuntimeError(f"get_new_purchase_limit failed: {data}")
         return data
-    
+
     async def get_ipo_data(self) -> Dict:
-        """
-        Get IPO data
-        
-        Returns:
-            Dict: IPO data
-        """
+        """获取 IPO 数据。"""
+
         status, data = await self._request_json_with_retry("GET", "/ipo_data")
         if status != 200:
             raise RuntimeError(f"get_ipo_data failed: {data}")
         return data
 
     async def get_financial_data(self, stock_code: str) -> Dict:
-        """
-        Get financial reports for a stock
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: Financial data
-        """
+        """获取单只证券的财务数据。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/financial", params=params)
         if status != 200:
             raise RuntimeError(f"get_financial_data failed: {data}")
         return data
-    
+
     async def get_trading_calendar(self, market: str, start_time: str = "", end_time: str = "") -> Dict:
-        """
-        Get trading calendar
-        
-        Args:
-            market: Market code (e.g., "SH", "SZ")
-            start_time: Start date
-            end_time: End date
-            
-        Returns:
-            Dict: Trading calendar dates
-        """
+        """获取交易日历。"""
+
         params = {"market": market, "start_time": start_time, "end_time": end_time}
         status, data = await self._request_json_with_retry("GET", "/calendar", params=params)
         if status != 200:
             raise RuntimeError(f"get_trading_calendar failed: {data}")
         return data
-    
+
     async def get_dividends(self, stock_code: str) -> Dict:
-        """
-        Get dividend factors
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: Dividend data
-        """
+        """获取分红送转因子。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/dividends", params=params)
         if status != 200:
@@ -415,15 +333,8 @@ class QMTClient:
         return data
 
     async def subscribe_whole_quote(self, market_list: list) -> Dict:
-        """
-        Subscribe to full market tick (whole quote)
-        
-        Args:
-            market_list: List of markets to subscribe
-            
-        Returns:
-            Dict: Subscription status
-        """
+        """订阅全市场行情。"""
+
         status, data = await self._request_json_with_retry(
             "POST",
             "/subscribe/whole_quote",
@@ -434,15 +345,8 @@ class QMTClient:
         return data
 
     async def get_l2_quote(self, stock_code: str) -> Dict:
-        """
-        Get Level 2 Quote
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: L2 Quote data
-        """
+        """获取 L2 行情。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/l2/quote", params=params)
         if status != 200:
@@ -450,15 +354,8 @@ class QMTClient:
         return data
 
     async def get_l2_order(self, stock_code: str) -> Dict:
-        """
-        Get Level 2 Order Queue
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: L2 Order data
-        """
+        """获取 L2 委托队列。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/l2/order", params=params)
         if status != 200:
@@ -466,15 +363,8 @@ class QMTClient:
         return data
 
     async def get_l2_transaction(self, stock_code: str) -> Dict:
-        """
-        Get Level 2 Transaction (Tick-by-tick)
-        
-        Args:
-            stock_code: Stock code
-            
-        Returns:
-            Dict: L2 Transaction data
-        """
+        """获取 L2 逐笔成交。"""
+
         params = {"stock_code": stock_code}
         status, data = await self._request_json_with_retry("GET", "/l2/transaction", params=params)
         if status != 200:
@@ -482,18 +372,8 @@ class QMTClient:
         return data
 
     async def download_history_data(self, stock_code: str, period: str = "1d", start_time: str = "", end_time: str = "") -> Dict:
-        """
-        Trigger download of historical data
-        
-        Args:
-            stock_code: Stock code
-            period: Bar period
-            start_time: Start time
-            end_time: End time
-            
-        Returns:
-            Dict: Download status
-        """
+        """显式触发历史数据下载。"""
+
         params = {"stock_code": stock_code, "period": period, "start_time": start_time, "end_time": end_time}
         status, data = await self._request_json_with_retry("POST", "/data/download", params=params)
         if status != 200:
@@ -501,25 +381,18 @@ class QMTClient:
         return data
 
     async def buy(self, code: str, volume: int, price: float = 0, strategy_id: str = "default") -> OrderResponse:
+        """买入助手方法。
+
+        这是对 `submit_order()` 的语法糖，适合业务侧快速调用。
         """
-        Place a buy order (helper method)
-        
-        Args:
-            code: Stock code
-            volume: Quantity to buy
-            price: Limit price (0 for market price usually, depending on implementation)
-            strategy_id: Strategy identifier
-            
-        Returns:
-            OrderResponse: Order result
-        """
+
         payload = {
             "stock_code": code,
             "volume": volume,
             "price": price,
             "strategy_id": strategy_id,
-            "direction": 23, # Buy
-            "order_remark": f"buy-{code}"
+            "direction": 23,
+            "order_remark": f"buy-{code}",
         }
         status, data = await self._request_json_with_retry("POST", "/orders", json=payload)
         if status != 200:
@@ -527,25 +400,15 @@ class QMTClient:
         return OrderResponse(**data)
 
     async def sell(self, code: str, volume: int, price: float = 0, strategy_id: str = "default") -> OrderResponse:
-        """
-        Place a sell order (helper method)
-        
-        Args:
-            code: Stock code
-            volume: Quantity to sell
-            price: Limit price
-            strategy_id: Strategy identifier
-            
-        Returns:
-            OrderResponse: Order result
-        """
+        """卖出助手方法。"""
+
         payload = {
             "stock_code": code,
             "volume": volume,
             "price": price,
             "strategy_id": strategy_id,
-            "direction": 24, # Sell
-            "order_remark": f"sell-{code}"
+            "direction": 24,
+            "order_remark": f"sell-{code}",
         }
         status, data = await self._request_json_with_retry("POST", "/orders", json=payload)
         if status != 200:
@@ -553,18 +416,18 @@ class QMTClient:
         return OrderResponse(**data)
 
     async def listen_events(self):
+        """监听 WebSocket 事件流。
+
+        这是一个长连接方法，通常要放在单独任务中运行。
+        一旦收到事件，会转交给用户注册的回调函数处理。
         """
-        Start listening to WebSocket events (Orders, Trades)
-        
-        This method is blocking and should be run in a separate task.
-        Assign callbacks to `on_order_update` and `on_trade_report` to handle events.
-        """
+
         self.running = True
         logger.info("Connecting to WebSocket: %s", self.ws_url)
 
-        # WebSocket is long-lived: don't set total timeout.
+        # WebSocket 是长连接，不适合设置总超时，否则长时间无消息时会被误杀。
         ws_timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
-        
+
         while self.running:
             try:
                 async with aiohttp.ClientSession(timeout=ws_timeout) as session:
@@ -577,21 +440,25 @@ class QMTClient:
                             elif msg.type == aiohttp.WSMsgType.ERROR:
                                 break
             except Exception as e:
+                # 长连接失败后不要立即狂重连，给服务端和网络一个短暂恢复窗口。
                 logger.warning("WebSocket connection failed: %s", e)
                 await asyncio.sleep(max(1.0, self.retry_delay))
 
     async def _handle_event(self, event):
+        """把事件按类型路由到用户注册的回调。"""
+
         event_type = event.get("type")
         data = event.get("data")
-        
+
         if event_type == "ORDER_UPDATE" and self.on_order_update:
             await self.on_order_update(data)
         elif event_type == "TRADE_REPORT" and self.on_trade_report:
             await self.on_trade_report(data)
         else:
-            # print(f"Received Event: {event}")
+            # 其他事件类型暂时忽略，例如 ERROR 或未来扩展事件。
             pass
 
     def stop(self):
-        """Stop the event listener"""
+        """停止事件监听循环。"""
+
         self.running = False
