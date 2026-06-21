@@ -41,7 +41,6 @@ cp .env.example .env
 # 编辑 .env 文件
 MINI_QMT_PATH=C:/国金证券QMT交易端/userdata_mini
 ACCOUNT_ID=您的真实账户ID
-MOCK_MODE=False
 ```
 
 ### 2. 配置文件隔离

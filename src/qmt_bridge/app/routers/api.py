@@ -119,20 +119,13 @@ async def create_order(order: OrderRequest):
 async def get_assets():
     """获取账户资产。
 
-    真实 QMT 模式下，底层可能返回的是券商对象；
-    Mock 模式下，可能直接返回 dict。
-    这里做了一层轻量统一，让外部接口尽量稳定。
+    将底层 xtquant 返回的资产对象做轻量映射，避免直接暴露内部对象。
     """
 
     assets = await _call_api(qmt_service.get_assets)
     if not assets:
         return {"message": "No assets found or not connected"}
 
-    # Mock 模式下，服务层已经直接返回 dict，路由层可直接透传。
-    if isinstance(assets, dict):
-        return assets
-
-    # 真实模式下，将底层对象做轻量映射，避免直接暴露 xtquant 内部对象。
     cash = float(getattr(assets, "cash", 0.0) or 0.0)
     market_value = float(getattr(assets, "market_value", 0.0) or 0.0)
     total_asset = float(getattr(assets, "total_asset", cash + market_value) or (cash + market_value))

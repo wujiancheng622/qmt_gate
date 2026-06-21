@@ -65,7 +65,6 @@ class Settings:
     - ACCOUNT_ID: (必需) QMT交易账号
     - MINI_QMT_PATH: QMT安装路径
     - TRADING_ENABLED: 是否启用交易（默认False，防止误操作）
-    - MOCK_MODE: Mock模式（用于开发测试）
     - PORT: 服务端口（默认8001）
     - LOG_LEVEL: 日志级别（默认INFO）
     - QMT_CONNECT_TIMEOUT: QMT连接超时（秒，默认10）
@@ -90,18 +89,12 @@ class Settings:
         # 这里给了一个常见默认值，方便在标准部署环境中直接启动。
         self.MINI_QMT_PATH = os.getenv("MINI_QMT_PATH", r"C:/国金证券QMT交易端/userdata_mini")
 
-        # MOCK_MODE=True 时，不再依赖真实 xtquant/QMT，可用于联调和测试。
-        self.MOCK_MODE = str(os.getenv("MOCK_MODE", "False")).strip().lower() == "true"
         self.ACCOUNT_ID = os.getenv("ACCOUNT_ID")
         if not self.ACCOUNT_ID:
-            if self.MOCK_MODE:
-                # Mock 模式允许不给真实账号，因为不会真的发起交易或查询真实账户。
-                self.ACCOUNT_ID = "MOCK"
-            else:
-                raise ValueError(
-                    "ACCOUNT_ID environment variable is required. "
-                    "Please set it in .env file or environment."
-                )
+            raise ValueError(
+                "ACCOUNT_ID environment variable is required. "
+                "Please set it in .env file or environment."
+            )
         self.HOST = os.getenv("HOST", "0.0.0.0")
         self.PORT = int(os.getenv("PORT", "8001"))
 
@@ -176,7 +169,6 @@ class Settings:
 
         logging.info("QMT Bridge Configuration:")
         logging.info("  Account: %s", masked_account)
-        logging.info("  Mock Mode: %s", self.MOCK_MODE)
         logging.info("  Trading Enabled: %s", self.TRADING_ENABLED)
         logging.info("  Host: %s:%s", self.HOST, self.PORT)
         if self.XTQUANT_PATH:

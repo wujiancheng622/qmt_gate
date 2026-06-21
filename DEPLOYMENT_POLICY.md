@@ -38,8 +38,7 @@ echo "v2.X.Y" > VERSION
 # 编译检查
 python -m compileall -q src
 
-# Mock模式测试
-export MOCK_MODE=true
+# 连接真实QMT启动服务
 python -m qmt_bridge.main &
 sleep 3
 curl http://localhost:8001/health
@@ -103,7 +102,7 @@ sleep 10
 
 # 健康检查
 curl http://192.168.122.132:8001/health
-# 预期输出: {"status":"ok","connected":true,"mock_mode":false}
+# 预期输出: {"status":"ok","connected":true}
 
 # 核心接口测试
 curl http://192.168.122.132:8001/api/v1/assets
@@ -122,7 +121,7 @@ cd /home/sensen/dev/projects/QMT-bridge
 ### Pre-deployment Checklist
 - [ ] 版本号已更新 (`VERSION` 和 `pyproject.toml` 同步)
 - [ ] 代码编译无错误 (`python -m compileall -q src`)
-- [ ] 本地Mock模式测试通过
+- [ ] 本地连接真实QMT启动测试通过
 - [ ] 所有import路径使用相对导入 (`from .app.xxx` 而非 `from app.xxx`)
 - [ ] 文档已更新 (如果API有变化)
 - [ ] 变更日志已记录

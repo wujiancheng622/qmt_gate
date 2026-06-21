@@ -208,7 +208,6 @@
    - `.env` 或环境变量（参考 `src/qmt_bridge/app/core/config.py:4-12`）用于控制：
      - `MINI_QMT_PATH`
      - `ACCOUNT_ID`
-     - `MOCK_MODE`
 
 ---
 

@@ -5,8 +5,6 @@
 .DESCRIPTION
     用法: .\run.ps1 <命令名>
     示例: .\run.ps1 start          # 启动服务 (连接真实QMT)
-          .\run.ps1 start-mock     # 启动服务 (Mock模式，无需QMT)
-          .\run.ps1 dev            # 开发模式 (热重载)
           .\run.ps1 health         # 检查服务状态
           .\run.ps1 stop           # 停止服务
 
@@ -33,8 +31,6 @@ switch ($Command.ToLower()) {
         Write-Host ""
         Write-Host "服务管理:" -ForegroundColor Cyan
         Write-Host "  start           启动服务 (连接真实 QMT 终端)"
-        Write-Host "  start-mock      启动服务 (Mock 模式，无需 QMT)"
-        Write-Host "  dev             开发模式启动 (热重载)"
         Write-Host "  stop            停止运行中的服务"
         Write-Host "  restart         重启服务"
         Write-Host "  health          检查服务健康状态"
@@ -52,26 +48,7 @@ switch ($Command.ToLower()) {
     # ============ 服务管理 ============
     "start" {
         Write-Host "Starting QMT Bridge service on port $Port..." -ForegroundColor Green
-        Write-Host "  Mock Mode: False (connecting to real QMT)" -ForegroundColor DarkGray
         uv run qmt-bridge
-    }
-
-    "start-mock" {
-        Write-Host "Starting QMT Bridge service (MOCK MODE) on port $Port..." -ForegroundColor Green
-        Write-Host "  Mock Mode: True (no real QMT needed)" -ForegroundColor Yellow
-        $env:MOCK_MODE = "True"
-        $env:ACCOUNT_ID = $env:ACCOUNT_ID
-        if (-not $env:ACCOUNT_ID) {
-            $env:ACCOUNT_ID = "MOCK"
-        }
-        uv run qmt-bridge
-    }
-
-    "dev" {
-        Write-Host "Starting QMT Bridge in DEV mode (hot reload)..." -ForegroundColor Green
-        Push-Location src/qmt_bridge
-        uv run python -m uvicorn main:app --reload --host 0.0.0.0 --port $Port
-        Pop-Location
     }
 
     "stop" {
@@ -106,10 +83,9 @@ switch ($Command.ToLower()) {
             $response = Invoke-RestMethod -Uri "http://localhost:$Port/health" -TimeoutSec 5
             Write-Host "  Status:   $($response.status)" -ForegroundColor Green
             Write-Host "  Connected: $($response.connected)" -ForegroundColor $(if ($response.connected) { 'Green' } else { 'Yellow' })
-            Write-Host "  Mock Mode: $($response.mock_mode)" -ForegroundColor $(if ($response.mock_mode) { 'Yellow' } else { 'Green' })
         } catch {
             Write-Host "  Service is NOT running on port $Port" -ForegroundColor Red
-            Write-Host "  Start with: .\run.ps1 start  or  .\run.ps1 start-mock" -ForegroundColor DarkGray
+            Write-Host "  Start with: .\run.ps1 start" -ForegroundColor DarkGray
         }
     }
 

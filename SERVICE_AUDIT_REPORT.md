@@ -32,7 +32,7 @@ cat /home/sensen/dev/projects/QMT-bridge/VERSION
 **结论**: 线上运行v2.0.1，本地v2.1.0改动未影响生产
 
 ### 1.2 服务运行状态
-- **Health Check**: ✅ `{"status":"ok","connected":true,"mock_mode":false}`
+- **Health Check**: ✅ `{"status":"ok","connected":true}`
 - **QMT连接**: ✅ 已连接到实际QMT系统
 - **端口监听**: ✅ 8001端口正常响应
 - **资金查询**: ✅ 可用资金45558.42元，持仓市值709338.64元

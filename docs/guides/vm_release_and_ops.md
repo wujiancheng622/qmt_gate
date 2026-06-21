@@ -32,7 +32,7 @@
 
 ## 运行与监控
 
-- 健康检查：访问`http://<vm-host>:<port>/health`，检查`connected`与`mock_mode`
+- 健康检查：访问`http://<vm-host>:<port>/health`，检查`connected`
 - 追踪：响应头`X-Trace-Id`与`X-Response-Time-ms`
 - 故障处理：若`connected=false`，检查MiniQMT登录状态与网络，必要时重启服务。
 

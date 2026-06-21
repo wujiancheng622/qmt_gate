@@ -53,7 +53,7 @@ async def main():
         )
         print(f"Batch Data: {json.dumps(batch_data, indent=2, ensure_ascii=False)}")
         
-        # L2 Data (might be empty if no permission/mock)
+        # L2 Data (might be empty if no permission)
         l2_quote = await client.get_l2_quote(stock_code)
         print(f"L2 Quote: {l2_quote}")
         

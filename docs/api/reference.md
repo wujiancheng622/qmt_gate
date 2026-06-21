@@ -235,11 +235,11 @@ print(res.order_id)
 
 ### Credit Liability
 - **GET** `/credit/liability`
-- **Returns**: Credit liability information (returns empty list if unsupported/mock).
+- **Returns**: Credit liability information (returns empty list if unsupported).
 
 ### Credit Compacts
 - **GET** `/credit/compacts`
-- **Returns**: Credit contracts (returns empty list if unsupported/mock).
+- **Returns**: Credit contracts (returns empty list if unsupported).
 
 ### Full Market Subscription
 - **POST** `/subscribe/whole_quote`

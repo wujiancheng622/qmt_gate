@@ -90,22 +90,16 @@ async def add_trace_id_and_timing(request: Request, call_next):
 async def health():
     """最小健康检查接口。
 
-    返回值里最关键的两个字段：
+    返回值里最关键的字段：
 
     - `connected`: 当前是否已经连上真实 QMT
-    - `mock_mode`: 当前是否处于 Mock 模式
 
-    这两个状态一起看，基本就能快速判断服务当前处于：
-
-    - 真实连接模式
-    - 模拟联调模式
-    - 启动了但底层未成功连接
+    这个状态基本就能快速判断服务当前是否就绪。
     """
 
     return {
         "status": "ok",
         "connected": qmt_service.connected,
-        "mock_mode": settings.MOCK_MODE,
     }
 
 

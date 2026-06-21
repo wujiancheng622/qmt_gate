@@ -8,51 +8,17 @@
 1. 管理与 QMT 的连接生命周期
 2. 封装交易接口，例如下单、撤单、查委托、查成交
 3. 封装行情接口，例如 K 线、Tick、板块、合约详情
-4. 提供 Mock 模式，便于无 QMT 环境下调试
-5. 接收 QMT 回调，并将事件放入队列供 WebSocket 推送使用
+4. 接收 QMT 回调，并将事件放入队列供 WebSocket 推送使用
 """
 
 import time
 import queue
 from typing import List, Dict
 from ..core.config import settings
-from ..schemas.models import OrderRequest, Position
+from ..schemas.models import OrderRequest
 
-# 只有在真实模式下才尝试导入 xtquant。
-# 这样做的好处是：
-# - 非 Windows 环境也能 import 本模块
-# - 本地联调或 CI 时可以走 Mock 分支
-try:
-    if not settings.MOCK_MODE:
-        from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
-        from xtquant.xttype import StockAccount, XtOrder
-        import xtquant.xtconstant as xtconstant
-    else:
-        raise ImportError("Mock Mode")
-except ImportError:
-    # ------------------------------
-    # Mock 替身类
-    # ------------------------------
-    # 这些类只提供最小接口面，使外层代码在无 xtquant 环境中仍可运行。
-    class XtQuantTrader:
-        def __init__(self, path, session): pass
-        def start(self): pass
-        def connect(self): return 0
-        def subscribe(self, acc): pass
-        def register_callback(self, cb): pass
-        def order_stock(self, acc, code, dir, vol, type, price, strategy, remark): return 1001
-        def query_stock_asset(self, acc): return None
-        def query_stock_position(self, acc, code): return []
-        def stop(self): pass
-
-    class StockAccount:
-        def __init__(self, acc_id): self.account_id = acc_id
-
-    class XtQuantTraderCallback:
-        pass
-    
-    class XtOrder:
-        pass
+from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
+from xtquant.xttype import StockAccount
 
 
 class QMTService(XtQuantTraderCallback):
@@ -92,7 +58,7 @@ class QMTService(XtQuantTraderCallback):
     def start(self):
         """启动 QMT 服务并尝试建立连接。"""
 
-        print(f"Starting QMT Service (Mock={settings.MOCK_MODE})...")
+        print("Starting QMT Service...")
         self.trader.register_callback(self)
         self.trader.start()
         res = self.trader.connect()
@@ -117,7 +83,7 @@ class QMTService(XtQuantTraderCallback):
         这里不直接关心 HTTP 或 JSON，只接受已经过 Pydantic 校验的 `OrderRequest`。
         """
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             raise RuntimeError("QMT not connected")
 
         # Price Type 5 通常表示对手方最优价，比较适合 A 股常见交易场景。
@@ -136,40 +102,18 @@ class QMTService(XtQuantTraderCallback):
     def get_assets(self):
         """获取账户资产。
 
-        返回值在真实模式和 Mock 模式下可能来源不同：
-
-        - 真实模式：xtquant 返回的资产对象
-        - Mock 模式：本地构造的 dict
+        返回值是 xtquant 返回的资产对象。
         """
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return {
-                "account_id": self.account_id,
-                "cash": 1000000.0,
-                "frozen_cash": 0.0,
-                "market_value": 500000.0,
-                "total_asset": 1500000.0
-            }
         return self.trader.query_stock_asset(self.account)
 
-    def get_positions(self) -> List[Position]:
+    def get_positions(self) -> List[Dict]:
         """获取持仓列表，并统一整理成字典列表。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return []
-        if settings.MOCK_MODE:
-            return [
-                {
-                    "account_id": self.account_id,
-                    "stock_code": "600000.SH",
-                    "volume": 1000,
-                    "can_use_volume": 1000,
-                    "open_price": 10.0,
-                    "market_value": 10500.0
-                }
-            ]
 
         positions = self.trader.query_stock_position(self.account, "")
         if not positions:
@@ -199,27 +143,6 @@ class QMTService(XtQuantTraderCallback):
         更偏 DataFrame/矩阵风格的数据，而 HTTP API 更适合返回按 bar 组织的列表。
         """
 
-        if settings.MOCK_MODE:
-            # Mock 模式直接返回构造的 K 线，便于前后端或外部系统联调。
-            import random
-
-            mock_bars = []
-            base_price = 10.0
-            for i in range(count if count > 0 else 10):
-                base_price += random.uniform(-0.5, 0.5)
-                mock_bars.append({
-                    "time": 20230101000000 + i * 10000,  # Mock 时间戳
-                    "open": base_price,
-                    "high": base_price + 0.2,
-                    "low": base_price - 0.2,
-                    "close": base_price + 0.1,
-                    "volume": 1000 + i,
-                    "amount": 10000.0 + i * 10,
-                    "settle": base_price,
-                    "open_interest": 0
-                })
-            return {"stock_code": stock_code, "bars": mock_bars, "period": period, "note": "mock_data"}
-            
         try:
             from xtquant import xtdata
         except ImportError:
@@ -293,26 +216,6 @@ class QMTService(XtQuantTraderCallback):
     def get_tick_data(self, stock_code: str, count: int = 100):
         """获取最新 Tick，并统一字段名。"""
 
-        if settings.MOCK_MODE:
-            return {
-                "time": 20230101100000,
-                "price": 10.5,
-                "open": 10.0,
-                "high": 11.0,
-                "low": 9.5,
-                "last_close": 10.0,
-                "amount": 100000.0,
-                "volume": 10000,
-                "pvolume": 10000,
-                "stock_status": 0,
-                "open_int": 0,
-                "last_settle_price": 10.0,
-                "settle_price": 10.5,
-                "ask_price": [10.6, 10.7, 10.8, 10.9, 11.0],
-                "ask_vol": [100, 200, 300, 400, 500],
-                "bid_price": [10.4, 10.3, 10.2, 10.1, 10.0],
-                "bid_vol": [100, 200, 300, 400, 500]
-            }
         from xtquant import xtdata
         tick = xtdata.get_full_tick([stock_code])
         if not tick:
@@ -343,24 +246,18 @@ class QMTService(XtQuantTraderCallback):
     def get_sector_list(self):
         """获取板块列表。"""
 
-        if settings.MOCK_MODE:
-            return []
         from xtquant import xtdata
         return xtdata.get_sector_list()
 
     def get_stock_list_in_sector(self, sector_name: str):
         """获取指定板块下的证券列表。"""
 
-        if settings.MOCK_MODE:
-            return []
         from xtquant import xtdata
         return xtdata.get_stock_list_in_sector(sector_name)
 
     def get_instrument_detail(self, stock_code: str):
         """获取证券基础信息。"""
 
-        if settings.MOCK_MODE:
-            return {}
         from xtquant import xtdata
         data = xtdata.get_instrument_detail(stock_code)
         return data if data else {}
@@ -368,14 +265,14 @@ class QMTService(XtQuantTraderCallback):
     def cancel_order(self, order_id: str):
         """撤单。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             raise RuntimeError("QMT not connected")
         return self.trader.cancel_order_stock(self.account, int(order_id))
 
     def query_orders(self, cancelable_only: bool = False):
         """查询委托列表，并整理成可 JSON 序列化的结构。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return []
         orders = self.trader.query_stock_orders(self.account, cancelable_only)
         return [
@@ -399,7 +296,7 @@ class QMTService(XtQuantTraderCallback):
     def query_trades(self):
         """查询成交列表，并整理成可 JSON 序列化的结构。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return []
         trades = self.trader.query_stock_trades(self.account)
         return [
@@ -423,20 +320,8 @@ class QMTService(XtQuantTraderCallback):
     def get_credit_detail(self):
         """查询融资融券账户详情。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return {
-                "account_id": self.account_id,
-                "status": 1,
-                "order_limit": 1000000.0,
-                "credit_ratio": 1.5,
-                "available_margin": 500000.0,
-                "maintenance_ratio": 1.3,
-                "total_liability": 200000.0,
-                "cash_asset": 300000.0,
-                "market_value": 400000.0
-            }
         return self.trader.query_credit_detail(self.account)
 
     def get_credit_liability(self):
@@ -445,10 +330,8 @@ class QMTService(XtQuantTraderCallback):
         这里做了版本兼容处理，因为不同 xtquant / QMT 版本的函数名不完全一致。
         """
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return []
         # QMT SDK 兼容性处理：不同版本 API 名称可能不同
         # 常见名称：query_credit_liability, query_stk_liability等
         if hasattr(self.trader, "query_credit_liability"):
@@ -458,10 +341,8 @@ class QMTService(XtQuantTraderCallback):
     def get_stk_compacts(self):
         """查询融资融券合约。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return []
         if hasattr(self.trader, "query_stk_compacts"):
             return self.trader.query_stk_compacts(self.account)
         return []
@@ -469,44 +350,20 @@ class QMTService(XtQuantTraderCallback):
     def get_new_purchase_limit(self):
         """查询新股申购额度。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return {
-                "max_buy_amount": 5000,
-                "market_value": 100000.0
-            }
         return self.trader.query_new_purchase_limit(self.account)
 
     def get_ipo_data(self):
         """查询 IPO 数据。"""
 
-        if not self.connected and not settings.MOCK_MODE:
+        if not self.connected:
             return None
-        if settings.MOCK_MODE:
-            return [
-                {
-                    "stock_code": "603999.SH",
-                    "stock_name": "Test IPO",
-                    "price": 10.0,
-                    "limit_amount": 1000
-                }
-            ]
         return self.trader.query_ipo_data()
 
     def get_financial_data(self, stock_code: str):
         """获取财务数据。"""
 
-        if settings.MOCK_MODE:
-            return {
-                stock_code: [
-                    {
-                        "report_date": "20231231",
-                        "eps": 0.5,
-                        "roe": 12.5
-                    }
-                ]
-            }
         from xtquant import xtdata
         return xtdata.get_financial_data([stock_code])
 
@@ -516,8 +373,6 @@ class QMTService(XtQuantTraderCallback):
         不同 xtquant 版本对这个接口的支持不完全一致，所以这里做了兜底处理。
         """
 
-        if settings.MOCK_MODE:
-            return ["20240101", "20240102", "20240103"]
         from xtquant import xtdata
         try:
             # 如果调用方没传时间范围，则给一个较稳妥的默认区间。
@@ -536,18 +391,12 @@ class QMTService(XtQuantTraderCallback):
     def get_divid_factors(self, stock_code: str):
         """获取分红送转因子。"""
 
-        if settings.MOCK_MODE:
-            return {
-                "20230601": {"dr": 0.5, "cash": 0.2}
-            }
         from xtquant import xtdata
         return xtdata.get_divid_factors(stock_code)
 
     def subscribe_whole_quote(self, market_list: List[str]):
         """订阅全市场行情。"""
 
-        if settings.MOCK_MODE:
-            return
         from xtquant import xtdata
         xtdata.subscribe_whole_quote(market_list)
 
@@ -562,8 +411,6 @@ class QMTService(XtQuantTraderCallback):
         }
         """
 
-        if settings.MOCK_MODE:
-            return {}
         from xtquant import xtdata
 
         if not field_list:
@@ -624,8 +471,6 @@ class QMTService(XtQuantTraderCallback):
         L2 数据通常需要额外权限或订阅，因此这里对常见权限错误做了友好提示。
         """
 
-        if settings.MOCK_MODE:
-            return {}
         from xtquant import xtdata
         try:
             result = xtdata.get_l2_quote([stock_code])
@@ -639,8 +484,6 @@ class QMTService(XtQuantTraderCallback):
     def get_l2_order(self, stock_code: str):
         """获取 L2 委托队列。"""
 
-        if settings.MOCK_MODE:
-            return {}
         from xtquant import xtdata
         try:
             result = xtdata.get_l2_order([stock_code])
@@ -654,8 +497,6 @@ class QMTService(XtQuantTraderCallback):
     def get_l2_transaction(self, stock_code: str):
         """获取 L2 逐笔成交。"""
 
-        if settings.MOCK_MODE:
-            return {}
         from xtquant import xtdata
         try:
             result = xtdata.get_l2_transaction([stock_code])

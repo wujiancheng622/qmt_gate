@@ -45,7 +45,7 @@ Start-Process -FilePath python -ArgumentList "-m", "qmt_bridge.main" \
 - ✅ 文件上传成功
 - ✅ Symlink切换成功 (`current` → `releases/v2.1.0`)
 - ✅ 服务启动成功
-- ✅ 健康检查通过: `{"status":"ok","connected":true,"mock_mode":false}`
+- ✅ 健康检查通过: `{"status":"ok","connected":true}`
 
 #### 1.3 版本验证
 ```bash
@@ -322,7 +322,6 @@ timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
 - **部署路径**: `C:\qmt-bridge\current` → `C:\qmt-bridge\releases\v2.1.0`
 - **进程状态**: ✅ Running
 - **QMT连接**: ✅ Connected
-- **Mock模式**: ❌ False (生产模式)
 
 ### 系统资源
 - **Python版本**: 3.x

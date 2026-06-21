@@ -78,10 +78,9 @@ src/qmt_bridge/
 
 ### 3.4 `/health`
 
-这是最小健康检查接口，主要看两个信号：
+这是最小健康检查接口，主要看一个信号：
 
 - `connected`
-- `mock_mode`
 
 ## 4. 第二站：看 `config.py`
 
@@ -101,7 +100,6 @@ src/qmt_bridge/
 
 - `ACCOUNT_ID`
 - `MINI_QMT_PATH`
-- `MOCK_MODE`
 - `TRADING_ENABLED`
 
 ### 4.2 必看的稳定性配置
@@ -178,19 +176,18 @@ src/qmt_bridge/
 - `XtQuantTrader`
 - `xtdata`
 - QMT 回调
-- Mock 模式
 - JSON 友好结构转换
 
 ### 6.2 阅读顺序建议
 
-#### 第一段：导入与 Mock 替身类
+#### 第一段：导入与初始化
 
-先看顶部的 `try/except ImportError`。
+先看顶部的导入部分。
 
 你会理解：
 
-- 为什么非真实环境也能启动
-- 为什么服务端可以做纯接口联调
+- 服务如何连接真实 QMT
+- `xtquant` 如何被加载
 
 #### 第二段：`QMTService` 初始化
 
@@ -324,7 +321,6 @@ src/qmt_bridge/
 重点检查：
 
 - `qmt_handler.py`
-- Mock 分支是否也要同步
 - 返回值是否还能被 JSON 序列化
 
 ### 10.3 如果你要加新接口
