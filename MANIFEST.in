@@ -1,6 +1,5 @@
 # Include package metadata
 include README.md
-include README_SDK.md
 include LICENSE
 include VERSION
 include pyproject.toml

@@ -42,7 +42,7 @@ print(res.order_id)
 ```
 
 ### 撤单 (Cancel Order)
-- **DELETE** `/orders/{order_id}` ⭐ **已修复** - 使用RESTful DELETE方法
+- **DELETE** `/orders/{order_id}` - 使用RESTful DELETE方法
 - **SDK 方法**: `client.cancel_order(order_id: str)`
 - **Path Param**: `order_id` - 委托单号（字符串）
 - **返回**: 成功时返回 `{"status": "cancelled", "order_id": "xxx", "result_code": 0}`
@@ -62,7 +62,6 @@ print(res.order_id)
 - **SDK 方法**: `client.get_assets()`
 
 **响应字段 (AssetResponse)**:
-- `account_id`: 账号ID
 - `total_asset`: 总资产
 - `cash`: 可用资金
 - `market_value`: 持仓市值
@@ -92,12 +91,12 @@ print(res.order_id)
 ## 3. 行情数据 (Market Data)
 
 ### 历史 K 线 (Historical K-Line)
-- **GET** `/market_data` ⭐ **已优化** - 自动下载分钟数据
+- **GET** `/market_data` - 自动下载分钟数据
 - **SDK 方法**: `client.get_kline(...)`
 - **Query Params**:
   - `stock_code`: e.g. "600000.SH"
-  - `period`: "1d", "1m", "5m" ⭐ **分钟级数据会自动下载**
-  - `count`: 条数 (默认 100)
+  - `period`: "1d", "1m", "5m"（分钟级数据会自动下载）
+  - `count`: 条数 (默认 -1，即全部)
   - `start_time`, `end_time`: "YYYYMMDD"
   - `dividend_type`: "front" (前复权), "back" (后复权), "none" (不复权)
   - `download`: bool (可选，默认False，分钟级自动启用)
@@ -115,7 +114,7 @@ print(res.order_id)
   - 功能：获取板块名称列表（如「上证A股」「上证50」等）  
   - SDK 方法：`client.get_sectors()`
 
-- **GET** `/sector_stocks`（完整路径 `/api/v1/sector_stocks`） ⭐ **已修复**
+- **GET** `/sector_stocks`（完整路径 `/api/v1/sector_stocks`）
   - 功能：获取**某个板块的成分股列表**  
   - Query 参数：
     - `sector_name` (必须): 字符串，必须为 `/sectors` 返回结果中的板块名称之一，例如 `"上证50"`  
@@ -184,7 +183,7 @@ print(res.order_id)
 - **Returns**: XR/XD factors.
 
 ### Batch Market Data
-- **POST** `/market_data/batch` ⭐ **已修复** - DataFrame处理优化
+- **POST** `/market_data/batch`
 - **Body参数说明**:
   - `stock_list` (必须): 股票代码列表，例如 `["600000.SH", "000001.SZ"]`
   - `field_list` (可选): 字段列表，例如 `["time", "open", "close"]`，不指定则返回所有字段
@@ -274,26 +273,14 @@ print(res.order_id)
 
 - **200 OK**: Successful request
 - **400 Bad Request**: Parameter error (missing or invalid)
-- **401 Unauthorized**: Authentication required (if enabled)
 - **403 Forbidden**: Permission denied
 - **404 Not Found**: Resource not found
-- **409 Conflict**: Business conflict (e.g., order state invalid for cancel)
 - **422 Unprocessable Entity**: Body schema validation failed
 - **429 Too Many Requests**: Rate limit exceeded
 - **500 Internal Server Error**: Server-side error
 - **501 Not Implemented**: Function not supported by current QMT client
 
-Response format (recommended):
-```
-{
-  "data": <payload>,
-  "trace_id": "<uuid>"
-}
-```
-On error:
-```
-{
-  "error": { "code": 501, "message": "trading calendar not supported by current QMT client" },
-  "trace_id": "<uuid>"
-}
-```
+Response format：
+- 成功时直接返回数据体（无外层包装）
+- `trace_id` 通过响应头 `X-Trace-Id` 返回，不在响应体中
+- 错误时返回 `{"detail": "错误描述"}`
