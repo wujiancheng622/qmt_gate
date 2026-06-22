@@ -114,7 +114,6 @@ src/qmt_bridge/
 - `LOG_LEVEL`
 - `LOG_DIR`
 - `LOG_TO_FILE`
-- `MASK_SENSITIVE_DATA`
 
 ## 5. 第三站：看 `api.py`
 

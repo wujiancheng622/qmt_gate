@@ -133,14 +133,7 @@ class Settings:
         # ============ 安全配置 ============
         # 最大并发请求数（防止过载）
         self.MAX_CONCURRENT_REQUESTS = int(os.getenv("MAX_CONCURRENT_REQUESTS", "100"))
-        # 是否在日志中隐藏敏感信息
-        self.MASK_SENSITIVE_DATA = str(os.getenv("MASK_SENSITIVE_DATA", "True")).strip().lower() == "true"
-        
-        # ============ 性能配置 ============
-        # 是否启用响应缓存
-        self.ENABLE_CACHE = str(os.getenv("ENABLE_CACHE", "False")).strip().lower() == "true"
-        self.CACHE_TTL = int(os.getenv("CACHE_TTL", "60"))  # 秒
-        
+
         # ============ 健康检查配置 ============
         self.HEALTH_CHECK_INTERVAL = int(os.getenv("HEALTH_CHECK_INTERVAL", "30"))  # 秒
 
@@ -161,11 +154,8 @@ class Settings:
         # 配置日志级别
         logging.getLogger().setLevel(getattr(logging, self.LOG_LEVEL))
 
-        # 打印配置信息（隐藏敏感数据）
-        if self.MASK_SENSITIVE_DATA:
-            masked_account = self.ACCOUNT_ID[:4] + "***" if len(self.ACCOUNT_ID) > 4 else "***"
-        else:
-            masked_account = self.ACCOUNT_ID
+
+        masked_account = self.ACCOUNT_ID
 
         logging.info("QMT Bridge Configuration:")
         logging.info("  Account: %s", masked_account)
