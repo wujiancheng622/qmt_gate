@@ -173,12 +173,11 @@ async def example_4_trading():
         first_order = orders[0]
         # 订单可能是字典或对象，统一用字典取值
         oid = first_order.get("order_id", "?") if isinstance(first_order, dict) else getattr(first_order, "order_id", "?")
-        print(f"""
-    # 撤销第一个订单
-    order_id = "{oid}"
-    result = await client.cancel_order(order_id)
-    print(f"撤单结果: {{result}}")
-        """)
+
+        # 撤销第一个订单
+        result = await client.cancel_order(oid)
+        print(f"撤单结果: {result}")
+
     else:
         print("\n✅ 当前无可撤订单")
         orders_resp = await client.get_orders()
