@@ -125,39 +125,14 @@ print(f"涨停价: {instrument.get('UpStopPrice')}")
 ### 3.5 扩展数据
 
 ```python
-# 融资融券详情
-credit = await client.get_credit_detail()
-
-# 新股申购额度
-limit = await client.get_new_purchase_limit()
-
-# IPO 数据
-ipo = await client.get_ipo_data()
-
 # 财务数据
 financial = await client.get_financial("600000.SH")
-
-# 交易日历
-calendar = await client.get_trading_calendar(
-    market="SH",
-    start_time="20240101",
-    end_time="20241231"
-)
 
 # 分红送转
 dividends = await client.get_dividends("600000.SH")
 ```
 
-### 3.6 Level-2 数据
-
-```python
-# 需要 L2 行情权限，无权限会返回友好错误提示
-l2_quote = await client.get_l2_quote("600000.SH")
-l2_order = await client.get_l2_order("600000.SH")
-l2_trans = await client.get_l2_transaction("600000.SH")
-```
-
-### 3.7 WebSocket 事件监听
+### 3.6 WebSocket 事件监听
 
 ```python
 async def listen_events():

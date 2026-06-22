@@ -178,13 +178,11 @@ class QMTBridgeTest(unittest.TestCase):
             
             # 2. Query Order Status (Wait a bit)
             time.sleep(2) 
-            # Note: /orders returns all orders. We need to find ours.
-            # Or ideally we should have /orders/{order_id} but current API has /orders list.
             
-            # 3. Cancel Order
+            # 3. Cancel Order (RESTful DELETE)
             print(f"Cancelling Order: {order_id}")
             cancel_start = time.time()
-            cancel_response = requests.post(f"{BASE_URL}{API_PREFIX}/orders/cancel", params={"order_id": order_id})
+            cancel_response = requests.delete(f"{BASE_URL}{API_PREFIX}/orders/{order_id}")
             cancel_duration = time.time() - cancel_start
             
             self.assertEqual(cancel_response.status_code, 200)
@@ -208,23 +206,7 @@ class QMTBridgeTest(unittest.TestCase):
         except Exception as e:
             self.log_result("Sectors", "FAIL", time.time() - start_time, str(e))
 
-    def test_08_other_info(self):
-        """Test Extended Info (Calendar, Financial, etc.)"""
-        try:
-            resp = requests.get(
-                f"{BASE_URL}{API_PREFIX}/calendar",
-                params={"market": "SH", "start_time": "20231201", "end_time": "20231231"},
-            )
-            duration = resp.elapsed.total_seconds()
-            if resp.status_code == 500:
-                self.log_result("Calendar", "SKIP", duration, "Calendar not available (500)")
-                return
-            self.assertEqual(resp.status_code, 200)
-            self.log_result("Calendar", "PASS", duration)
-        except Exception as e:
-            self.log_result("Calendar", "FAIL", 0, str(e))
-
-    def test_09_trades_endpoint(self):
+    def test_08_trades_endpoint(self):
         """Test Trades Query"""
         start_time = time.time()
         try:
@@ -238,7 +220,7 @@ class QMTBridgeTest(unittest.TestCase):
         except Exception as e:
             self.log_result("Trades", "FAIL", time.time() - start_time, str(e))
 
-    def test_10_sector_stocks_and_instrument(self):
+    def test_09_sector_stocks_and_instrument(self):
         """Test Sector Stocks and Instrument Info"""
         sector_name = "沪深300"
         start_time = time.time()
@@ -283,37 +265,7 @@ class QMTBridgeTest(unittest.TestCase):
                 str(e),
             )
 
-    def test_11_account_extended_endpoints(self):
-        """Test Credit Detail, Purchase Limit, IPO Data"""
-        start_time = time.time()
-        try:
-            resp_credit = requests.get(f"{BASE_URL}{API_PREFIX}/credit_detail")
-            self.assertEqual(resp_credit.status_code, 200)
-            self.log_result(
-                "Credit_Detail",
-                "PASS",
-                resp_credit.elapsed.total_seconds(),
-            )
-        except Exception as e:
-            self.log_result("Credit_Detail", "FAIL", 0, str(e))
-        try:
-            resp_limit = requests.get(f"{BASE_URL}{API_PREFIX}/purchase_limit")
-            self.assertEqual(resp_limit.status_code, 200)
-            self.log_result(
-                "Purchase_Limit",
-                "PASS",
-                resp_limit.elapsed.total_seconds(),
-            )
-        except Exception as e:
-            self.log_result("Purchase_Limit", "FAIL", 0, str(e))
-        try:
-            resp_ipo = requests.get(f"{BASE_URL}{API_PREFIX}/ipo_data")
-            self.assertEqual(resp_ipo.status_code, 200)
-            self.log_result("IPO_Data", "PASS", resp_ipo.elapsed.total_seconds())
-        except Exception as e:
-            self.log_result("IPO_Data", "FAIL", 0, str(e))
-
-    def test_12_financial_and_dividends(self):
+    def test_10_financial_and_dividends(self):
         """Test Financial Data and Dividend Factors"""
         stock_code = "600000.SH"
         try:
@@ -343,7 +295,7 @@ class QMTBridgeTest(unittest.TestCase):
         except Exception as e:
             self.log_result("Dividends", "FAIL", 0, str(e))
 
-    def test_13_subscribe_whole_quote(self):
+    def test_11_subscribe_whole_quote(self):
         """Test Whole Quote Subscription"""
         payload = {"market_list": ["SH", "SZ"]}
         start_time = time.time()

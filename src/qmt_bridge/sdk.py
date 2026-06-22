@@ -17,7 +17,7 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import Callable, Optional, List, Dict, Any, Union
-from .app.schemas.models import OrderRequest, OrderResponse, Position, AssetResponse, CreditDetail, PurchaseLimit
+from .app.schemas.models import OrderRequest, OrderResponse, Position, AssetResponse
 
 logger = logging.getLogger(__name__)
 
@@ -265,46 +265,6 @@ class QMTClient:
             raise RuntimeError(f"get_instrument_info failed: {data}")
         return data
 
-    async def get_credit_detail(self) -> Dict:
-        """获取融资融券账户详情。"""
-
-        status, data = await self._request_json_with_retry("GET", "/credit_detail")
-        if status != 200:
-            raise RuntimeError(f"get_credit_detail failed: {data}")
-        return data
-
-    async def get_credit_liability(self) -> Dict:
-        """获取融资负债信息。"""
-
-        status, data = await self._request_json_with_retry("GET", "/credit/liability")
-        if status != 200:
-            raise RuntimeError(f"get_credit_liability failed: {data}")
-        return data
-
-    async def get_credit_compacts(self) -> Dict:
-        """获取融资融券合约信息。"""
-
-        status, data = await self._request_json_with_retry("GET", "/credit/compacts")
-        if status != 200:
-            raise RuntimeError(f"get_credit_compacts failed: {data}")
-        return data
-
-    async def get_new_purchase_limit(self) -> Dict:
-        """获取新股申购额度。"""
-
-        status, data = await self._request_json_with_retry("GET", "/purchase_limit")
-        if status != 200:
-            raise RuntimeError(f"get_new_purchase_limit failed: {data}")
-        return data
-
-    async def get_ipo_data(self) -> Dict:
-        """获取 IPO 数据。"""
-
-        status, data = await self._request_json_with_retry("GET", "/ipo_data")
-        if status != 200:
-            raise RuntimeError(f"get_ipo_data failed: {data}")
-        return data
-
     async def get_financial_data(self, stock_code: str) -> Dict:
         """获取单只证券的财务数据。"""
 
@@ -312,15 +272,6 @@ class QMTClient:
         status, data = await self._request_json_with_retry("GET", "/financial", params=params)
         if status != 200:
             raise RuntimeError(f"get_financial_data failed: {data}")
-        return data
-
-    async def get_trading_calendar(self, market: str, start_time: str = "", end_time: str = "") -> Dict:
-        """获取交易日历。"""
-
-        params = {"market": market, "start_time": start_time, "end_time": end_time}
-        status, data = await self._request_json_with_retry("GET", "/calendar", params=params)
-        if status != 200:
-            raise RuntimeError(f"get_trading_calendar failed: {data}")
         return data
 
     async def get_dividends(self, stock_code: str) -> Dict:
@@ -342,33 +293,6 @@ class QMTClient:
         )
         if status != 200:
             raise RuntimeError(f"subscribe_whole_quote failed: {data}")
-        return data
-
-    async def get_l2_quote(self, stock_code: str) -> Dict:
-        """获取 L2 行情。"""
-
-        params = {"stock_code": stock_code}
-        status, data = await self._request_json_with_retry("GET", "/l2/quote", params=params)
-        if status != 200:
-            raise RuntimeError(f"get_l2_quote failed: {data}")
-        return data
-
-    async def get_l2_order(self, stock_code: str) -> Dict:
-        """获取 L2 委托队列。"""
-
-        params = {"stock_code": stock_code}
-        status, data = await self._request_json_with_retry("GET", "/l2/order", params=params)
-        if status != 200:
-            raise RuntimeError(f"get_l2_order failed: {data}")
-        return data
-
-    async def get_l2_transaction(self, stock_code: str) -> Dict:
-        """获取 L2 逐笔成交。"""
-
-        params = {"stock_code": stock_code}
-        status, data = await self._request_json_with_retry("GET", "/l2/transaction", params=params)
-        if status != 200:
-            raise RuntimeError(f"get_l2_transaction failed: {data}")
         return data
 
     async def download_history_data(self, stock_code: str, period: str = "1d", start_time: str = "", end_time: str = "") -> Dict:

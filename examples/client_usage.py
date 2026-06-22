@@ -192,20 +192,13 @@ async def example_4_trading():
 
 
 async def example_5_extended_data():
-    """示例5: 扩展数据 - 财务、日历、分红"""
+    """示例5: 扩展数据 - 财务、分红"""
     print("\n" + "=" * 60)
     print("示例5: 扩展数据查询")
     print("=" * 60)
     
     config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
-    
-    # 新股申购额度
-    print("\n🆕 新股申购额度:")
-    purchase_limit = await client.get_new_purchase_limit()
-    print(f"  科创板: {purchase_limit.get('KCB', 0):,}股")
-    print(f"  上交所: {purchase_limit.get('SH', 0):,}股")
-    print(f"  深交所: {purchase_limit.get('SZ', 0):,}股")
     
     # 财务数据
     print("\n💼 600000.SH 财务数据:")
@@ -220,24 +213,6 @@ async def example_5_extended_data():
         print(f"  现金流量表: {cashflow.get('count', 0)} 条记录")
     else:
         print("  (暂无数据)")
-    
-    # 交易日历
-    print("\n📅 交易日历 (2024年12月):")
-    try:
-        calendar_resp = await client.get_trading_calendar(
-            market="SH",
-            start_time="20241201",
-            end_time="20241231"
-        )
-        # 响应可能是 {"calendar": [...]} 或直接是 list
-        cal_data = calendar_resp.get("calendar", calendar_resp) if isinstance(calendar_resp, dict) else calendar_resp
-        if cal_data:
-            print(f"  共{len(cal_data)}个交易日")
-            print(f"  示例: {cal_data[:5] if len(cal_data) >= 5 else cal_data}")
-        else:
-            print("  (暂无数据)")
-    except Exception as e:
-        print(f"  查询失败: {e}")
     
     # 分红信息
     print("\n💰 600000.SH 分红信息:")
@@ -348,7 +323,7 @@ async def main():
         print("  - 修改配置中的host/port以连接到您的QMT Bridge服务")
         print("  - 实际交易前请充分测试")
         print("  - 生产环境建议启用日志记录")
-        print("\n📖 更多文档: README_SDK.md")
+        print("\n📖 更多文档: docs/guides/sdk_guide.md")
         
     except Exception as e:
         print(f"\n❌ 执行出错: {e}")

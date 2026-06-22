@@ -7,7 +7,7 @@
 3. 让外部项目可以直接通过 `from qmt_bridge import ...` 使用能力，
    而不必关心内部目录结构
 
-从“项目分层”的角度看：
+从"项目分层"的角度看：
 
 - `app/` 是服务端实现
 - `sdk.py` 是客户端封装
@@ -22,8 +22,6 @@ from .app.schemas.models import (
     Direction,
     AssetResponse,
     Position,
-    CreditDetail,
-    PurchaseLimit
 )
 
 __all__ = [
@@ -38,7 +36,4 @@ __all__ = [
     # 账户相关模型
     "AssetResponse",
     "Position",
-    # 扩展账户/申购信息模型
-    "CreditDetail",
-    "PurchaseLimit",
 ]

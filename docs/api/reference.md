@@ -72,23 +72,7 @@ print(res.order_id)
 
 ---
 
-## 2. 扩展交易接口 (Extended Trading)
-
-### 融资融券详情 (Credit/Margin Detail)
-- **GET** `/credit_detail`
-- **SDK 方法**: `client.get_credit_detail()`
-
-### 新股申购额度 (Purchase Limit)
-- **GET** `/purchase_limit`
-- **SDK 方法**: `client.get_new_purchase_limit()`
-
-### IPO 信息 (IPO Data)
-- **GET** `/ipo_data`
-- **SDK 方法**: `client.get_ipo_data()`
-
----
-
-## 3. 行情数据 (Market Data)
+## 2. 行情数据 (Market Data)
 
 ### 历史 K 线 (Historical K-Line)
 - **GET** `/market_data` - 自动下载分钟数据
@@ -161,28 +145,19 @@ print(res.order_id)
 
 ---
 
-## 4. Extended Market Data (New)
+## 3. 扩展行情数据 (Extended Data)
 
-### Financial Reports
+### 财务数据 (Financial Reports)
 - **GET** `/financial`
 - **Query Params**: `stock_code`
-- Returns financial report data (EPS, Net Profit, etc.)
+- Returns financial report data (Balance, Income, CashFlow tables)
 
-### Trading Calendar
-- **GET** `/calendar`
-- **Query Params**: 
-  - `market` (必须): 市场代码，"SH" (上交所) 或 "SZ" (深交所)
-  - `start_time` (可选): 开始日期，格式 "YYYYMMDD"，例如 "20240101"
-  - `end_time` (可选): 结束日期，格式 "YYYYMMDD"，例如 "20241231"
-- **示例**: `GET /calendar?market=SH&start_time=20240101&end_time=20241231`
-- **Notes**: Returns trading dates. If SDK is incompatible, returns empty list with warning log (no longer 501).
-
-### Dividend Factors
+### 分红送转因子 (Dividend Factors)
 - **GET** `/dividends`
 - **Query Params**: `stock_code`
-- **Returns**: XR/XD factors.
+- **Returns**: XR/XD factors
 
-### Batch Market Data
+### 批量行情 (Batch Market Data)
 - **POST** `/market_data/batch`
 - **Body参数说明**:
   - `stock_list` (必须): 股票代码列表，例如 `["600000.SH", "000001.SZ"]`
@@ -217,28 +192,6 @@ print(res.order_id)
   }
   ```
 - **Note**: 使用正确的DataFrame索引方式，确保返回非空数据
-
-### Level 2 Quote ⭐ **权限要求说明**
-- **GET** `/l2/quote`
-- **Query Params**: `stock_code`
-- **Returns**: 
-  - Level 2 high-frequency quote data (requires L2 permission)
-  - 如果无权限，返回：`{"error": "Stock code invalid or L2 data not available. Requires Level 2 market data subscription."}`
-- **相关接口**:
-  - **GET** `/l2/order` - L2委托队列
-  - **GET** `/l2/transaction` - L2逐笔成交
-- **权限说明**: 
-  - L2数据需要向券商申请Level 2行情权限
-  - 通常需要单独付费订阅
-  - 测试环境可能无权限，会返回友好错误提示而不是500错误
-
-### Credit Liability
-- **GET** `/credit/liability`
-- **Returns**: Credit liability information (returns empty list if unsupported).
-
-### Credit Compacts
-- **GET** `/credit/compacts`
-- **Returns**: Credit contracts (returns empty list if unsupported).
 
 ### Full Market Subscription
 - **POST** `/subscribe/whole_quote`

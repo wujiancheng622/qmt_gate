@@ -215,61 +215,12 @@ async def get_trades():
 
 
 # --- 扩展信息类接口 ---
-# 下面这些接口不属于最基础的行情/交易功能，
-# 但对于融资融券、申购、财务、日历等场景仍然有价值。
-
-@router.get("/credit_detail")
-async def get_credit_detail():
-    """获取融资融券账户详情。"""
-
-    detail = await _call_api(qmt_service.get_credit_detail)
-    return detail if detail else {"message": "No credit detail available"}
-
-
-@router.get("/purchase_limit")
-async def get_purchase_limit():
-    """获取新股申购额度。"""
-
-    limit = await _call_api(qmt_service.get_new_purchase_limit)
-    return limit if limit else {"message": "No purchase limit data available"}
-
-
-@router.get("/ipo_data")
-async def get_ipo_data():
-    """获取 IPO 数据。"""
-
-    ipo = await _call_api(qmt_service.get_ipo_data)
-    return ipo if ipo else {"message": "No IPO data available"}
-
 
 @router.get("/financial")
 async def get_financial_data(stock_code: str):
     """获取财务报表数据。"""
 
     return await _call_api(qmt_service.get_financial_data, stock_code)
-
-
-@router.get("/calendar")
-async def get_trading_calendar(market: str, start_time: str = "", end_time: str = ""):
-    """获取交易日历。
-
-    这个接口在不同 xtquant 版本上的可用性不完全一致，
-    所以这里专门做了兼容判断，把“不支持”映射为 501。
-    """
-
-    try:
-        data = await _call_api(qmt_service.get_trading_calendar, market, start_time, end_time)
-        if data is None:
-            raise HTTPException(status_code=501, detail="Trading calendar not supported by current QMT client")
-        return {"market": market, "dates": data}
-    except HTTPException:
-        raise
-    except Exception as e:
-        msg = str(e)
-        if "未支持" in msg or "not support" in msg or "function not realize" in msg:
-            raise HTTPException(status_code=501, detail="Trading calendar not supported by current QMT client")
-        logger.exception("Failed to get trading calendar")
-        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/dividends")
@@ -325,46 +276,6 @@ async def get_market_data_batch(request: BatchMarketDataRequest):
         request.dividend_type,
         request.fill_data,
     )
-
-
-@router.get("/credit/liability")
-async def get_credit_liability():
-    """获取融资负债信息。"""
-
-    data = await _call_api(qmt_service.get_credit_liability)
-    return {"liabilities": data}
-
-
-@router.get("/credit/compacts")
-async def get_credit_compacts():
-    """获取融资融券合约信息。"""
-
-    data = await _call_api(qmt_service.get_stk_compacts)
-    return {"compacts": data}
-
-
-@router.get("/l2/quote")
-async def get_l2_quote(stock_code: str):
-    """获取 Level-2 行情。"""
-
-    data = await _call_api(qmt_service.get_l2_quote, stock_code)
-    return data if data else {}
-
-
-@router.get("/l2/order")
-async def get_l2_order(stock_code: str):
-    """获取 Level-2 委托队列。"""
-
-    data = await _call_api(qmt_service.get_l2_order, stock_code)
-    return data if data else {}
-
-
-@router.get("/l2/transaction")
-async def get_l2_transaction(stock_code: str):
-    """获取 Level-2 逐笔成交。"""
-
-    data = await _call_api(qmt_service.get_l2_transaction, stock_code)
-    return data if data else {}
 
 
 @router.post("/data/download")

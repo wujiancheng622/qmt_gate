@@ -318,51 +318,6 @@ class QMTService(XtQuantTraderCallback):
         ]
 
     # --- 扩展能力 ---
-    # 这一组接口主要覆盖融资融券、新股申购、财务、日历、L2 等非核心最小集合。
-    def get_credit_detail(self):
-        """查询融资融券账户详情。"""
-
-        if not self.connected:
-            return None
-        return self.trader.query_credit_detail(self.account)
-
-    def get_credit_liability(self):
-        """查询融资负债。
-
-        这里做了版本兼容处理，因为不同 xtquant / QMT 版本的函数名不完全一致。
-        """
-
-        if not self.connected:
-            return None
-        # QMT SDK 兼容性处理：不同版本 API 名称可能不同
-        # 常见名称：query_credit_liability, query_stk_liability等
-        if hasattr(self.trader, "query_credit_liability"):
-            return self.trader.query_credit_liability(self.account)
-        return []
-
-    def get_stk_compacts(self):
-        """查询融资融券合约。"""
-
-        if not self.connected:
-            return None
-        if hasattr(self.trader, "query_stk_compacts"):
-            return self.trader.query_stk_compacts(self.account)
-        return []
-
-    def get_new_purchase_limit(self):
-        """查询新股申购额度。"""
-
-        if not self.connected:
-            return None
-        return self.trader.query_new_purchase_limit(self.account)
-
-    def get_ipo_data(self):
-        """查询 IPO 数据。"""
-
-        if not self.connected:
-            return None
-        return self.trader.query_ipo_data()
-
     def get_financial_data(self, stock_code: str):
         """获取财务数据。
 
@@ -389,31 +344,6 @@ class QMTService(XtQuantTraderCallback):
                     }
             result[stock] = stock_data
         return result
-
-    def get_trading_calendar(self, market: str, start_time: str = "", end_time: str = ""):
-        """获取交易日历。
-
-        不同 xtquant 版本对这个接口的支持不完全一致，所以这里做了兜底处理。
-        """
-
-        from xtquant import xtdata
-        try:
-            # 如果调用方没传时间范围，则给一个较稳妥的默认区间。
-            if not start_time:
-                start_time = "20200101"
-            if not end_time:
-                import datetime
-                end_time = datetime.datetime.now().strftime("%Y%m%d")
-                
-            result = xtdata.get_trading_calendar(market, start_time, end_time)
-            # 某些 QMT 版本不支持此功能但返回空列表而非报错
-            if not result:
-                print(f"Warning: get_trading_calendar returned empty for market={market}")
-            return result
-        except Exception as e:
-            msg = str(e)
-            print(f"Warning: get_trading_calendar failed: {msg}")
-            return []
 
     def get_divid_factors(self, stock_code: str):
         """获取分红送转因子。
@@ -515,48 +445,6 @@ class QMTService(XtQuantTraderCallback):
             result[stock] = stock_data
 
         return result
-
-    def get_l2_quote(self, stock_code: str):
-        """获取 L2 行情。
-
-        L2 数据通常需要额外权限或订阅，因此这里对常见权限错误做了友好提示。
-        """
-
-        from xtquant import xtdata
-        try:
-            result = xtdata.get_l2_quote([stock_code])
-            return result.get(stock_code, {}) if result else {}
-        except Exception as e:
-            error_msg = str(e)
-            if "invalid" in error_msg.lower() or "not found" in error_msg.lower():
-                return {"error": "Stock code invalid or L2 data not available. Requires Level 2 market data subscription."}
-            raise
-
-    def get_l2_order(self, stock_code: str):
-        """获取 L2 委托队列。"""
-
-        from xtquant import xtdata
-        try:
-            result = xtdata.get_l2_order([stock_code])
-            return result.get(stock_code, {}) if result else {}
-        except Exception as e:
-            error_msg = str(e)
-            if "invalid" in error_msg.lower() or "not found" in error_msg.lower():
-                return {"error": "Stock code invalid or L2 data not available. Requires Level 2 market data subscription."}
-            raise
-
-    def get_l2_transaction(self, stock_code: str):
-        """获取 L2 逐笔成交。"""
-
-        from xtquant import xtdata
-        try:
-            result = xtdata.get_l2_transaction([stock_code])
-            return result.get(stock_code, {}) if result else {}
-        except Exception as e:
-            error_msg = str(e)
-            if "invalid" in error_msg.lower() or "not found" in error_msg.lower():
-                return {"error": "Stock code invalid or L2 data not available. Requires Level 2 market data subscription."}
-            raise
 
     # --- Callbacks ---
     def on_stock_order(self, order):
