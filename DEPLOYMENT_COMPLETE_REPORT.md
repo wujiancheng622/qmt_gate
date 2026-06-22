@@ -16,7 +16,7 @@
 tar czf /tmp/qmt-bridge-v2.1.0.tar.gz src/ pyproject.toml VERSION README.md
 
 # 直接传输到VM
-scp -r /tmp/qmt-v2.1.0-deploy/* zhang@192.168.122.132:'C:/qmt-bridge/releases/v2.1.0/'
+scp -r /tmp/qmt-v2.1.0-deploy/* zhang@127.0.0.1:'C:/qmt-bridge/releases/v2.1.0/'
 ```
 
 **上传文件清单**:
@@ -56,7 +56,7 @@ C:\qmt-bridge\current\VERSION → v2.1.0
 /home/sensen/dev/projects/QMT-bridge/VERSION → v2.1.0
 
 # 生产环境运行版本
-curl http://192.168.122.132:8001/health
+curl http://127.0.0.1:8001/health
 → ✅ 服务正常，QMT已连接
 ```
 
@@ -80,7 +80,7 @@ curl http://192.168.122.132:8001/health
 **清理方法**:
 ```bash
 for order_id in 1082140115 1082140137 1082140138 1082140203 1082140204 1082140205 1082140206; do
-  curl -X DELETE "http://192.168.122.132:8001/api/v1/orders/$order_id"
+  curl -X DELETE "http://127.0.0.1:8001/api/v1/orders/$order_id"
 done
 ```
 
@@ -164,45 +164,45 @@ Test Results: 20 passed, 4 failed
 **交易功能**:
 ```bash
 # 资金查询
-curl http://192.168.122.132:8001/api/v1/assets
+curl http://127.0.0.1:8001/api/v1/assets
 → {"cash":45558.42,"market_value":709338.64}
 
 # 持仓查询
-curl http://192.168.122.132:8001/api/v1/positions
+curl http://127.0.0.1:8001/api/v1/positions
 → 1个持仓 (603920.SH, 4800股, 市值¥197,232)
 
 # 订单查询
-curl http://192.168.122.132:8001/api/v1/orders
+curl http://127.0.0.1:8001/api/v1/orders
 → 测试订单已清理完毕
 ```
 
 **行情功能**:
 ```bash
 # 1分钟K线
-curl "http://192.168.122.132:8001/api/v1/market_data?stock_code=600000.SH&period=1m&count=2"
+curl "http://127.0.0.1:8001/api/v1/market_data?stock_code=600000.SH&period=1m&count=2"
 → ✅ 返回2条K线数据
 
 # 日K线
-curl "http://192.168.122.132:8001/api/v1/market_data?stock_code=600000.SH&period=1d&count=5"
+curl "http://127.0.0.1:8001/api/v1/market_data?stock_code=600000.SH&period=1d&count=5"
 → ✅ 返回5条日K数据
 
 # 实时Tick
-curl "http://192.168.122.132:8001/api/v1/tick?stock_code=600000.SH"
+curl "http://127.0.0.1:8001/api/v1/tick?stock_code=600000.SH"
 → ✅ 返回实时快照
 ```
 
 **扩展功能**:
 ```bash
 # 板块列表
-curl http://192.168.122.132:8001/api/v1/sectors
+curl http://127.0.0.1:8001/api/v1/sectors
 → ✅ 返回70+板块
 
 # 合约信息
-curl "http://192.168.122.132:8001/api/v1/instrument?stock_code=600000.SH"
+curl "http://127.0.0.1:8001/api/v1/instrument?stock_code=600000.SH"
 → ✅ 返回浦发银行详情 (涨跌停价、流通盘等)
 
 # 新股申购额度
-curl http://192.168.122.132:8001/api/v1/purchase_limit
+curl http://127.0.0.1:8001/api/v1/purchase_limit
 → {"KCB":32000,"SH":32000,"SZ":41500}
 ```
 
@@ -317,7 +317,7 @@ timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
 ## 生产环境状态
 
 ### 服务信息
-- **运行主机**: Windows VM 192.168.122.132
+- **运行主机**: Windows VM 127.0.0.1
 - **监听端口**: 8001
 - **部署路径**: `C:\qmt-bridge\current` → `C:\qmt-bridge\releases\v2.1.0`
 - **进程状态**: ✅ Running
@@ -364,7 +364,7 @@ timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
 3. **更新测试脚本**: 修复 `comprehensive_api_test.py` 中的4个参数错误
 
 ### 中期 (1个月内)
-1. **WebSocket测试**: 验证 `ws://192.168.122.132:8001/api/v1/ws/events` 长连接稳定性
+1. **WebSocket测试**: 验证 `ws://127.0.0.1:8001/api/v1/ws/events` 长连接稳定性
 2. **压力测试**: 验证并发限流机制 (模拟>100并发请求)
 3. **自动化部署**: 创建部署脚本 `deploy.sh` 简化流程
 

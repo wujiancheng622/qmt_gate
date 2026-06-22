@@ -34,7 +34,7 @@ from qmt_bridge import QMTClient, QMTClientConfig
 
 # 配置客户端
 config = QMTClientConfig(
-    host="192.168.122.132",  # QMT Bridge服务地址
+    host="127.0.0.1",  # QMT Bridge服务地址
     port=8001,                # 服务端口
     timeout=60,               # 请求超时（秒）
     max_retries=3,            # 最大重试次数
@@ -263,7 +263,7 @@ class QMTSession:
         pass
 
 async def main():
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     async with QMTSession(config) as client:
         assets = await client.get_assets()
         print(assets)
@@ -321,7 +321,7 @@ from qmt_bridge import QMTClientConfig
 
 def get_client_config():
     return QMTClientConfig(
-        host=os.getenv("QMT_HOST", "192.168.122.132"),
+        host=os.getenv("QMT_HOST", "127.0.0.1"),
         port=int(os.getenv("QMT_PORT", "8001")),
         timeout=int(os.getenv("QMT_TIMEOUT", "60")),
         max_retries=int(os.getenv("QMT_MAX_RETRIES", "3")),

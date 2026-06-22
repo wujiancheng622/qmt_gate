@@ -1,7 +1,7 @@
 # QMT Bridge v2.0.1 线上服务审计报告
 
 **审计时间**: 2024-01-12  
-**审计对象**: 虚拟机 192.168.122.132:8001 (v2.0.1)  
+**审计对象**: 虚拟机 127.0.0.1:8001 (v2.0.1)  
 **本地代码版本**: v2.1.0 (开发中，未部署)  
 
 ---
@@ -21,7 +21,7 @@
 ### 1.1 版本验证
 ```bash
 # 虚拟机部署版本
-ssh zhang@192.168.122.132 "type C:\qmt-bridge\releases\v2.0.1\VERSION"
+ssh zhang@127.0.0.1 "type C:\qmt-bridge\releases\v2.0.1\VERSION"
 输出: v2.0.1
 
 # 本地开发版本
@@ -280,12 +280,12 @@ class BatchMarketDataRequest(BaseModel):
    ```bash
    # 取消7个AUTO_TEST订单
    for order_id in 1082140115 1082140137 ...; do
-       curl -X DELETE http://192.168.122.132:8001/api/v1/orders/$order_id
+       curl -X DELETE http://127.0.0.1:8001/api/v1/orders/$order_id
    done
    ```
 
 4. **WebSocket事件流测试** (预计30分钟)
-   - 测试 `ws://192.168.122.132:8001/api/v1/ws/events`
+   - 测试 `ws://127.0.0.1:8001/api/v1/ws/events`
    - 验证 ORDER_UPDATE 和 TRADE_REPORT 事件
 
 ### P2 - 下周优化
@@ -306,19 +306,19 @@ cd /home/sensen/dev/projects/QMT-bridge
 ### 手动测试失败的4个接口
 ```bash
 # 1. sector_stocks (错误调用)
-curl "http://192.168.122.132:8001/api/v1/sector_stocks?sector=沪深A股"
+curl "http://127.0.0.1:8001/api/v1/sector_stocks?sector=沪深A股"
 # 返回: 422 - Field 'sector_name' required
 
 # 2. sector_stocks (正确调用)
-curl "http://192.168.122.132:8001/api/v1/sector_stocks?sector_name=%E6%B2%AA%E6%B7%B1A%E8%82%A1"
+curl "http://127.0.0.1:8001/api/v1/sector_stocks?sector_name=%E6%B2%AA%E6%B7%B1A%E8%82%A1"
 # 返回: 成功
 
 # 3. calendar (按文档调用会失败)
-curl "http://192.168.122.132:8001/api/v1/calendar?stock_code=600000.SH"
+curl "http://127.0.0.1:8001/api/v1/calendar?stock_code=600000.SH"
 # 返回: 422 - Field 'market' required
 
 # 4. calendar (正确调用)
-curl "http://192.168.122.132:8001/api/v1/calendar?market=SH&start_time=20241201&end_time=20241231"
+curl "http://127.0.0.1:8001/api/v1/calendar?market=SH&start_time=20241201&end_time=20241231"
 # 返回: 成功
 ```
 

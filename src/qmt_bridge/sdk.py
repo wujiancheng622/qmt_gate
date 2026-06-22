@@ -43,13 +43,13 @@ class QMTClientConfig:
     - `retry_delay`: 每轮重试的基础等待时间
 
     Args:
-        host: QMT Service host address (default: "192.168.122.132")
+        host: QMT Service host address (default: "127.0.0.1")
         port: QMT Service port (default: 8001)
         timeout: Request timeout in seconds (default: 60)
         max_retries: Maximum number of retries for failed requests (default: 3)
         retry_delay: Delay between retries in seconds (default: 1.0)
     """
-    host: str = "192.168.122.132"
+    host: str = "127.0.0.1"
     port: int = 8001
     timeout: int = 60  # 请求超时（秒）
     max_retries: int = 3  # 最大重试次数

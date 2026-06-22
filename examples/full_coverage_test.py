@@ -4,7 +4,7 @@ from qmt_bridge import QMTClient, QMTClientConfig
 
 async def main():
     # Configure client to connect to VM service
-    config = QMTClientConfig(host="192.168.122.132", port=8001)
+    config = QMTClientConfig(host="127.0.0.1", port=8001)
     client = QMTClient(config)
     
     print("=== QMT Full Interface Coverage Test ===\n")

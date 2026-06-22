@@ -25,7 +25,7 @@
 
 ### 2.1 虚拟机环境（Windows / QMT 端）
 
-- 系统：Windows（通过 `ssh zhang@192.168.122.132` 连接）。
+- 系统：Windows（通过 `ssh zhang@127.0.0.1` 连接）。
 - QMT 安装目录（数据）：  
   - `C:\国金证券QMT交易端\userdata_mini`  
   - 在 Bridge 中由配置 `MINI_QMT_PATH` 控制（`src/qmt_bridge/app/core/config.py:4-12`）。
@@ -35,7 +35,7 @@
   - `C:\Users\zhang\Desktop\QMT-bridge\src\qmt_bridge`
   - 入口文件：`main.py`（`src/qmt_bridge/main.py:1-24`）
 - 服务启动（典型命令）：
-  - `ssh zhang@192.168.122.132 "set PYTHONPATH=C:\Users\zhang\Desktop\QMT-bridge\src && cd C:\Users\zhang\Desktop\QMT-bridge\src\qmt_bridge && C:\Users\zhang\miniconda3\python.exe main.py"`
+  - `ssh zhang@127.0.0.1 "set PYTHONPATH=C:\Users\zhang\Desktop\QMT-bridge\src && cd C:\Users\zhang\Desktop\QMT-bridge\src\qmt_bridge && C:\Users\zhang\miniconda3\python.exe main.py"`
 
 ### 2.2 本地主机环境（Linux / 调用端）
 
@@ -48,10 +48,10 @@
   - 接口文档：
     - API 参考：`docs/api/reference.md`
 - 对外访问虚拟机服务：
-  - Base URL：`http://192.168.122.132:8001`
+  - Base URL：`http://127.0.0.1:8001`
   - API 前缀：`/api/v1`
   - WebSocket：
-    - `ws://192.168.122.132:8001/api/v1/ws/events`
+    - `ws://127.0.0.1:8001/api/v1/ws/events`
 
 ---
 
@@ -218,7 +218,7 @@
 1. 在虚拟机中启动 Bridge 服务（可通过 SSH 命令或本地脚本）。
 2. 本地执行连通性测试：
    - `make test-api`（`Makefile:86-90`）或
-   - `curl -f http://192.168.122.132:8001/api/v1/assets`
+   - `curl -f http://127.0.0.1:8001/api/v1/assets`
 
 ### 7.2 回归测试：`verify_suite.py`
 

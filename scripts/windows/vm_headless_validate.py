@@ -2,7 +2,7 @@ import time
 import requests
 import sys
 
-BASE_URL = "http://192.168.122.132:8001"
+BASE_URL = "http://127.0.0.1:8001"
 
 def check_service_health():
     print(f"Checking service health at {BASE_URL}...")

@@ -133,7 +133,7 @@ class BatchMarketDataRequest(BaseModel):
 
 - **示例请求**:
   ```bash
-  curl -X POST http://192.168.122.132:8001/api/v1/subscribe/whole_quote \
+  curl -X POST http://127.0.0.1:8001/api/v1/subscribe/whole_quote \
     -H "Content-Type: application/json" \
     -d '{"market_list": ["SH", "SZ"]}'
   ```
@@ -158,13 +158,13 @@ async def subscribe_whole_quote(request: WholeQuoteRequest):
 
 ```bash
 # 1. sector_stocks (修复后应成功)
-curl "http://192.168.122.132:8001/api/v1/sector_stocks?sector_name=%E6%B2%AA%E6%B7%B1A%E8%82%A1"
+curl "http://127.0.0.1:8001/api/v1/sector_stocks?sector_name=%E6%B2%AA%E6%B7%B1A%E8%82%A1"
 
 # 2. calendar (修复后文档描述正确)
-curl "http://192.168.122.132:8001/api/v1/calendar?market=SH&start_time=20241201&end_time=20241231"
+curl "http://127.0.0.1:8001/api/v1/calendar?market=SH&start_time=20241201&end_time=20241231"
 
 # 3. market_data/batch (修复后应成功)
-curl -X POST http://192.168.122.132:8001/api/v1/market_data/batch \
+curl -X POST http://127.0.0.1:8001/api/v1/market_data/batch \
   -H "Content-Type: application/json" \
   -d '{
     "stock_list": ["600000.SH", "600036.SH"],
@@ -174,7 +174,7 @@ curl -X POST http://192.168.122.132:8001/api/v1/market_data/batch \
   }'
 
 # 4. subscribe/whole_quote (修复后应成功)
-curl -X POST http://192.168.122.132:8001/api/v1/subscribe/whole_quote \
+curl -X POST http://127.0.0.1:8001/api/v1/subscribe/whole_quote \
   -H "Content-Type: application/json" \
   -d '{"market_list": ["SH", "SZ"]}'
 ```

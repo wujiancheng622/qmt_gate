@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Dict, Any, List
 
-BASE_URL = "http://192.168.122.132:8001"
+BASE_URL = "http://127.0.0.1:8001"
 API_PREFIX = "/api/v1"
 HEADERS = {"Content-Type": "application/json"}
 ACCOUNT_ID = "55009640"

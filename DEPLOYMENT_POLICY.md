@@ -14,7 +14,7 @@
 
 本项目采用 **Linux开发 + Windows VM生产** 的混合架构：
 - **开发环境**: Linux主机 (`/home/sensen/dev/projects/QMT-bridge`)
-- **生产环境**: Windows VM (`192.168.122.132`, `C:\qmt-bridge`)
+- **生产环境**: Windows VM (`127.0.0.1`, `C:\qmt-bridge`)
 
 **代码修改在开发环境通过编译和单元测试≠生产环境可用**，必须完成VM部署并验证后才算完成。
 
@@ -54,10 +54,10 @@ tar czf /tmp/qmt-bridge-v2.X.Y.tar.gz \
     src/ pyproject.toml VERSION README.md
 
 # 上传到VM
-scp /tmp/qmt-bridge-v2.X.Y.tar.gz zhang@192.168.122.132:C:/Users/zhang/
+scp /tmp/qmt-bridge-v2.X.Y.tar.gz zhang@127.0.0.1:C:/Users/zhang/
 
 # 在VM上部署
-ssh zhang@192.168.122.132 'powershell -Command "
+ssh zhang@127.0.0.1 'powershell -Command "
     # 停止旧服务
     Get-Process | Where-Object {\$_.Name -like \"*python*\"} | Stop-Process -Force -ErrorAction SilentlyContinue;
     
@@ -72,12 +72,12 @@ ssh zhang@192.168.122.132 'powershell -Command "
 mkdir -p /tmp/qmt-vX.X.Y-deploy
 cp -r src pyproject.toml VERSION README.md /tmp/qmt-vX.X.Y-deploy/
 find /tmp/qmt-vX.X.Y-deploy -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null
-scp -r /tmp/qmt-vX.X.Y-deploy/* zhang@192.168.122.132:'C:/qmt-bridge/releases/vX.X.Y/'
+scp -r /tmp/qmt-vX.X.Y-deploy/* zhang@127.0.0.1:'C:/qmt-bridge/releases/vX.X.Y/'
 ```
 
 ### 4. 切换版本与重启
 ```bash
-ssh zhang@192.168.122.132 'powershell -Command "
+ssh zhang@127.0.0.1 'powershell -Command "
     # 删除旧symlink
     if (Test-Path C:\\qmt-bridge\\current) {
         Remove-Item C:\\qmt-bridge\\current -Force;
@@ -101,13 +101,13 @@ ssh zhang@192.168.122.132 'powershell -Command "
 sleep 10
 
 # 健康检查
-curl http://192.168.122.132:8001/health
+curl http://127.0.0.1:8001/health
 # 预期输出: {"status":"ok","connected":true}
 
 # 核心接口测试
-curl http://192.168.122.132:8001/api/v1/assets
-curl http://192.168.122.132:8001/api/v1/positions
-curl http://192.168.122.132:8001/api/v1/orders
+curl http://127.0.0.1:8001/api/v1/assets
+curl http://127.0.0.1:8001/api/v1/positions
+curl http://127.0.0.1:8001/api/v1/orders
 
 # 完整回归测试
 cd /home/sensen/dev/projects/QMT-bridge
@@ -147,7 +147,7 @@ cd /home/sensen/dev/projects/QMT-bridge
 如果部署后发现严重问题，立即回滚：
 
 ```bash
-ssh zhang@192.168.122.132 'powershell -Command "
+ssh zhang@127.0.0.1 'powershell -Command "
     # 停止故障版本
     Get-Process | Where-Object {\$_.Name -like \"*python*\"} | Stop-Process -Force;
     
@@ -162,7 +162,7 @@ ssh zhang@192.168.122.132 'powershell -Command "
 
 # 验证回滚
 sleep 10
-curl http://192.168.122.132:8001/health
+curl http://127.0.0.1:8001/health
 ```
 
 ---
@@ -230,7 +230,7 @@ python -m qmt_bridge.main  # 手动启动查看错误
 ### 推荐工具
 - **Cron定时检查**:
   ```bash
-  */5 * * * * curl -f http://192.168.122.132:8001/health || echo "Service DOWN" | mail -s "QMT Bridge Alert" admin@example.com
+  */5 * * * * curl -f http://127.0.0.1:8001/health || echo "Service DOWN" | mail -s "QMT Bridge Alert" admin@example.com
   ```
 
 ---

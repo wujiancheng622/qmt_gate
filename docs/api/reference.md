@@ -253,7 +253,7 @@ print(res.order_id)
   - `market_list` (必须): 市场代码列表，例如 `["SH", "SZ", "SHF"]`
 - **示例**:
   ```bash
-  curl -X POST http://192.168.122.132:8001/api/v1/subscribe/whole_quote \
+  curl -X POST http://127.0.0.1:8001/api/v1/subscribe/whole_quote \
     -H "Content-Type: application/json" \
     -d '{"market_list": ["SH", "SZ"]}'
   ```

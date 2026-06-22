@@ -23,7 +23,7 @@
 - 源代码根目录：`/home/sensen/dev/projects/QMT-bridge/src/qmt_bridge`
 - 目标 VM 目录：`C:\Users\zhang\src\qmt_bridge`
 - 同步方式（示例）：
-  - `scp -r src/qmt_bridge/* zhang@192.168.122.132:src/qmt_bridge/`
+  - `scp -r src/qmt_bridge/* zhang@127.0.0.1:src/qmt_bridge/`
 - 同步完成后必须执行：
   - `schtasks /end /TN QMTBridgeTask`
   - `schtasks /run /TN QMTBridgeTask`

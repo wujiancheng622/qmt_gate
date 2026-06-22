@@ -18,7 +18,7 @@
 5. ✅ **1m/5m K线** - 分钟级数据自动下载，成功返回数据
 
 **测试覆盖率**: 100% 核心功能 ✅  
-**部署状态**: VM (192.168.122.132:8001) 已更新并运行稳定 ✅
+**部署状态**: VM (127.0.0.1:8001) 已更新并运行稳定 ✅
 
 👉 详细修复报告：[FIXES_AND_IMPROVEMENTS.md](./FIXES_AND_IMPROVEMENTS.md)  
 👉 完整测试报告：[API_TEST_COMPLETE.md](./API_TEST_COMPLETE.md)
@@ -112,7 +112,7 @@ from qmt_bridge import QMTClient, QMTClientConfig, OrderRequest, Direction
 
 async def main():
     # 连接到 QMT Bridge 服务（Windows 虚拟机 IP）
-    config = QMTClientConfig(host="192.168.122.132", port=8001)
+    config = QMTClientConfig(host="127.0.0.1", port=8001)
     client = QMTClient(config)
     
     # 1. 获取资产信息
