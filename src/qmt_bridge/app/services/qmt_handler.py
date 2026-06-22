@@ -13,12 +13,16 @@
 
 import time
 import queue
-from typing import List, Dict
+import threading
+import logging
+from typing import List, Dict, Set
 from ..core.config import settings
 from ..schemas.models import OrderRequest
 
 from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
 from xtquant.xttype import StockAccount
+
+logger = logging.getLogger(__name__)
 
 
 class QMTService(XtQuantTraderCallback):
@@ -50,6 +54,13 @@ class QMTService(XtQuantTraderCallback):
         self.queue = queue.Queue()  # 订单/成交回调通过该队列向 WebSocket 层传递
         self.connected = False  # 当前是否已完成 QMT 连接
 
+        # 重连相关状态
+        self._reconnect_thread = None
+        self._reconnect_stop = threading.Event()
+        # 记录已推送过的 order_id 和 成交记录，用于重连后去重
+        self._pushed_order_ids: Set[str] = set()
+        self._pushed_trade_keys: Set[str] = set()
+
         self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
         self.account = StockAccount(self.account_id)
 
@@ -70,10 +81,14 @@ class QMTService(XtQuantTraderCallback):
             print("QMT Connected successfully")
         else:
             print(f"QMT Connection failed: {res}")
+            # 首次启动连接失败也启动后台重连
+            self._start_reconnect()
 
     def stop(self):
-        """停止底层 trader 并标记连接断开。"""
+        """停止底层 trader、重连线程并标记连接断开。"""
 
+        # 先停重连线程，避免在 trader.stop() 过程中又触发重连
+        self._stop_reconnect()
         self.trader.stop()
         self.connected = False
 
@@ -551,11 +566,15 @@ class QMTService(XtQuantTraderCallback):
         再由 WebSocket 端去消费，避免回调线程和异步发送逻辑直接耦合。
         """
 
+        order_id = str(order.order_id)
+        # 记录已推送的 order_id，用于重连后去重
+        self._pushed_order_ids.add(order_id)
+
         event = {
             "type": "ORDER_UPDATE",
             "timestamp": time.time(),
             "data": {
-                "order_id": order.order_id,
+                "order_id": order_id,
                 "status": order.order_status,
                 "stock_code": order.stock_code,
                 "volume": order.order_volume,
@@ -568,11 +587,17 @@ class QMTService(XtQuantTraderCallback):
     def on_stock_trade(self, trade):
         """成交回报回调。"""
 
+        order_id = str(trade.order_id)
+        traded_time = str(trade.traded_time)
+        # 用 order_id + traded_time 组合作为成交的唯一键
+        trade_key = f"{order_id}_{traded_time}"
+        self._pushed_trade_keys.add(trade_key)
+
         event = {
             "type": "TRADE_REPORT",
             "timestamp": time.time(),
             "data": {
-                "order_id": trade.order_id,
+                "order_id": order_id,
                 "stock_code": trade.stock_code,
                 "traded_price": trade.traded_price,
                 "traded_volume": trade.traded_volume,
@@ -582,11 +607,155 @@ class QMTService(XtQuantTraderCallback):
         self.queue.put(event)
 
     def on_disconnected(self):
-        """QMT 断连回调。"""
+        """QMT 断连回调。
 
-        print("QMT Disconnected")
+        标记断连状态并通知 WebSocket 客户端，
+        同时启动后台重连线程自动恢复连接。
+        """
+
+        logger.warning("QMT Disconnected, starting auto-reconnect...")
         self.connected = False
-        self.queue.put({"type": "ERROR", "data": {"message": "Disconnected"}})
+        self.queue.put({"type": "ERROR", "data": {"message": "Disconnected, reconnecting..."}})
+        self._start_reconnect()
+
+    # --- 重连机制 ---
+    def _start_reconnect(self):
+        """启动后台重连线程（如果尚未启动）。"""
+
+        if self._reconnect_thread is not None and self._reconnect_thread.is_alive():
+            # 重连线程已经在跑了，不重复启动
+            return
+        self._reconnect_stop.clear()
+        self._reconnect_thread = threading.Thread(
+            target=self._reconnect_loop,
+            name="qmt-reconnect",
+            daemon=True
+        )
+        self._reconnect_thread.start()
+
+    def _stop_reconnect(self):
+        """停止重连线程。"""
+
+        self._reconnect_stop.set()
+        if self._reconnect_thread is not None:
+            self._reconnect_thread.join(timeout=5)
+            self._reconnect_thread = None
+
+    def _reconnect_loop(self):
+        """后台重连循环。
+
+        每 5 秒尝试一次重连，直到成功或服务被停止。
+        重连成功后自动补充查询断连期间的委托和成交。
+        """
+
+        attempt = 0
+        reconnect_interval = 5  # 重试间隔（秒）
+
+        while not self._reconnect_stop.is_set():
+            attempt += 1
+            logger.info("Reconnect attempt %d (waiting %ss)...", attempt, reconnect_interval)
+
+            # 等待重试间隔（可被 stop 提前中断）
+            if self._reconnect_stop.wait(reconnect_interval):
+                break
+
+            if self._reconnect_stop.is_set():
+                break
+
+            try:
+                # 每次重连需要创建新的 trader 实例
+                # 因为旧连接的 trader 对象可能已经处于无效状态
+                self.session_id = int(time.time())
+                new_trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
+                new_trader.register_callback(self)
+                new_trader.start()
+                res = new_trader.connect()
+
+                if res == 0:
+                    new_trader.subscribe(self.account)
+                    # 替换旧 trader
+                    try:
+                        self.trader.stop()
+                    except Exception:
+                        pass
+                    self.trader = new_trader
+                    self.connected = True
+                    logger.info("QMT reconnected successfully after %d attempts.", attempt)
+
+                    # 通知 WebSocket 客户端已恢复
+                    self.queue.put({
+                        "type": "INFO",
+                        "data": {"message": "Reconnected", "attempts": attempt}
+                    })
+
+                    # 补充查询断连期间的委托和成交
+                    self._sync_missed_orders()
+                    break
+                else:
+                    logger.warning("Reconnect attempt %d failed: connect returned %s", attempt, res)
+                    try:
+                        new_trader.stop()
+                    except Exception:
+                        pass
+            except Exception as e:
+                logger.warning("Reconnect attempt %d failed with exception: %s", attempt, e)
+
+    def _sync_missed_orders(self):
+        """重连后补充查询当日委托和成交。
+
+        QMT 断连期间发生的委托状态变化和成交不会通过回调补发，
+        但 query_stock_orders / query_stock_trades 返回的是当日全量数据，
+        所以可以查出断连期间错过的记录，做去重后塞入 queue。
+        """
+
+        try:
+            # 查询全量委托，筛选出之前没推送过的
+            orders = self.trader.query_stock_orders(self.account, False)
+            new_order_count = 0
+            for o in (orders or []):
+                order_id = str(o.order_id)
+                if order_id not in self._pushed_order_ids:
+                    new_order_count += 1
+                    event = {
+                        "type": "ORDER_UPDATE",
+                        "timestamp": time.time(),
+                        "data": {
+                            "order_id": order_id,
+                            "status": o.order_status,
+                            "stock_code": o.stock_code,
+                            "volume": o.order_volume,
+                            "strategy_name": getattr(o, "strategy_name", ""),
+                            "order_remark": getattr(o, "order_remark", "")
+                        }
+                    }
+                    self.queue.put(event)
+
+            # 查询全量成交，筛选出之前没推送过的
+            trades = self.trader.query_stock_trades(self.account)
+            new_trade_count = 0
+            for t in (trades or []):
+                order_id = str(t.order_id)
+                traded_time = str(t.traded_time)
+                trade_key = f"{order_id}_{traded_time}"
+                if trade_key not in self._pushed_trade_keys:
+                    new_trade_count += 1
+                    event = {
+                        "type": "TRADE_REPORT",
+                        "timestamp": time.time(),
+                        "data": {
+                            "order_id": order_id,
+                            "stock_code": t.stock_code,
+                            "traded_price": t.traded_price,
+                            "traded_volume": t.traded_volume,
+                            "traded_time": t.traded_time
+                        }
+                    }
+                    self.queue.put(event)
+
+            logger.info("Synced missed data after reconnect: %d new orders, %d new trades",
+                        new_order_count, new_trade_count)
+        except Exception as e:
+            logger.error("Failed to sync missed orders/trades after reconnect: %s", e)
 
 
 # 全局单例实例，供整个 FastAPI 服务共享。
