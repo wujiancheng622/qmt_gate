@@ -494,6 +494,73 @@ class QMTService(XtQuantTraderCallback):
         }
         self.queue.put(event)
 
+    def on_stock_asset(self, asset):
+        """资金变动回调。
+
+        当账户资金发生变化（如下单冻结、成交扣款等）时触发。
+        """
+
+        logger.info("Asset update: account=%s, cash=%s, total_asset=%s",
+                    getattr(asset, "account_id", ""),
+                    getattr(asset, "cash", ""),
+                    getattr(asset, "total_asset", ""))
+        event = {
+            "type": "ASSET_UPDATE",
+            "timestamp": time.time(),
+            "data": {
+                "account_id": str(getattr(asset, "account_id", "")),
+                "cash": getattr(asset, "cash", 0.0),
+                "market_value": getattr(asset, "market_value", 0.0),
+                "total_asset": getattr(asset, "total_asset", 0.0)
+            }
+        }
+        self.queue.put(event)
+
+    def on_order_error(self, order_error):
+        """下单失败回调。
+
+        QMT 拒绝委托时触发，例如余额不足、代码无效、超出涨跌停等。
+        """
+
+        logger.warning("Order error: order_id=%s, error_id=%s, error_msg=%s",
+                       getattr(order_error, "order_id", ""),
+                       getattr(order_error, "error_id", ""),
+                       getattr(order_error, "error_msg", ""))
+        event = {
+            "type": "ORDER_ERROR",
+            "timestamp": time.time(),
+            "data": {
+                "order_id": str(getattr(order_error, "order_id", "")),
+                "error_id": getattr(order_error, "error_id", 0),
+                "error_msg": getattr(order_error, "error_msg", ""),
+                "strategy_name": getattr(order_error, "strategy_name", ""),
+                "order_remark": getattr(order_error, "order_remark", "")
+            }
+        }
+        self.queue.put(event)
+
+    def on_cancel_error(self, cancel_error):
+        """撤单失败回调。
+
+        QMT 拒绝撤单时触发，例如订单已成交、订单不存在等。
+        """
+
+        logger.warning("Cancel error: order_id=%s, error_id=%s, error_msg=%s",
+                       getattr(cancel_error, "order_id", ""),
+                       getattr(cancel_error, "error_id", ""),
+                       getattr(cancel_error, "error_msg", ""))
+        event = {
+            "type": "CANCEL_ERROR",
+            "timestamp": time.time(),
+            "data": {
+                "order_id": str(getattr(cancel_error, "order_id", "")),
+                "order_sysid": getattr(cancel_error, "order_sysid", ""),
+                "error_id": getattr(cancel_error, "error_id", 0),
+                "error_msg": getattr(cancel_error, "error_msg", "")
+            }
+        }
+        self.queue.put(event)
+
     def on_disconnected(self):
         """QMT 断连回调。
 
