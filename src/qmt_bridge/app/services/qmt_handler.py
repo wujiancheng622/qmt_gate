@@ -115,14 +115,11 @@ class QMTService(XtQuantTraderCallback):
         if not self.connected:
             return []
 
-        positions = self.trader.query_stock_position(self.account, "")
+        # 注意：query_stock_position(account, code) 只返回单只股票持仓，
+        # query_stock_positions(account) 才返回全部持仓列表。
+        positions = self.trader.query_stock_positions(self.account)
         if not positions:
             return []
-
-        # 某些 QMT 版本在只返回一条持仓时可能直接给单对象而不是列表，
-        # 这里统一包成列表，方便后续处理逻辑保持稳定。
-        if not isinstance(positions, list):
-            positions = [positions]
 
         return [
             {
@@ -168,7 +165,7 @@ class QMTService(XtQuantTraderCallback):
             )
             
         data = xtdata.get_market_data(
-            field_list=["time", "open", "high", "low", "close", "volume", "amount", "settle", "open_interest"],
+            field_list=["time", "open", "high", "low", "close", "volume", "amount", "settle", "openInterest"],
             stock_list=[stock_code],
             period=period,
             count=count,
@@ -181,6 +178,7 @@ class QMTService(XtQuantTraderCallback):
         # xtdata 返回的是 field -> DataFrame 的结构，
         # 每个字段一张表、行是股票、列是时间点。
         # 下面要把它重新组装成客户端更容易消费的 bars 列表。
+        # 注意：xtdata 的字段名使用驼峰（如 openInterest），不是下划线
         time_df = data.get("time")
         open_df = data.get("open")
         high_df = data.get("high")
@@ -189,7 +187,13 @@ class QMTService(XtQuantTraderCallback):
         volume_df = data.get("volume")
         amount_df = data.get("amount")
         settle_df = data.get("settle")
-        oi_df = data.get("open_interest")
+        oi_df = data.get("openInterest")
+
+        # 调试日志：返回数据概况，帮助排查空数据问题
+        if time_df is None:
+            print(f"DEBUG get_market_data: time_df is None. data keys={list(data.keys()) if data else 'empty'}")
+        elif stock_code not in time_df.index:
+            print(f"DEBUG get_market_data: stock_code '{stock_code}' not in index. index={list(time_df.index)}")
 
         if time_df is None or stock_code not in time_df.index:
             return {"stock_code": stock_code, "bars": []}
@@ -214,7 +218,7 @@ class QMTService(XtQuantTraderCallback):
         return {"stock_code": stock_code, "bars": result}
 
     def get_tick_data(self, stock_code: str, count: int = 100):
-        """获取最新 Tick，并统一字段名。"""
+        """获取最新 Tick。"""
 
         from xtquant import xtdata
         tick = xtdata.get_full_tick([stock_code])
@@ -223,25 +227,8 @@ class QMTService(XtQuantTraderCallback):
         data = tick.get(stock_code)
         if not data:
             return {}
-        return {
-            "time": data.get("time"),
-            "price": data.get("lastPrice"),
-            "open": data.get("open"),
-            "high": data.get("high"),
-            "low": data.get("low"),
-            "last_close": data.get("lastClose"),
-            "amount": data.get("amount"),
-            "volume": data.get("volume"),
-            "pvolume": data.get("pvolume"),
-            "stock_status": data.get("stockStatus"),
-            "open_int": data.get("openInt"),
-            "last_settle_price": data.get("lastSettlePrice"),
-            "settle_price": data.get("settlePrice"),
-            "ask_price": data.get("askPrice"),
-            "ask_vol": data.get("askVol"),
-            "bid_price": data.get("bidPrice"),
-            "bid_vol": data.get("bidVol")
-        }
+        # 直接返回 xtdata 原始字段名，方便对照 xtdata 文档
+        return data
 
     def get_sector_list(self):
         """获取板块列表。"""
@@ -362,10 +349,31 @@ class QMTService(XtQuantTraderCallback):
         return self.trader.query_ipo_data()
 
     def get_financial_data(self, stock_code: str):
-        """获取财务数据。"""
+        """获取财务数据。
+
+        xtdata.get_financial_data 返回 {stock: {table: DataFrame}} 结构，
+        DataFrame 无法直接 JSON 序列化，这里转成 dict 再返回。
+        """
 
         from xtquant import xtdata
-        return xtdata.get_financial_data([stock_code])
+        raw = xtdata.get_financial_data([stock_code])
+        if not raw:
+            return {}
+        # 把每张 DataFrame 转成 {columns: [...], rows: [[...], ...]}
+        result = {}
+        for stock, tables in raw.items():
+            stock_data = {}
+            for table_name, df in tables.items():
+                if df is None or (hasattr(df, "empty") and df.empty):
+                    stock_data[table_name] = {"columns": [], "rows": [], "count": 0}
+                else:
+                    stock_data[table_name] = {
+                        "columns": list(df.columns),
+                        "rows": df.values.tolist(),
+                        "count": len(df),
+                    }
+            result[stock] = stock_data
+        return result
 
     def get_trading_calendar(self, market: str, start_time: str = "", end_time: str = ""):
         """获取交易日历。
@@ -382,17 +390,33 @@ class QMTService(XtQuantTraderCallback):
                 import datetime
                 end_time = datetime.datetime.now().strftime("%Y%m%d")
                 
-            return xtdata.get_trading_calendar(market, start_time, end_time)
+            result = xtdata.get_trading_calendar(market, start_time, end_time)
+            # 某些 QMT 版本不支持此功能但返回空列表而非报错
+            if not result:
+                print(f"Warning: get_trading_calendar returned empty for market={market}")
+            return result
         except Exception as e:
             msg = str(e)
             print(f"Warning: get_trading_calendar failed: {msg}")
             return []
 
     def get_divid_factors(self, stock_code: str):
-        """获取分红送转因子。"""
+        """获取分红送转因子。
+
+        xtdata.get_divid_factors 返回 DataFrame，无法直接 JSON 序列化，
+        这里转成 dict 再返回。
+        """
 
         from xtquant import xtdata
-        return xtdata.get_divid_factors(stock_code)
+        df = xtdata.get_divid_factors(stock_code)
+        if df is None or (hasattr(df, "empty") and df.empty):
+            return {"columns": [], "rows": [], "count": 0}
+        return {
+            "columns": list(df.columns),
+            "rows": df.values.tolist(),
+            "index": list(df.index),
+            "count": len(df),
+        }
 
     def subscribe_whole_quote(self, market_list: List[str]):
         """订阅全市场行情。"""
@@ -419,6 +443,11 @@ class QMTService(XtQuantTraderCallback):
         if not stock_list:
             return {}
 
+        # 先下载再查询，确保本地有缓存
+        for stock in stock_list:
+            dl_start = start_time if start_time else "20200101"
+            xtdata.download_history_data(stock_code=stock, period=period, start_time=dl_start, end_time=end_time)
+
         data = xtdata.get_market_data(
             field_list=field_list,
             stock_list=stock_list,
@@ -429,6 +458,13 @@ class QMTService(XtQuantTraderCallback):
             dividend_type=dividend_type,
             fill_data=fill_data
         )
+
+        # 调试日志：检查返回数据
+        if "time" not in data or data.get("time") is None:
+            print(f"DEBUG get_market_data_ex: no time field. period={period} count={count} start={start_time} end={end_time} data_keys={list(data.keys()) if data else 'empty'}")
+        else:
+            time_df = data["time"]
+            print(f"DEBUG get_market_data_ex: time_df shape={time_df.shape} index={list(time_df.index)} cols_count={len(time_df.columns)}")
 
         # 这里的核心工作仍然是“DataFrame 风格 -> JSON 风格”的转换。
         result = {}

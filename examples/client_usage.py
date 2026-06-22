@@ -16,7 +16,7 @@ async def example_1_basic_query():
     
     # 配置客户端
     config = QMTClientConfig(
-        host="192.168.122.132",
+        host="127.0.0.1",
         port=8001,
         timeout=60,
         max_retries=3
@@ -39,14 +39,15 @@ async def example_1_basic_query():
               f"市值¥{pos.market_value:,.2f}")
     
     # 查询委托
-    orders = await client.get_orders(cancelable_only=False)
-    print(f"\n📝 委托单 (共{len(orders)}笔):")
-    for order in orders[:5]:  # 只显示前5笔
-        status_map = {48: "未报", 49: "待报", 50: "已报", 51: "已报待撤", 
+    orders_resp = await client.get_orders(cancelable_only=False)
+    order_list = orders_resp.get("orders", [])
+    print(f"\n📝 委托单 (共{len(order_list)}笔):")
+    for order in order_list[:5]:  # 只显示前5笔
+        status_map = {48: "未报", 49: "待报", 50: "已报", 51: "已报待撤",
                      52: "部成待撤", 53: "部撤", 54: "已撤", 55: "部成", 56: "已成"}
-        print(f"  订单{order.order_id}: {order.stock_code}, "
-              f"状态={status_map.get(order.order_status, order.order_status)}, "
-              f"价格¥{order.price}")
+        print(f"  订单{order.get('order_id', 'N/A')}: {order.get('stock_code', 'N/A')}, "
+              f"状态={status_map.get(order.get('order_status'), order.get('order_status'))}, "
+              f"价格¥{order.get('price', 0)}")
 
 
 async def example_2_market_data():
@@ -55,13 +56,13 @@ async def example_2_market_data():
     print("示例2: 行情数据查询")
     print("=" * 60)
     
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
     
-    # 获取1分钟K线
+    # 获取1分钟K线（指定最近几天，避免下载全量历史数据导致超时）
     print("\n📈 600000.SH 1分钟K线 (最近5条):")
     kline_1m = await client.get_kline(
-        stock_code="600000.SH",
+        code="600000.SH",
         period="1m",
         count=5,
         dividend_type="front"
@@ -78,7 +79,12 @@ async def example_2_market_data():
     print("\n⚡ 600000.SH 实时Tick:")
     tick = await client.get_tick("600000.SH")
     print(f"  最新价: ¥{tick.get('lastPrice', 0):.2f}")
-    print(f"  涨跌幅: {tick.get('change', 0):.2%}")
+    last_close = tick.get('lastClose', 0)
+    if last_close and last_close > 0:
+        change_pct = (tick.get('lastPrice', 0) - last_close) / last_close
+        print(f"  涨跌幅: {change_pct:.2%}")
+    else:
+        print(f"  昨收: {last_close}")
     print(f"  成交量: {tick.get('volume', 0):,}")
     
     # 批量获取行情
@@ -86,7 +92,9 @@ async def example_2_market_data():
     batch_data = await client.get_market_data_batch(
         stock_list=["600000.SH", "600036.SH"],
         period="1d",
-        count=3
+        count=3,
+        start_time="20251222",   # 最近半年
+        end_time="20260622"
     )
     for code, bars in batch_data.items():
         if bars:
@@ -101,20 +109,25 @@ async def example_3_sector_data():
     print("示例3: 板块与合约数据")
     print("=" * 60)
     
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
     
-    # 获取板块列表
-    sectors = await client.get_sectors()
-    print(f"\n📁 板块列表 (共{len(sectors)}个, 显示前10个):")
-    for sector in sectors[:10]:
+    # 获取板块列表（返回 {"sectors": {板块名: 板块信息}}）
+    sectors_resp = await client.get_sectors()
+    sectors = sectors_resp.get("sectors", {})
+    sector_names = list(sectors.keys()) if isinstance(sectors, dict) else sectors
+    print(f"\n📁 板块列表 (共{len(sector_names)}个, 显示前10个):")
+    for sector in sector_names[:10]:
         print(f"  - {sector}")
     
     # 获取成分股
-    print(f"\n🔍 '沪深A股' 成分股 (显示前10只):")
-    stocks = await client.get_sector_stocks("沪深A股")
-    for stock in stocks[:10]:
-        print(f"  - {stock}")
+    if sector_names:
+        target_sector = "沪深A股" if "沪深A股" in sector_names else sector_names[0]
+        print(f"\n🔍 '{target_sector}' 成分股 (显示前10只):")
+        stocks_resp = await client.get_sector_stocks(target_sector)
+        stocks = stocks_resp.get("stocks", [])
+        for stock in stocks[:10]:
+            print(f"  - {stock}")
     
     # 获取合约详情
     print(f"\n📋 600000.SH 合约详情:")
@@ -132,12 +145,11 @@ async def example_4_trading():
     print("示例4: 交易操作 (演示，不实际下单)")
     print("=" * 60)
     
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
     
-    # 演示下单（注释掉实际执行）
-    print("\n💡 下单示例代码:")
-    print("""
+    # 演示下单
+    print("\n💡 下单示例:")
     order = OrderRequest(
         stock_code="600000.SH",
         volume=100,
@@ -148,23 +160,35 @@ async def example_4_trading():
     )
     result = await client.submit_order(order)
     print(f"订单ID: {result.order_id}")
-    """)
+
     
     # 查询可撤订单
-    orders = await client.get_orders(cancelable_only=True)
+    orders_resp = await client.get_orders(cancelable_only=True)
+    orders = orders_resp.get("orders", [])
     print(f"\n📝 当前可撤单数量: {len(orders)}")
-    
+
     # 演示撤单（注释掉实际执行）
     if orders:
         print(f"\n💡 撤单示例代码:")
+        first_order = orders[0]
+        # 订单可能是字典或对象，统一用字典取值
+        oid = first_order.get("order_id", "?") if isinstance(first_order, dict) else getattr(first_order, "order_id", "?")
         print(f"""
     # 撤销第一个订单
-    order_id = "{orders[0].order_id}"
+    order_id = "{oid}"
     result = await client.cancel_order(order_id)
     print(f"撤单结果: {{result}}")
         """)
     else:
         print("\n✅ 当前无可撤订单")
+        orders_resp = await client.get_orders()
+        orders = orders_resp.get("orders", [])
+        if orders:
+            for order in orders:
+                print(f"  {order.get('order_id', 'N/A')}: {order.get('stock_code', 'N/A')}, "
+                      f"{order.get('direction', 'N/A')}, "
+                      f"{order.get('volume', 0):,}股, "
+                      f"价格¥{order.get('price', 0):.2f}")
 
 
 async def example_5_extended_data():
@@ -173,38 +197,43 @@ async def example_5_extended_data():
     print("示例5: 扩展数据查询")
     print("=" * 60)
     
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
     
     # 新股申购额度
     print("\n🆕 新股申购额度:")
     purchase_limit = await client.get_new_purchase_limit()
-    print(f"  科创板: {purchase_limit.KCB:,}股")
-    print(f"  上交所: {purchase_limit.SH:,}股")
-    print(f"  深交所: {purchase_limit.SZ:,}股")
+    print(f"  科创板: {purchase_limit.get('KCB', 0):,}股")
+    print(f"  上交所: {purchase_limit.get('SH', 0):,}股")
+    print(f"  深交所: {purchase_limit.get('SZ', 0):,}股")
     
     # 财务数据
     print("\n💼 600000.SH 财务数据:")
-    financial = await client.get_financial("600000.SH")
+    financial = await client.get_financial_data("600000.SH")
     if isinstance(financial, dict) and "600000.SH" in financial:
         data = financial["600000.SH"]
-        print(f"  资产负债表: {len(data.get('Balance', {}))} 条记录")
-        print(f"  利润表: {len(data.get('Income', {}))} 条记录")
-        print(f"  现金流量表: {len(data.get('CashFlow', {}))} 条记录")
+        balance = data.get("Balance", {})
+        income = data.get("Income", {})
+        cashflow = data.get("CashFlow", {})
+        print(f"  资产负债表: {balance.get('count', 0)} 条记录")
+        print(f"  利润表: {income.get('count', 0)} 条记录")
+        print(f"  现金流量表: {cashflow.get('count', 0)} 条记录")
     else:
         print("  (暂无数据)")
     
     # 交易日历
     print("\n📅 交易日历 (2024年12月):")
     try:
-        calendar = await client.get_trading_calendar(
+        calendar_resp = await client.get_trading_calendar(
             market="SH",
             start_time="20241201",
             end_time="20241231"
         )
-        if calendar:
-            print(f"  共{len(calendar)}个交易日")
-            print(f"  示例: {calendar[:5] if len(calendar) >= 5 else calendar}")
+        # 响应可能是 {"calendar": [...]} 或直接是 list
+        cal_data = calendar_resp.get("calendar", calendar_resp) if isinstance(calendar_resp, dict) else calendar_resp
+        if cal_data:
+            print(f"  共{len(cal_data)}个交易日")
+            print(f"  示例: {cal_data[:5] if len(cal_data) >= 5 else cal_data}")
         else:
             print("  (暂无数据)")
     except Exception as e:
@@ -214,45 +243,57 @@ async def example_5_extended_data():
     print("\n💰 600000.SH 分红信息:")
     try:
         dividends = await client.get_dividends("600000.SH")
-        print(f"  获取到 {len(dividends) if isinstance(dividends, list) else 0} 条记录")
+        div_count = dividends.get("count", 0) if isinstance(dividends, dict) else 0
+        print(f"  获取到 {div_count} 条记录")
+        if div_count > 0:
+            print(f"  列: {dividends.get('columns', [])}")
     except Exception as e:
         print(f"  查询失败: {e}")
 
 
 async def example_6_websocket():
-    """示例6: WebSocket事件流 - 订单、成交实时推送"""
+    """示例6: WebSocket事件流 - 订单、成交实时推送
+
+    WebSocket 是长连接，适合独立运行监听事件。
+    这里演示10秒后自动停止，实际使用时可去掉超时。
+    """
     print("\n" + "=" * 60)
-    print("示例6: WebSocket事件流 (演示5秒)")
+    print("示例6: WebSocket事件流")
     print("=" * 60)
-    
-    config = QMTClientConfig(host="192.168.122.132")
+
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
-    
-    # 设置事件回调
+
+    # 设置事件回调（同步函数和异步函数都支持）
     def on_order_update(data):
-        print(f"📨 订单更新: {data}")
-    
+        print(f"  📨 订单更新: {data}")
+
     def on_trade_report(data):
-        print(f"💸 成交回报: {data}")
-    
+        print(f"  💸 成交回报: {data}")
+
     client.on_order_update = on_order_update
     client.on_trade_report = on_trade_report
-    
+
     print("\n🔌 开始监听事件...")
     print("💡 如需测试，请在另一终端执行交易操作")
-    
-    # 启动监听（5秒后自动停止）
+    print("⏹️  按 Ctrl+C 停止监听\n")
+
+    listen_task = asyncio.create_task(client.listen_events())
+
     try:
-        listen_task = asyncio.create_task(client.listen_events())
-        await asyncio.sleep(5)
+        # 无限等待，直到用户按 Ctrl+C
+        await listen_task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        client.running = False
         listen_task.cancel()
         try:
             await listen_task
         except asyncio.CancelledError:
             pass
-        print("✅ 事件监听已停止")
-    except Exception as e:
-        print(f"❌ 监听失败: {e}")
+
+    print("\n✅ 事件监听已停止")
 
 
 async def example_7_batch_operations():
@@ -261,7 +302,7 @@ async def example_7_batch_operations():
     print("示例7: 批量并发操作")
     print("=" * 60)
     
-    config = QMTClientConfig(host="192.168.122.132")
+    config = QMTClientConfig(host="127.0.0.1")
     client = QMTClient(config)
     
     print("\n⚡ 并发查询多个接口:")

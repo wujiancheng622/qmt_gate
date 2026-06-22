@@ -60,7 +60,6 @@ class OrderResponse(BaseModel):
 class AssetResponse(BaseModel):
     """账户资产快照。"""
 
-    account_id: str
     cash: float
     market_value: float
     total_asset: float

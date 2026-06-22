@@ -431,14 +431,16 @@ class QMTClient:
         while self.running:
             try:
                 async with aiohttp.ClientSession(timeout=ws_timeout) as session:
-                    async with session.ws_connect(self.ws_url) as ws:
+                    async with session.ws_connect(self.ws_url, heartbeat=30) as ws:
                         logger.info("WebSocket Connected")
                         async for msg in ws:
                             if msg.type == aiohttp.WSMsgType.TEXT:
                                 data = json.loads(msg.data)
                                 await self._handle_event(data)
                             elif msg.type == aiohttp.WSMsgType.ERROR:
+                                logger.warning("WebSocket error message received")
                                 break
+                    logger.info("WebSocket connection closed")
             except Exception as e:
                 # 长连接失败后不要立即狂重连，给服务端和网络一个短暂恢复窗口。
                 logger.warning("WebSocket connection failed: %s", e)
@@ -451,9 +453,13 @@ class QMTClient:
         data = event.get("data")
 
         if event_type == "ORDER_UPDATE" and self.on_order_update:
-            await self.on_order_update(data)
+            result = self.on_order_update(data)
+            if asyncio.iscoroutine(result):
+                await result
         elif event_type == "TRADE_REPORT" and self.on_trade_report:
-            await self.on_trade_report(data)
+            result = self.on_trade_report(data)
+            if asyncio.iscoroutine(result):
+                await result
         else:
             # 其他事件类型暂时忽略，例如 ERROR 或未来扩展事件。
             pass

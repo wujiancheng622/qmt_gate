@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import logging
 from queue import Empty
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -300,7 +301,7 @@ class BatchMarketDataRequest(BaseModel):
     """
 
     stock_list: list[str]
-    field_list: list[str] = None
+    field_list: Optional[list[str]] = None  # None 表示由服务端选择默认字段集
     period: str = "1d"
     start_time: str = ""
     end_time: str = ""
