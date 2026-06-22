@@ -13,10 +13,10 @@ async def main():
     print("--- 1. Account Assets & Positions ---")
     try:
         assets = await client.get_assets()
-        print(f"Assets: {json.dumps(assets, indent=2, ensure_ascii=False)}")
+        print(f"Assets: {json.dumps(assets.model_dump(), indent=2, ensure_ascii=False)}")
         
         positions = await client.get_positions()
-        print(f"Positions: {json.dumps(positions, indent=2, ensure_ascii=False)}")
+        print(f"Positions: {json.dumps([p.model_dump() for p in positions], indent=2, ensure_ascii=False)}")
         
         credit_detail = await client.get_credit_detail()
         print(f"Credit Detail: {json.dumps(credit_detail, indent=2, ensure_ascii=False)}")
@@ -39,7 +39,7 @@ async def main():
     try:
         # Tick
         tick = await client.get_tick(stock_code)
-        print(f"Tick ({stock_code}): {tick.get('price', 'N/A')}")
+        print(f"Tick ({stock_code}): {tick.get('open', 'N/A')}")
         
         # K-line (Basic)
         kline = await client.get_kline(stock_code, period="1d", count=5)
