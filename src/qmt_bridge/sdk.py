@@ -12,12 +12,15 @@
 """
 
 import asyncio
-import aiohttp
 import json
 import logging
 from dataclasses import dataclass
-from typing import Callable, Optional, List, Dict, Any, Union
-from .app.schemas.models import OrderRequest, OrderResponse, Position, AssetResponse
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
+
+import aiohttp
+
+from .app.schemas.models import AssetResponse, OrderRequest, OrderResponse, Position
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +282,50 @@ class QMTClient:
             raise RuntimeError(f"get_instrument_info failed: {data}")
         return data
 
+    async def get_trading_calendar(
+        self,
+        market: str = "SH",
+        start_time: str = "",
+        end_time: str = "",
+    ) -> List[str]:
+        """获取交易日历（xtdata 官方，精准跳过节假日 + 周末）。
+
+        Args:
+            market: SH / SZ
+            start_time: '20200101' 8 位字符串；为空表示历史起点
+            end_time: '20261231' 8 位字符串；为空表示当前时间
+        Returns:
+            8 位日期字符串 list，如 ['20200102', '20200103', ...]
+        """
+
+        market = market.upper().strip()
+        if market not in {"SH", "SZ"}:
+            raise ValueError("market must be SH or SZ")
+        parsed_dates: dict[str, datetime] = {}
+        for name, value in (("start_time", start_time), ("end_time", end_time)):
+            if not value:
+                continue
+            try:
+                parsed_dates[name] = datetime.strptime(value, "%Y%m%d")
+            except ValueError as exc:
+                raise ValueError(
+                    f"{name} must be an 8-digit YYYYMMDD date"
+                ) from exc
+        if (
+            "start_time" in parsed_dates
+            and "end_time" in parsed_dates
+            and parsed_dates["start_time"] > parsed_dates["end_time"]
+        ):
+            raise ValueError("start_time must not be later than end_time")
+
+        params = {"market": market, "start_time": start_time, "end_time": end_time}
+        status, data = await self._request_json_with_retry(
+            "GET", "/trading_calendar", params=params,
+        )
+        if status != 200:
+            raise RuntimeError(f"get_trading_calendar failed: {data}")
+        return data.get("calendar", [])
+
     async def get_financial_data(self, stock_code: str) -> Dict:
         """获取单只证券的财务数据。"""
 
@@ -318,7 +365,14 @@ class QMTClient:
             raise RuntimeError(f"download_history_data failed: {data}")
         return data
 
-    async def buy(self, code: str, volume: int, price: float = 0, strategy_id: str = "default") -> OrderResponse:
+    async def buy(
+        self,
+        code: str,
+        volume: int,
+        price: float = 0,
+        strategy_id: str = "default",
+        order_remark: str = "",
+    ) -> OrderResponse:
         """买入助手方法。
 
         这是对 `submit_order()` 的语法糖，适合业务侧快速调用。
@@ -330,14 +384,21 @@ class QMTClient:
             "price": price,
             "strategy_id": strategy_id,
             "direction": 23,
-            "order_remark": f"buy-{code}",
+            "order_remark": order_remark or f"buy-{code}",
         }
         status, data = await self._request_json_with_retry("POST", "/orders", json=payload)
         if status != 200:
             raise RuntimeError(f"Buy order failed: {data}")
         return OrderResponse(**data)
 
-    async def sell(self, code: str, volume: int, price: float = 0, strategy_id: str = "default") -> OrderResponse:
+    async def sell(
+        self,
+        code: str,
+        volume: int,
+        price: float = 0,
+        strategy_id: str = "default",
+        order_remark: str = "",
+    ) -> OrderResponse:
         """卖出助手方法。"""
 
         payload = {
@@ -346,7 +407,7 @@ class QMTClient:
             "price": price,
             "strategy_id": strategy_id,
             "direction": 24,
-            "order_remark": f"sell-{code}",
+            "order_remark": order_remark or f"sell-{code}",
         }
         status, data = await self._request_json_with_retry("POST", "/orders", json=payload)
         if status != 200:

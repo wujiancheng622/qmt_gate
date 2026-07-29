@@ -95,7 +95,9 @@ class Settings:
                 "ACCOUNT_ID environment variable is required. "
                 "Please set it in .env file or environment."
             )
-        self.HOST = os.getenv("HOST", "0.0.0.0")
+        # 默认仅监听回环地址。需要跨主机访问时必须显式配置 HOST，
+        # 并由部署层提供防火墙/访问控制。
+        self.HOST = os.getenv("HOST", "127.0.0.1")
         self.PORT = int(os.getenv("PORT", "8001"))
 
         # 交易开关是最重要的安全阀之一。
@@ -155,7 +157,10 @@ class Settings:
         logging.getLogger().setLevel(getattr(logging, self.LOG_LEVEL))
 
 
-        masked_account = self.ACCOUNT_ID
+        account = str(self.ACCOUNT_ID)
+        masked_account = (
+            f"{account[:2]}***{account[-2:]}" if len(account) >= 5 else "***"
+        )
 
         logging.info("QMT Bridge Configuration:")
         logging.info("  Account: %s", masked_account)

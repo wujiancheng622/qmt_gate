@@ -1,0 +1,139 @@
+"""Production-contract tests for the QMT bridge.
+
+These tests never connect to QMT and never submit a real order.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi import HTTPException
+from xtquant import xtconstant
+
+from qmt_bridge import QMTClient, QMTClientConfig
+from qmt_bridge.app.routers import api
+from qmt_bridge.app.schemas.models import Direction, OrderRequest
+from qmt_bridge.app.services.qmt_handler import QMTService
+
+
+class FakeTrader:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def order_stock(self, *args):
+        self.calls.append(args)
+        return 12345
+
+
+def make_service(*, connected: bool = True) -> QMTService:
+    service = object.__new__(QMTService)
+    service.connected = connected
+    service.account = object()
+    service.trader = FakeTrader()
+    return service
+
+
+@pytest.mark.parametrize(
+    ("price", "expected_type"),
+    [
+        (1.234, xtconstant.FIX_PRICE),
+        (0.0, xtconstant.MARKET_PEER_PRICE_FIRST),
+    ],
+)
+def test_submit_order_uses_documented_price_type(price: float, expected_type: int):
+    service = make_service()
+    request = OrderRequest(
+        stock_code="510300.SH",
+        volume=100,
+        price=price,
+        strategy_id="strategy",
+        order_remark="signal-1",
+        direction=Direction.BUY,
+    )
+
+    assert service.submit_order(request) == 12345
+    assert service.trader.calls[0][4] == expected_type
+    assert service.trader.calls[0][7] == "signal-1"
+
+
+@pytest.mark.parametrize(
+    "method_name",
+    ["get_assets", "get_positions", "query_orders", "query_trades"],
+)
+def test_account_queries_fail_closed_when_disconnected(method_name: str):
+    service = make_service(connected=False)
+    method = getattr(service, method_name)
+
+    with pytest.raises(RuntimeError, match="not connected"):
+        method()
+
+
+def test_router_maps_disconnected_to_503():
+    def disconnected():
+        raise RuntimeError("QMT not connected")
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(api._call_api(disconnected))
+
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"market": "HK"},
+        {"start_time": "2026-01-01"},
+        {"start_time": "20260730", "end_time": "20260729"},
+    ],
+)
+def test_calendar_router_rejects_invalid_parameters(kwargs: dict[str, str]):
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(api.get_trading_calendar(**kwargs))
+
+    assert exc_info.value.status_code == 422
+
+
+def test_sdk_calendar_and_order_remark_contract(monkeypatch: pytest.MonkeyPatch):
+    client = QMTClient(QMTClientConfig())
+    calls: list[tuple[str, str, dict]] = []
+
+    async def fake_request(method: str, path: str, **kwargs):
+        calls.append((method, path, kwargs))
+        if path == "/trading_calendar":
+            return 200, {"calendar": ["20260728", "20260729"]}
+        return 200, {"order_id": "42"}
+
+    monkeypatch.setattr(client, "_request_json_with_retry", fake_request)
+
+    dates = asyncio.run(
+        client.get_trading_calendar("sh", "20260728", "20260729")
+    )
+    order = asyncio.run(
+        client.buy(
+            "510300.SH",
+            100,
+            strategy_id="strategy",
+            order_remark="strategy:20260729:signal",
+        )
+    )
+
+    assert dates == ["20260728", "20260729"]
+    assert order.order_id == "42"
+    assert calls[0][2]["params"]["market"] == "SH"
+    assert calls[1][2]["json"]["order_remark"] == "strategy:20260729:signal"
+
+
+def test_calendar_service_passes_through_xtdata(monkeypatch: pytest.MonkeyPatch):
+    from xtquant import xtdata
+
+    monkeypatch.setattr(
+        xtdata,
+        "get_trading_calendar",
+        lambda market, start, end: [f"{market}:{start}:{end}"],
+    )
+    service = make_service(connected=False)
+
+    assert service.get_trading_calendar("SH", "20260728", "20260729") == [
+        "SH:20260728:20260729"
+    ]

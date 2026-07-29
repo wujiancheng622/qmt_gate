@@ -11,18 +11,25 @@
 4. 接收 QMT 回调，并将事件放入队列供 WebSocket 推送使用
 """
 
-import time
+import logging
 import queue
 import threading
-import logging
-from typing import List, Dict, Set
-from ..core.config import settings
-from ..schemas.models import OrderRequest
+import time
+from typing import Dict, List, Set
 
+from xtquant import xtconstant
 from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
 from xtquant.xttype import StockAccount
 
+from ..core.config import settings
+from ..schemas.models import OrderRequest
+
 logger = logging.getLogger(__name__)
+
+
+def _mask_account(account_id: object) -> str:
+    value = str(account_id or "")
+    return f"{value[:2]}***{value[-2:]}" if len(value) >= 5 else "***"
 
 
 class QMTService(XtQuantTraderCallback):
@@ -101,17 +108,22 @@ class QMTService(XtQuantTraderCallback):
         if not self.connected:
             raise RuntimeError("QMT not connected")
 
-        # Price Type 5 通常表示对手方最优价，比较适合 A 股常见交易场景。
-        # 如果以后要细化委托类型，这里会是重点改造点之一。
+        # 指定价格走限价；price=0 表示使用交易所对手方最优价。
+        # 不使用裸数字，避免把 LATEST_PRICE(5) 误当成对手方最优价。
+        price_type = (
+            xtconstant.FIX_PRICE
+            if float(order.price) > 0
+            else xtconstant.MARKET_PEER_PRICE_FIRST
+        )
         return self.trader.order_stock(
             self.account,
             order.stock_code,
             order.direction.value,
             int(order.volume),
-            5,
+            price_type,
             order.price,
             order.strategy_id,
-            order.order_remark
+            order.order_remark,
         )
 
     def get_assets(self):
@@ -121,14 +133,14 @@ class QMTService(XtQuantTraderCallback):
         """
 
         if not self.connected:
-            return None
+            raise RuntimeError("QMT not connected")
         return self.trader.query_stock_asset(self.account)
 
     def get_positions(self) -> List[Dict]:
         """获取持仓列表，并统一整理成字典列表。"""
 
         if not self.connected:
-            return []
+            raise RuntimeError("QMT not connected")
 
         # 注意：query_stock_position(account, code) 只返回单只股票持仓，
         # query_stock_positions(account) 才返回全部持仓列表。
@@ -264,6 +276,24 @@ class QMTService(XtQuantTraderCallback):
         data = xtdata.get_instrument_detail(stock_code)
         return data if data else {}
 
+    def get_trading_calendar(
+        self,
+        market: str = "SH",
+        start_time: str = "",
+        end_time: str = "",
+    ) -> list[str]:
+        """获取指定市场交易日历（含节假日与周末的精确跳过）。
+
+        - market      SH / SZ（xtdata 目前只支持这两个）
+        - start_time  '20200101' 8 位字符串，为空表示历史起点
+        - end_time    '20261231' 8 位字符串，为空表示当前时间
+        - 返回        8 位日期字符串 list
+        """
+
+        from xtquant import xtdata
+
+        return xtdata.get_trading_calendar(market, start_time, end_time)
+
     def cancel_order(self, order_id: str):
         """撤单。"""
 
@@ -275,7 +305,7 @@ class QMTService(XtQuantTraderCallback):
         """查询委托列表，并整理成可 JSON 序列化的结构。"""
 
         if not self.connected:
-            return []
+            raise RuntimeError("QMT not connected")
         orders = self.trader.query_stock_orders(self.account, cancelable_only)
         return [
             {
@@ -299,7 +329,7 @@ class QMTService(XtQuantTraderCallback):
         """查询成交列表，并整理成可 JSON 序列化的结构。"""
 
         if not self.connected:
-            return []
+            raise RuntimeError("QMT not connected")
         trades = self.trader.query_stock_trades(self.account)
         return [
             {
@@ -500,10 +530,12 @@ class QMTService(XtQuantTraderCallback):
         当账户资金发生变化（如下单冻结、成交扣款等）时触发。
         """
 
-        logger.info("Asset update: account=%s, cash=%s, total_asset=%s",
-                    getattr(asset, "account_id", ""),
-                    getattr(asset, "cash", ""),
-                    getattr(asset, "total_asset", ""))
+        logger.info(
+            "Asset update: account=%s, cash=%s, total_asset=%s",
+            _mask_account(getattr(asset, "account_id", "")),
+            getattr(asset, "cash", ""),
+            getattr(asset, "total_asset", ""),
+        )
         event = {
             "type": "ASSET_UPDATE",
             "timestamp": time.time(),

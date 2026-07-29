@@ -1,11 +1,10 @@
-import unittest
-import requests
-import json
+import os
 import time
-import asyncio
+import unittest
 from datetime import datetime
 from enum import Enum
-from typing import Dict, Any, List
+
+import requests
 
 BASE_URL = "http://127.0.0.1:8001"
 API_PREFIX = "/api/v1"
@@ -143,6 +142,10 @@ class QMTBridgeTest(unittest.TestCase):
             self.log_result("KLine_1d", "FAIL", time.time() - start_time, str(e))
             self.fail(f"1d K-Line failed: {e}")
 
+    @unittest.skipUnless(
+        os.getenv("QMT_LIVE_ORDER_TEST") == "1",
+        "set QMT_LIVE_ORDER_TEST=1 to submit a real order",
+    )
     def test_06_order_submission_cancel(self):
         """Test Order Submission and Cancellation (Limit Price to avoid execution)"""
         # USE CAUTION: This submits a real order. 

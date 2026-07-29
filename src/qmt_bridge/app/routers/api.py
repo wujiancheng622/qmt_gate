@@ -15,6 +15,7 @@
 import asyncio
 import contextlib
 import logging
+from datetime import datetime
 from queue import Empty
 from typing import Optional
 
@@ -186,6 +187,56 @@ async def get_instrument_info(stock_code: str):
     """获取证券基础资料/合约详情。"""
 
     return await _call_api(qmt_service.get_instrument_detail, stock_code)
+
+
+@router.get("/trading_calendar")
+async def get_trading_calendar(
+    market: str = "SH",
+    start_time: str = "",
+    end_time: str = "",
+):
+    """获取交易日历（xtdata 官方源，精准跳过节假日 + 周末）。
+
+    Query params:
+      market      默认 SH（xtdata 支持 SH/SZ）
+      start_time  '20200101' 8 位字符串；为空 = 历史起点
+      end_time    '20261231' 8 位字符串；为空 = 当前
+    Returns:
+      {"calendar": ["20200102", "20200103", ...]}
+    """
+
+    market = market.upper().strip()
+    if market not in {"SH", "SZ"}:
+        raise HTTPException(status_code=422, detail="market must be SH or SZ")
+
+    parsed_dates: dict[str, datetime] = {}
+    for name, value in (("start_time", start_time), ("end_time", end_time)):
+        if not value:
+            continue
+        try:
+            parsed_dates[name] = datetime.strptime(value, "%Y%m%d")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{name} must be an 8-digit YYYYMMDD date",
+            ) from exc
+    if (
+        "start_time" in parsed_dates
+        and "end_time" in parsed_dates
+        and parsed_dates["start_time"] > parsed_dates["end_time"]
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="start_time must not be later than end_time",
+        )
+
+    dates = await _call_api(
+        qmt_service.get_trading_calendar,
+        market,
+        start_time,
+        end_time,
+    )
+    return {"calendar": dates or []}
 
 
 @router.delete("/orders/{order_id}")

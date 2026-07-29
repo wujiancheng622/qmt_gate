@@ -345,6 +345,7 @@ test_*.py
 test_*.sh
 *_test.py
 *_test.sh
+!tests/test_*.py
 
 # Version and release files that should be managed separately
 VERSION
