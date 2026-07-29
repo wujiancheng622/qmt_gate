@@ -127,6 +127,20 @@ class QMTClient:
 
         raise last_error or RuntimeError("Request failed after retries")
 
+    async def get_health(self) -> Dict:
+        """获取 QMT Bridge 健康状态。
+
+        `/health` 位于根路径而不是 `/api/v1` 前缀下，
+        因此需要构造独立于 base_url 的完整 URL。
+        """
+
+        # base_url = "http://host:port/api/v1"，去掉 "/api/v1" 得到根地址
+        root = self.base_url.rsplit("/api/v1", 1)[0]
+        status, data = await self._request_json_with_retry("GET", f"{root}/health")
+        if status != 200:
+            raise RuntimeError(f"get_health failed: {data}")
+        return data
+
     async def get_assets(self) -> AssetResponse:
         """获取账户资产。"""
 
