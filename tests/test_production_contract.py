@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from xtquant import xtconstant
 
 from qmt_bridge import QMTClient, QMTClientConfig
+from qmt_bridge import sdk as sdk_module
 from qmt_bridge.app.routers import api
 from qmt_bridge.app.schemas.models import Direction, OrderRequest
 from qmt_bridge.app.services.qmt_handler import QMTService
@@ -80,6 +81,32 @@ def test_router_maps_disconnected_to_503():
 
 
 @pytest.mark.parametrize(
+    ("method_name", "trader_method"),
+    [
+        ("get_assets", "query_stock_asset"),
+        ("get_positions", "query_stock_positions"),
+        ("query_orders", "query_stock_orders"),
+        ("query_trades", "query_stock_trades"),
+    ],
+)
+def test_account_queries_fail_closed_when_qmt_returns_none(
+    method_name: str,
+    trader_method: str,
+):
+    class NoneTrader:
+        def __getattr__(self, name):
+            if name == trader_method:
+                return lambda *_, **__: None
+            raise AttributeError(name)
+
+    service = make_service()
+    service.trader = NoneTrader()
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        getattr(service, method_name)()
+
+
+@pytest.mark.parametrize(
     "kwargs",
     [
         {"market": "HK"},
@@ -122,6 +149,45 @@ def test_sdk_calendar_and_order_remark_contract(monkeypatch: pytest.MonkeyPatch)
     assert order.order_id == "42"
     assert calls[0][2]["params"]["market"] == "SH"
     assert calls[1][2]["json"]["order_remark"] == "strategy:20260729:signal"
+
+
+def test_sdk_does_not_retry_order_post(monkeypatch: pytest.MonkeyPatch):
+    calls = 0
+
+    class FakeResponse:
+        status = 500
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def text(self):
+            return '{"detail":"temporary"}'
+
+    class FakeSession:
+        def __init__(self, *_, **__):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        def request(self, method, url, **kwargs):
+            nonlocal calls
+            calls += 1
+            return FakeResponse()
+
+    monkeypatch.setattr(sdk_module.aiohttp, "ClientSession", FakeSession)
+    client = QMTClient(QMTClientConfig(max_retries=3, retry_delay=0))
+
+    with pytest.raises(Exception, match="Server error"):
+        asyncio.run(client._request_json_with_retry("POST", "/orders", json={}))
+
+    assert calls == 1
 
 
 def test_calendar_service_passes_through_xtdata(monkeypatch: pytest.MonkeyPatch):

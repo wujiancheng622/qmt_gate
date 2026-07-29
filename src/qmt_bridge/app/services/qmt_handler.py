@@ -134,7 +134,10 @@ class QMTService(XtQuantTraderCallback):
 
         if not self.connected:
             raise RuntimeError("QMT not connected")
-        return self.trader.query_stock_asset(self.account)
+        assets = self.trader.query_stock_asset(self.account)
+        if assets is None:
+            raise RuntimeError("QMT asset query unavailable")
+        return assets
 
     def get_positions(self) -> List[Dict]:
         """获取持仓列表，并统一整理成字典列表。"""
@@ -145,6 +148,8 @@ class QMTService(XtQuantTraderCallback):
         # 注意：query_stock_position(account, code) 只返回单只股票持仓，
         # query_stock_positions(account) 才返回全部持仓列表。
         positions = self.trader.query_stock_positions(self.account)
+        if positions is None:
+            raise RuntimeError("QMT position query unavailable")
         if not positions:
             return []
 
@@ -307,6 +312,8 @@ class QMTService(XtQuantTraderCallback):
         if not self.connected:
             raise RuntimeError("QMT not connected")
         orders = self.trader.query_stock_orders(self.account, cancelable_only)
+        if orders is None:
+            raise RuntimeError("QMT order query unavailable")
         return [
             {
                 "order_id": str(o.order_id),
@@ -331,6 +338,8 @@ class QMTService(XtQuantTraderCallback):
         if not self.connected:
             raise RuntimeError("QMT not connected")
         trades = self.trader.query_stock_trades(self.account)
+        if trades is None:
+            raise RuntimeError("QMT trade query unavailable")
         return [
             {
                 "order_id": str(t.order_id),

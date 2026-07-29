@@ -91,8 +91,8 @@ async def _call_api(fn, *args, **kwargs):
         raise HTTPException(status_code=504, detail="API request timeout")
     except RuntimeError as e:
         msg = str(e)
-        if "not connected" in msg.lower():
-            raise HTTPException(status_code=503, detail="QMT not connected")
+        if "not connected" in msg.lower() or "unavailable" in msg.lower():
+            raise HTTPException(status_code=503, detail=msg)
         logger.exception("RuntimeError in QMT call")
         raise HTTPException(status_code=500, detail="Internal server error")
     except Exception:
@@ -125,8 +125,8 @@ async def get_assets():
     """
 
     assets = await _call_api(qmt_service.get_assets)
-    if not assets:
-        return {"message": "No assets found or not connected"}
+    if assets is None:
+        raise HTTPException(status_code=503, detail="QMT asset query unavailable")
 
     cash = float(getattr(assets, "cash", 0.0) or 0.0)
     market_value = float(getattr(assets, "market_value", 0.0) or 0.0)

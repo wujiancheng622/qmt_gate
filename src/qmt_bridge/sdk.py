@@ -102,7 +102,13 @@ class QMTClient:
         url = self._to_url(path_or_url)
         last_error: Optional[BaseException] = None
 
-        for attempt in range(self.max_retries):
+        is_order_post = (
+            method.upper() == "POST"
+            and path_or_url.split("?", 1)[0].rstrip("/").endswith("/orders")
+        )
+        attempts = 1 if is_order_post else self.max_retries
+
+        for attempt in range(attempts):
             try:
                 async with aiohttp.ClientSession(timeout=self.timeout) as session:
                     async with session.request(method, url, **kwargs) as resp:
@@ -121,7 +127,7 @@ class QMTClient:
 
             except (_ServerRetryableError, aiohttp.ClientError, asyncio.TimeoutError) as e:
                 last_error = e
-                if attempt < self.max_retries - 1:
+                if attempt < attempts - 1:
                     # 简单线性退避：第 1 次失败等 retry_delay，
                     # 第 2 次失败等 2 * retry_delay，以此类推。
                     await asyncio.sleep(self.retry_delay * (attempt + 1))
@@ -163,7 +169,7 @@ class QMTClient:
     async def submit_order(self, order: OrderRequest) -> OrderResponse:
         """提交订单。"""
 
-        status, data = await self._request_json_with_retry("POST", "/orders", json=order.model_dump())
+        status, data = await self._request_json_with_retry("POST", "/orders", json=order.model_dump(mode="json"))
         if status != 200:
             raise RuntimeError(f"Order submission failed: {data}")
         return OrderResponse(**data)
