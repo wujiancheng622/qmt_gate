@@ -1,0 +1,1 @@
+Unit tests run via `pytest` after the vendored `xtquant_250516` directory exists next to the repo root. The integration suite must be executed against a live QMT Bridge server listening on `http://127.0.0.1:8001`; set `QMT_LIVE_ORDER_TEST=1` to enable the real-order submit/cancel test case.

@@ -1,0 +1,44 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: codex/qmt-trading-production
+nodes_managed: true
+exported_at: "2026-08-09T00:30:44Z"
+modules:
+    "":
+        dir_name: QMT Data Bridge Project Root
+        title: QMT Data Bridge Project Root
+        scope:
+            - README.md
+            - .gitignore
+            - pyproject.toml
+            - uv.lock
+            - run.ps1
+            - .env.example
+            - MANIFEST.in
+        source_files: []
+        children:
+            - scripts
+            - tests
+        depends_on: []
+        related_to: []
+    scripts:
+        dir_name: QMT Bridge Deployment & Operations Scripts
+        title: QMT Bridge Deployment & Operations Scripts
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tests
+    tests:
+        dir_name: QMT Bridge Test Suite (Unit & Integration)
+        title: QMT Bridge Test Suite (Unit & Integration)
+        scope:
+            - tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: scripts

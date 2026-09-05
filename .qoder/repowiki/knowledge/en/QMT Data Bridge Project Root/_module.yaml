@@ -1,0 +1,14 @@
+schema_version: 1
+module_path: ""
+title: QMT Data Bridge Project Root
+scope:
+    - README.md
+    - .gitignore
+    - pyproject.toml
+    - uv.lock
+    - run.ps1
+    - .env.example
+    - MANIFEST.in
+source_files: []
+depends_on: []
+related_to: []

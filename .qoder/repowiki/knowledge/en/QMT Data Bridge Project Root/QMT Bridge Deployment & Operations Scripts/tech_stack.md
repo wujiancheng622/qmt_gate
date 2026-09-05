@@ -1,0 +1,1 @@
+PowerShell v5+ with built-in cmdlets (`New-ScheduledTask*`, `Get-Service`, `Invoke-RestMethod`, `mklink /J`), Python 3 with `requests` for the headless validation script, and NSSM referenced as the preferred Windows service manager for production deployments.

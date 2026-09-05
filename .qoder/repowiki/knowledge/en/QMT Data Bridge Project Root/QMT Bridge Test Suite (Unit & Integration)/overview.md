@@ -1,0 +1,1 @@
+Pytest unit tests and a standalone unittest-based integration suite that verify the QMT bridge API, SDK contract, and end-to-end trading endpoints without connecting to live accounts.

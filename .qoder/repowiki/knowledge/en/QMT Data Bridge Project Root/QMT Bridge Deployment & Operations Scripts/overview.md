@@ -1,0 +1,1 @@
+Windows PowerShell and Python utility scripts for building release packages, installing the QMT Bridge as a Windows service or scheduled task, switching deployed versions via junction links, and validating headless VM deployments.

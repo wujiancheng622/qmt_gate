@@ -1,0 +1,1 @@
+pytest with `monkeypatch` for unit tests; `unittest` + `requests` for the integration suite; relies on the vendored `xtquant_250516` package shimmed into `sys.path` to avoid live broker connections.
