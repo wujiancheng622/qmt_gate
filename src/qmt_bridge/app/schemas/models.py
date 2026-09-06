@@ -76,11 +76,24 @@ class Position(BaseModel):
 
 
 class EventType(str, Enum):
-    """事件流类型枚举。"""
+    """WebSocket 事件流的类型枚举。
 
-    ORDER_UPDATE = "ORDER_UPDATE"
-    TRADE_REPORT = "TRADE_REPORT"
-    ERROR = "ERROR"
+    这里列的是 `/ws/events` 实际会推出来的全部类型。之前只写了三个，而服务端
+    早就在推 ORDER_ERROR / CANCEL_ERROR 等 —— 枚举漏了，调用方照着它写就会漏
+    处理真实事件。
+    """
+
+    ORDER_UPDATE = "ORDER_UPDATE"      # 委托状态变化
+    TRADE_REPORT = "TRADE_REPORT"      # 成交回报
+    ORDER_ERROR = "ORDER_ERROR"        # 柜台拒单
+    CANCEL_ERROR = "CANCEL_ERROR"      # 撤单被拒
+    ERROR = "ERROR"                    # 桥不可达等服务级异常
+    INFO = "INFO"                      # 重连成功等提示
+
+    # 资金变动。**大 QMT 后端上不会出现** —— 桥接层没有 on_stock_asset 回调。
+    # 需要资金变化请轮询 GET /assets。保留是为了让历史消费方的映射表不至于
+    # KeyError。
+    ASSET_UPDATE = "ASSET_UPDATE"
 
 
 class EventMessage(BaseModel):

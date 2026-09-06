@@ -18,7 +18,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# QMT Bridge 默认端口
+# QMT Bridge 默认端口, 默认为 8001
 $Port = 8001
 
 switch ($Command.ToLower()) {
@@ -105,7 +105,7 @@ switch ($Command.ToLower()) {
         Write-Host "Dev dependencies installed." -ForegroundColor Green
     }
 
-    # ============ 诊断 ============
+    # ============ 诊断 日志查看 ============
     "logs" {
         $logFile = "logs/service.log"
         if (Test-Path $logFile) {

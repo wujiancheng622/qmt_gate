@@ -16,7 +16,6 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime
-from queue import Empty
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -150,13 +149,14 @@ async def get_market_data(
     download: bool = False,
     period: str = "1d",
     dividend_type: str = "front",
+    fill_data: bool = True,
 ):
     """获取单只证券行情。
 
     这是最常用的行情接口之一，会直接落到 `qmt_service.get_market_data()`。
     """
 
-    return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type)
+    return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type, fill_data)
 
 
 @router.get("/tick")
@@ -236,7 +236,28 @@ async def get_trading_calendar(
         start_time,
         end_time,
     )
-    return {"calendar": dates or []}
+    if dates is None:
+        raise HTTPException(status_code=503, detail="QMT calendar query unavailable")
+    return {"calendar": dates}
+
+
+@router.get("/trading_dates")
+async def get_trading_dates(market: str, start_time: str, end_time: str):
+    """Historical sessions only; separate from the holiday-dependent future calendar."""
+    market = market.upper().strip()
+    try:
+        if market not in {"SH", "SZ"}:
+            raise ValueError("market must be SH or SZ")
+        for value in (start_time, end_time):
+            if len(value) != 8 or not value.isdigit():
+                raise ValueError("dates must use YYYYMMDD")
+            datetime.strptime(value, "%Y%m%d")
+        if start_time > end_time:
+            raise ValueError("start_time must not be later than end_time")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    dates = await _call_api(qmt_service.get_trading_dates, market, start_time, end_time)
+    return {"calendar": dates, "source": "xtdata.get_trading_dates", "historical_only": True}
 
 
 @router.delete("/orders/{order_id}")
@@ -289,10 +310,20 @@ class WholeQuoteRequest(BaseModel):
 
 @router.post("/subscribe/whole_quote")
 async def subscribe_whole_quote(request: WholeQuoteRequest):
-    """订阅全市场行情。"""
+    """订阅全市场行情 —— **已废弃**。
+
+    大 QMT 后端上这是一个空操作：本服务没有消费全推行情的通道，订阅出来的数据
+    没有接收方。仍返回 200 是为了不破坏既有 SDK 契约，`deprecated` 字段用来让
+    调用方能看出这一点。详见 `qmt_service.subscribe_whole_quote()` 的说明。
+    """
 
     await _call_api(qmt_service.subscribe_whole_quote, request.market_list)
-    return {"status": "subscribed", "markets": request.market_list}
+    return {
+        "status": "subscribed",
+        "markets": request.market_list,
+        "deprecated": True,
+        "detail": "no-op on the Big QMT backend: this service has no whole-quote consumer",
+    }
 
 
 class BatchMarketDataRequest(BaseModel):
@@ -353,24 +384,27 @@ async def download_history_data(stock_code: str, period: str = "1d", start_time:
 async def websocket_endpoint(websocket: WebSocket):
     """WebSocket 事件流接口。
 
-    当前实现方式比较直接：
+    每个连接向 `qmt_service.events` 登记一个独立订阅者，各自拿到**全量**事件。
 
-    - QMT 回调先把事件塞到 `qmt_service.queue`
-    - WebSocket 协程不断轮询队列并推送给客户端
+    之前是所有连接共用一条 `queue.Queue`、各自 `get_nowait()`：一个事件被谁取到
+    就归谁，第二个客户端连上来就开始随机丢回报，而且毫无征兆。同时那条队列无界，
+    没有客户端时事件会一直堆积。
 
-    这种实现易于理解，但在高吞吐场景下可以进一步演进为 `asyncio.Queue`
-    或更事件驱动的机制。
+    这里 `await sub.get()` 是真正的挂起等待，不再每 10ms 空转一次。
     """
 
     await websocket.accept()
+    subscriber = qmt_service.events.subscribe()
     try:
         while True:
-            # 从线程安全队列中轮询事件。
-            # 当前策略偏向简单可靠，而不是最优性能。
-            try:
-                event = qmt_service.queue.get_nowait()
-                await websocket.send_json(event)
-            except Empty:
-                await asyncio.sleep(0.01)
+            event = await subscriber.get()
+            await websocket.send_json(event)
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
+    except Exception:
+        # 客户端半途消失时，send_json 抛的不一定是 WebSocketDisconnect。
+        # 无论哪种都必须走到 finally 把订阅者摘掉，否则每断一次就泄漏一条队列，
+        # 而回调线程还会一直往里投递。
+        logger.info("WebSocket connection closed", exc_info=logger.isEnabledFor(logging.DEBUG))
+    finally:
+        qmt_service.events.unsubscribe(subscriber)

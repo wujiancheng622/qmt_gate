@@ -84,9 +84,18 @@ print(res.order_id)
   - `start_time`, `end_time`: "YYYYMMDD"
   - `dividend_type`: "front" (前复权), "back" (后复权), "none" (不复权)
   - `download`: bool (可选，默认False，分钟级自动启用)
+  - `fill_data`: bool（默认 True；真实未填充行情显式传 False）
+- **响应**: `stock_code`, `bars`, `dividend_type`, `fill_data`。Bar 新增 `preClose`、`suspendFlag`；缺失成交量/成交额不会补成 0。
 - **注意**: 
   - 首次请求分钟K线时会自动下载历史数据，可能需要1-3秒
   - 建议先调用 `POST /data/download` 预下载数据
+
+### 历史交易日
+
+- **GET** `/trading_dates?market=SH&start_time=20180101&end_time=20260904`
+- **SDK**: `client.get_trading_dates(market, start_time, end_time)`
+- 调用原生 `xtdata.get_trading_dates`，按 Asia/Shanghai 转成 YYYYMMDD，返回 `calendar` 列表及 `historical_only=true`。
+- 只查询历史，不调用节假日下载、不推算未来。未来日历继续使用 `/trading_calendar`；底层不支持时明确返回 503。
 
 ### 实时快照 (Real-time Tick)
 - **GET** `/tick`

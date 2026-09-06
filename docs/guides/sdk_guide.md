@@ -55,7 +55,7 @@ for pos in positions:
 ```python
 # K线数据
 kline = await client.get_kline(
-    stock_code="600000.SH",
+    code="600000.SH",
     period="1d",          # 支持 "1m", "5m", "1d"
     count=10,             # 条数，-1 为全部
     dividend_type="front" # 前复权
@@ -76,6 +76,22 @@ for code, bars in batch_data.items():
 ```
 
 **注意**：首次请求分钟级 K 线时会自动下载历史数据，可能需要 1-3 秒。
+
+ETF 原始行情与因子行情需分开请求、分开保存：
+
+```python
+raw = await client.get_kline(
+    "510300.SH", start_time="20120528", end_time="20260904", count=-1,
+    dividend_type="none", fill_data=False, download=True,
+)
+front = await client.get_kline(
+    "510300.SH", start_time="20120528", end_time="20260904", count=-1,
+    dividend_type="front", fill_data=False,
+)
+dates = await client.get_trading_dates("SH", "20180101", "20260904")
+```
+
+服务端升级后需重启。返回值回显实际 `dividend_type/fill_data`；历史接口中的毫秒时间戳按 Asia/Shanghai 解释。
 
 ### 3.3 交易操作
 

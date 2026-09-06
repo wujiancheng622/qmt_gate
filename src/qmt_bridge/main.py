@@ -90,16 +90,26 @@ async def add_trace_id_and_timing(request: Request, call_next):
 async def health():
     """最小健康检查接口。
 
-    返回值里最关键的字段：
+    字段说明：
 
-    - `connected`: 当前是否已经连上真实 QMT
+    - `connected`: 后端 QMT 桥当前是否可达
+    - `last_ping_at`: 最近一次 ping 成功的 Unix 秒（从未成功过则为 `None`）
+    - `stale_seconds`: 距上次 ping 成功过了多久
 
-    这个状态基本就能快速判断服务当前是否就绪。
+    `connected` 由后台心跳维护（间隔 `HEALTH_CHECK_INTERVAL`，默认 30 秒），
+    所以它最长会落后一个心跳周期。看门狗这类调用方如果需要更严的判据，应该结合
+    `stale_seconds` 一起判断，而不是只看 `connected`。
+
+    这里刻意**不**每次请求都去 ping：一次 ping 要经 RPC 走到大 QMT 的策略主线程，
+    实测约 90ms，健康检查通常调用频繁，不该为此持续占用那条线程。
     """
 
+    last_ping = qmt_service.last_ping_at or 0.0
     return {
         "status": "ok",
         "connected": qmt_service.connected,
+        "last_ping_at": last_ping or None,
+        "stale_seconds": round(time.time() - last_ping, 3) if last_ping else None,
     }
 
 

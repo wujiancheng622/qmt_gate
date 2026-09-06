@@ -1,30 +1,113 @@
-"""QMT / xtquant 适配层。
+"""QMT 适配层（经 xtquant_big_convert 桥接大 QMT）。
 
-这是整个 QMT-bridge 项目最核心的服务模块，负责把底层的 QMT/xtquant 能力
+这是整个 QMT-bridge 项目最核心的服务模块，负责把底层的 QMT 能力
 包装成统一、稳定、可被路由层调用的方法。
 
-本模块主要承担 5 类职责：
+本模块主要承担 4 类职责：
 
 1. 管理与 QMT 的连接生命周期
 2. 封装交易接口，例如下单、撤单、查委托、查成交
 3. 封装行情接口，例如 K 线、Tick、板块、合约详情
-4. 接收 QMT 回调，并将事件放入队列供 WebSocket 推送使用
+4. 接收 QMT 回调，并经事件中枢扇出给 WebSocket 订阅者
+
+底层不再是 MiniQMT 的 `xtquant`（2026-09-18 起停用），而是
+`bigqmt_signal_trader.xtquant_compat` —— 它经 Redis RPC 调用运行在大 QMT
+内置 Python 里的桥接策略。方法名和返回对象刻意对齐 MiniQMT，但有几处
+语义不同，各自在调用点就地注明：
+
+- `get_market_data()` 在大 QMT 上恒返回空表，行情一律走 `get_market_data_ex()`，
+  且它的表是转置的（行=时间、列=字段）
+- `connect()` 恒返回 0，连通性只能靠 `ping()` 判定
+- 断线不会触发 `on_disconnected()`，靠后台心跳发现
 """
 
 import logging
-import queue
+import math
 import threading
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Dict, List, Set
 
-from xtquant import xtconstant
-from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
-from xtquant.xttype import StockAccount
+from bigqmt_signal_trader import xtquant_compat as _bridge
+from bigqmt_signal_trader.xtquant_compat import (
+    StockAccount,
+    XtQuantTrader,
+    XtQuantTraderCallback,
+)
 
 from ..core.config import settings
 from ..schemas.models import OrderRequest
+from .event_hub import EventHub
 
 logger = logging.getLogger(__name__)
+
+# 兼容层把 539 个 xtconstant 常量直接挂在自己模块上（值与原生 MiniQMT 逐一比对
+# 过），所以沿用 xtconstant 这个名字，下单处的 FIX_PRICE /
+# MARKET_PEER_PRICE_FIRST 写法不必改。
+xtconstant = _bridge
+
+
+# /market_data 对外承诺的整套 bar 字段。显式列出而不是留空，是因为空
+# field_list 会让桥退回 RPC 全量取数（实测慢一个数量级）。
+_BAR_FIELDS = [
+    "time", "open", "high", "low", "close", "volume", "amount",
+    "preClose", "suspendFlag", "settle", "openInterest",
+]
+
+
+# 语义上是整数的 bar 字段。大 QMT 按请求的字段组合走不同取数路径，同一个 time
+# 可能回 int64 也可能回 float64（毫秒时间戳出现小数点很难看，也不好比较），
+# 所以这几个字段统一成 int，让 /market_data 和 /market_data/batch 口径一致。
+_INT_BAR_FIELDS = {"time", "suspendFlag", "openInterest"}
+
+
+# MiniQMT get_divid_factors 的列名与顺序，用来还原 /dividends 的 columns。
+_DIVID_COLUMNS = [
+    "interest", "stockBonus", "stockGift", "allotNum", "allotPrice", "gugai", "dr",
+]
+
+
+def _num(value, cast=float):
+    """把 numpy 标量和 NaN 收敛成 JSON 能表达的值。
+
+    大 QMT 回来的 bar 字段是 numpy 标量，缺失值是 NaN。两者都过不了
+    `json.dumps`：numpy 类型不是原生 int/float，而 NaN 会被写成裸 `NaN`，
+    那不是合法 JSON，下游解析器直接报错。ETF 的 settle 就永远是 NaN。
+
+    `cast=None` 表示保留原本的数值类型，只做 numpy 拆箱和 NaN 归一 —— 批量行情
+    接口用这条路径，因为它原来是 `val.item()`，int 字段（如 time）出去就是 int，
+    强转成 float 会改变对外的字段类型。
+    """
+
+    if value is None:
+        return None
+    if hasattr(value, "item"):  # numpy 标量 -> 原生 Python
+        value = value.item()
+    try:
+        if isinstance(value, float) and math.isnan(value):
+            return None
+        return value if cast is None else cast(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_yyyymmdd(value) -> str:
+    """日期归一成 8 位字符串。
+
+    大 QMT 的日历接口回的是 'YYYYMMDD' 字符串，MiniQMT 回的是毫秒时间戳。
+    两种都认，这样这段代码不绑定在某一个后端上。
+    """
+
+    text = str(value)
+    if len(text) == 8 and text.isdigit():
+        return text
+    try:
+        return datetime.fromtimestamp(
+            int(value) / 1000, ZoneInfo("Asia/Shanghai")
+        ).strftime("%Y%m%d")
+    except (TypeError, ValueError, OSError):
+        return text
 
 
 def _mask_account(account_id: object) -> str:
@@ -39,7 +122,7 @@ class QMTService(XtQuantTraderCallback):
 
     - 整个进程里通常只需要一个 QMT 连接上下文
     - 避免多个实例同时连同一个账户，导致状态混乱
-    - 方便让路由层通过全局 `qmt_service` 访问同一份连接状态和事件队列
+    - 方便让路由层通过全局 `qmt_service` 访问同一份连接状态和事件中枢
     """
 
     _instance = None
@@ -56,45 +139,121 @@ class QMTService(XtQuantTraderCallback):
 
         # 账户、路径、会话号都属于“连接级”信息，在服务实例初始化时一次性确定。
         self.account_id = settings.ACCOUNT_ID
+        # 大 QMT 桥不读这个路径（它经 RPC 连大 QMT 的策略进程，不碰 userdata 目录），
+        # 保留只是为了让构造签名和日志跟原来一致。
         self.mini_qmt_path = settings.MINI_QMT_PATH
         self.session_id = int(time.time())
-        self.queue = queue.Queue()  # 订单/成交回调通过该队列向 WebSocket 层传递
+        # 事件扇出中枢。回调线程往里发，每个 WebSocket 订阅者各拿一份；
+        # 没有订阅者时事件直接丢弃，不再无人消费地堆积。
+        self.events = EventHub()
         self.connected = False  # 当前是否已完成 QMT 连接
+        # 最近一次 ping 成功的时间。`connected` 由心跳维护，最长可能落后一个心跳
+        # 周期，所以把时间戳一并暴露给 /health，让调用方自己判断新鲜度。
+        self.last_ping_at: float = 0.0
 
         # 重连相关状态
         self._reconnect_thread = None
         self._reconnect_stop = threading.Event()
+        # 心跳相关状态。大 QMT 桥断掉时不会回调 on_disconnected，只能主动探。
+        self._heartbeat_thread = None
+        self._heartbeat_stop = threading.Event()
         # 记录已推送过的 order_id 和 成交记录，用于重连后去重
         self._pushed_order_ids: Set[str] = set()
         self._pushed_trade_keys: Set[str] = set()
 
         self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
-        self.account = StockAccount(self.account_id)
+        # 账户类型以大 QMT 侧的 BIGQMT_ACCOUNT_TYPE 为准 —— 客户端声明的类型不会
+        # 传到服务端，这里传值只用于本地的类型不一致告警。
+        self.account = StockAccount(self.account_id, "STOCK")
 
         self.initialized = True
+
+    def ping(self) -> bool:
+        """向大 QMT 桥发一次 ping，确认它此刻真的在应答。
+
+        这是唯一可靠的连通性判据。`connect()` 在桥接层是**恒返回 0** 的，
+        桥进程早就没了它也照样返回 0；如果拿它当凭证，`connected` 会永远为真，
+        `/health` 就会在服务已经失效时继续报 ok。
+        """
+
+        try:
+            pong = self.trader.client.call("ping") or {}
+        except Exception as exc:
+            logger.warning("QMT bridge ping failed: %s", exc)
+            return False
+        alive = bool(pong.get("pong"))
+        if alive:
+            self.last_ping_at = time.time()
+        return alive
 
     def start(self):
         """启动 QMT 服务并尝试建立连接。"""
 
-        print("Starting QMT Service...")
+        logger.info("Starting QMT Service (account=%s)", _mask_account(self.account_id))
         self.trader.register_callback(self)
         self.trader.start()
-        res = self.trader.connect()
+        self.trader.connect()
+        # 订阅账户，后续订单/成交回调才会经 Redis 事件流推回来。
+        self.trader.subscribe(self.account)
 
-        if res == 0:
-            self.connected = True
-            # 连接成功后订阅账户，后续订单/成交回调才会被推送回来。
-            self.trader.subscribe(self.account)
-            print("QMT Connected successfully")
+        # 用 ping 而不是 connect() 的返回值来判定连通。
+        self.connected = self.ping()
+        if self.connected:
+            logger.info("QMT bridge connected")
         else:
-            print(f"QMT Connection failed: {res}")
-            # 首次启动连接失败也启动后台重连
+            logger.error("QMT bridge did not answer ping; starting reconnect loop")
             self._start_reconnect()
 
-    def stop(self):
-        """停止底层 trader、重连线程并标记连接断开。"""
+        self._start_heartbeat()
 
-        # 先停重连线程，避免在 trader.stop() 过程中又触发重连
+    def _start_heartbeat(self):
+        """启动后台心跳。
+
+        大 QMT 桥跑在 QMT 内置 Python 的策略里，策略被停掉（收盘自动停、人工停、
+        QMT 重启）时不会有任何回调通知我们，`connected` 会一直停在 True。所以
+        这里主动探活，让 `/health` 说的是实话。
+        """
+
+        if self._heartbeat_thread is not None and self._heartbeat_thread.is_alive():
+            return
+        self._heartbeat_stop.clear()
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_loop, name="qmt-heartbeat", daemon=True
+        )
+        self._heartbeat_thread.start()
+
+    def _stop_heartbeat(self):
+        self._heartbeat_stop.set()
+        if self._heartbeat_thread is not None:
+            self._heartbeat_thread.join(timeout=5)
+            self._heartbeat_thread = None
+
+    def _heartbeat_loop(self):
+        interval = max(5, int(settings.HEALTH_CHECK_INTERVAL))
+        while not self._heartbeat_stop.wait(interval):
+            alive = self.ping()
+            if alive:
+                self.connected = True
+                continue
+            if self.connected:
+                # 从“通”掉到“不通”的那一刻才告警并起重连，避免重连期间每个
+                # 心跳周期都刷一条同样的日志。
+                logger.error("QMT bridge heartbeat lost; marking disconnected")
+                self.connected = False
+                self.events.publish(
+                    {
+                        "type": "ERROR",
+                        "timestamp": time.time(),
+                        "data": {"message": "QMT bridge unreachable, reconnecting..."},
+                    }
+                )
+                self._start_reconnect()
+
+    def stop(self):
+        """停止底层 trader、心跳与重连线程，并标记连接断开。"""
+
+        # 先停心跳和重连线程，避免在 trader.stop() 过程中又触发重连
+        self._stop_heartbeat()
         self._stop_reconnect()
         self.trader.stop()
         self.connected = False
@@ -165,21 +324,27 @@ class QMTService(XtQuantTraderCallback):
             for p in positions
         ]
 
-    def get_market_data(self, stock_code: str, count: int = 10, start_time: str = None, end_time: str = None, download: bool = False, period: str = "1d", dividend_type: str = "front"):
+    def get_market_data(self, stock_code: str, count: int = 10, start_time: str = None, end_time: str = None, download: bool = False, period: str = "1d", dividend_type: str = "front", fill_data: bool = True):
         """获取单只证券行情，并整理为 JSON 友好的 bars 结构。
 
-        这是桥接层最关键的方法之一，因为 `xtdata.get_market_data()` 返回的是
-        更偏 DataFrame/矩阵风格的数据，而 HTTP API 更适合返回按 bar 组织的列表。
+        走的是 `get_market_data_ex()` 而不是同名的 `get_market_data()`：后者在
+        大 QMT 上**恒返回空表**（换字段、换复权、显式时间区间、count=-1 都试过，
+        一律是 Empty DataFrame），终端自己也会提示「接口版本较老，推荐使用
+        get_market_data_ex 替代」。
+
+        两者的表还是转置关系：
+
+            MiniQMT   data[字段] -> 表(行=股票, 列=时间)   取值 .loc[code, col]
+            大 QMT    data[代码] -> 表(行=时间, 列=字段)   按行读
+
+        对外返回的 bars 结构保持不变，SDK 侧无感。
         """
 
-        try:
-            from xtquant import xtdata
-        except ImportError:
-            raise RuntimeError("xtdata module not available in current environment")
+        xtdata = _bridge.xtdata
 
         # 分钟级别数据需要先下载历史数据
         if period in ["1m", "5m"] and not download:
-            print(f"Warning: {period} data requires download=True for historical data. Auto-enabling download.")
+            logger.info("%s data needs history; auto-enabling download for %s", period, stock_code)
             download = True
 
         if download:
@@ -188,71 +353,68 @@ class QMTService(XtQuantTraderCallback):
             # - 后续查询仍走统一接口
             download_start = start_time if start_time else "20200101"
             download_end = end_time if end_time else ""
-            print(f"Downloading {period} history for {stock_code} from {download_start} to {download_end}")
+            logger.info(
+                "Downloading %s history for %s from %s to %s",
+                period, stock_code, download_start, download_end,
+            )
+            # dividend_type 必须和随后的查询一致，否则复权缓存不命中。
             xtdata.download_history_data(
                 stock_code=stock_code,
                 period=period,
                 start_time=download_start,
                 end_time=download_end,
+                dividend_type=dividend_type,
             )
-            
-        data = xtdata.get_market_data(
-            field_list=["time", "open", "high", "low", "close", "volume", "amount", "settle", "openInterest"],
+            if count == 0:
+                return {"stock_code": stock_code, "bars": [], "dividend_type": dividend_type,
+                        "fill_data": fill_data}
+
+        data = xtdata.get_market_data_ex(
+            field_list=_BAR_FIELDS,
             stock_list=[stock_code],
             period=period,
-            count=count,
             start_time=start_time if start_time else "",
             end_time=end_time if end_time else "",
+            count=count,
             dividend_type=dividend_type,
-            fill_data=True,
+            fill_data=fill_data,
         )
 
-        # xtdata 返回的是 field -> DataFrame 的结构，
-        # 每个字段一张表、行是股票、列是时间点。
-        # 下面要把它重新组装成客户端更容易消费的 bars 列表。
-        # 注意：xtdata 的字段名使用驼峰（如 openInterest），不是下划线
-        time_df = data.get("time")
-        open_df = data.get("open")
-        high_df = data.get("high")
-        low_df = data.get("low")
-        close_df = data.get("close")
-        volume_df = data.get("volume")
-        amount_df = data.get("amount")
-        settle_df = data.get("settle")
-        oi_df = data.get("openInterest")
+        if data is None:
+            raise RuntimeError("QMT market data unavailable")
 
-        # 调试日志：返回数据概况，帮助排查空数据问题
-        if time_df is None:
-            print(f"DEBUG get_market_data: time_df is None. data keys={list(data.keys()) if data else 'empty'}")
-        elif stock_code not in time_df.index:
-            print(f"DEBUG get_market_data: stock_code '{stock_code}' not in index. index={list(time_df.index)}")
+        frame = data.get(stock_code)
+        if frame is None or not len(frame):
+            raise RuntimeError(f"QMT market data unavailable for {stock_code}")
 
-        if time_df is None or stock_code not in time_df.index:
-            return {"stock_code": stock_code, "bars": []}
-
-        columns = list(time_df.columns)
+        # 终端不一定给全所要的字段（例如 ETF 没有 settle），缺列时给 None 而不是
+        # 补 0 —— 「没有这个数」和「这个数是 0」在行情里是两回事。
+        columns = set(frame.columns)
         result: List[Dict] = []
 
-        for col in columns:
+        for _, row in frame.iterrows():
             result.append(
                 {
-                    "time": int(time_df.loc[stock_code, col]),
-                    "open": float(open_df.loc[stock_code, col]) if open_df is not None else None,
-                    "high": float(high_df.loc[stock_code, col]) if high_df is not None else None,
-                    "low": float(low_df.loc[stock_code, col]) if low_df is not None else None,
-                    "close": float(close_df.loc[stock_code, col]) if close_df is not None else None,
-                    "volume": int(volume_df.loc[stock_code, col]) if volume_df is not None else 0,
-                    "amount": float(amount_df.loc[stock_code, col]) if amount_df is not None else 0.0,
-                    "settle": float(settle_df.loc[stock_code, col]) if settle_df is not None else None,
-                    "open_interest": int(oi_df.loc[stock_code, col]) if oi_df is not None else 0,
+                    "time": _num(row.get("time"), int),
+                    "open": _num(row.get("open")),
+                    "high": _num(row.get("high")),
+                    "low": _num(row.get("low")),
+                    "close": _num(row.get("close")),
+                    "volume": _num(row.get("volume")),
+                    "amount": _num(row.get("amount")),
+                    "preClose": _num(row.get("preClose")) if "preClose" in columns else None,
+                    "suspendFlag": _num(row.get("suspendFlag"), int) if "suspendFlag" in columns else None,
+                    "settle": _num(row.get("settle")) if "settle" in columns else None,
+                    "open_interest": _num(row.get("openInterest"), int) if "openInterest" in columns else 0,
                 }
             )
-        return {"stock_code": stock_code, "bars": result}
+        return {"stock_code": stock_code, "dividend_type": dividend_type,
+                "fill_data": fill_data, "bars": result}
 
     def get_tick_data(self, stock_code: str, count: int = 100):
         """获取最新 Tick。"""
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
         tick = xtdata.get_full_tick([stock_code])
         if not tick:
             return {}
@@ -263,23 +425,33 @@ class QMTService(XtQuantTraderCallback):
         return data
 
     def get_sector_list(self):
-        """获取板块列表。"""
+        """获取板块列表（大 QMT 上是降级能力）。
 
-        from xtquant import xtdata
-        return xtdata.get_sector_list()
+        大 QMT 进程里枚举不到终端的真实板块表 —— 原生 xtdata SDK 连不上行情
+        服务，`ContextInfo` 也没有这个方法。不显式要兜底的话桥会直接抛错。
+
+        `allow_fallback=True` 拿到的是一组写死的常用板块名（沪深A股/科创板/
+        创业板 等 13 个），**不是**终端里的真实板块列表，用户自建的板块永远不会
+        出现。这些名字仍然可以正常喂给 `get_stock_list_in_sector()`。
+        """
+
+        xtdata = _bridge.xtdata
+        return xtdata.get_sector_list(allow_fallback=True)
 
     def get_stock_list_in_sector(self, sector_name: str):
         """获取指定板块下的证券列表。"""
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
         return xtdata.get_stock_list_in_sector(sector_name)
 
     def get_instrument_detail(self, stock_code: str):
         """获取证券基础信息。"""
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
         data = xtdata.get_instrument_detail(stock_code)
-        return data if data else {}
+        if not data:
+            raise RuntimeError(f"QMT instrument query unavailable for {stock_code}")
+        return data
 
     def get_trading_calendar(
         self,
@@ -295,9 +467,29 @@ class QMTService(XtQuantTraderCallback):
         - 返回        8 位日期字符串 list
         """
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
 
-        return xtdata.get_trading_calendar(market, start_time, end_time)
+        try:
+            dates = xtdata.get_trading_calendar(market, start_time, end_time)
+        except Exception as exc:
+            raise RuntimeError(f"QMT holiday calendar unavailable: {exc}") from exc
+        if dates is None:
+            raise RuntimeError("QMT calendar query unavailable")
+        return [_as_yyyymmdd(value) for value in dates]
+
+    def get_trading_dates(self, market: str, start_time: str, end_time: str) -> list[str]:
+        """Use native historical sessions without downloading/predicting holidays."""
+        xtdata = _bridge.xtdata
+
+        tz = ZoneInfo("Asia/Shanghai")
+        if end_time > datetime.now(tz).strftime("%Y%m%d"):
+            raise RuntimeError("QMT historical calendar unavailable for future dates")
+        dates = xtdata.get_trading_dates(market, start_time, end_time, -1)
+        if dates is None:
+            raise RuntimeError("QMT historical calendar unavailable")
+        # 大 QMT 回的是 'YYYYMMDD' 字符串，MiniQMT 回的是毫秒时间戳。原来这里写死
+        # 了除以 1000，碰上字符串会直接 TypeError。
+        return [_as_yyyymmdd(value) for value in dates]
 
     def cancel_order(self, order_id: str):
         """撤单。"""
@@ -360,17 +552,29 @@ class QMTService(XtQuantTraderCallback):
     def get_financial_data(self, stock_code: str):
         """获取财务数据。
 
-        xtdata.get_financial_data 返回 {stock: {table: DataFrame}} 结构，
-        DataFrame 无法直接 JSON 序列化，这里转成 dict 再返回。
+        MiniQMT 回的是 `{stock: {table: DataFrame}}`。**大 QMT 上这个能力实际
+        不可用** —— 实测回来的是一个 Series，53 个字段全是 None。这里如实返回
+        空结果，不去编造结构。
+
+        判空用 `len()` 而不是 `not raw`：Series 的真值判断会抛
+        「truth value is ambiguous」。
         """
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
         raw = xtdata.get_financial_data([stock_code])
-        if not raw:
+        if raw is None or not len(raw):
             return {}
-        # 把每张 DataFrame 转成 {columns: [...], rows: [[...], ...]}
+
         result = {}
         for stock, tables in raw.items():
+            # 大 QMT 的 Series 里 value 不是表，没法按 {table: DataFrame} 解。
+            if not hasattr(tables, "items"):
+                logger.warning(
+                    "financial data unavailable on this terminal for %s "
+                    "(got %s, expected {table: DataFrame})",
+                    stock_code, type(raw).__name__,
+                )
+                return {}
             stock_data = {}
             for table_name, df in tables.items():
                 if df is None or (hasattr(df, "empty") and df.empty):
@@ -387,26 +591,70 @@ class QMTService(XtQuantTraderCallback):
     def get_divid_factors(self, stock_code: str):
         """获取分红送转因子。
 
-        xtdata.get_divid_factors 返回 DataFrame，无法直接 JSON 序列化，
-        这里转成 dict 再返回。
+        大 QMT 回的是 `{毫秒时间戳字符串: [7 个因子]}`，不是 MiniQMT 的
+        DataFrame。对外仍然吐 `{columns, rows, index, count}`，列名按 MiniQMT
+        的顺序补回去，这样 SDK 侧看不出差别。
         """
 
-        from xtquant import xtdata
-        df = xtdata.get_divid_factors(stock_code)
-        if df is None or (hasattr(df, "empty") and df.empty):
-            return {"columns": [], "rows": [], "count": 0}
+        xtdata = _bridge.xtdata
+        raw = xtdata.get_divid_factors(stock_code)
+        if raw is None:
+            raise RuntimeError(f"QMT dividend query unavailable for {stock_code}")
+        if not len(raw):
+            return {"columns": [], "rows": [], "index": [], "count": 0}
+
+        # 万一哪天底层换回 DataFrame，这条路径继续走原来的处理。
+        if hasattr(raw, "columns") and hasattr(raw, "values"):
+            return {
+                "columns": list(raw.columns),
+                "rows": raw.values.tolist(),
+                "index": [_as_yyyymmdd(i) for i in raw.index],
+                "count": len(raw),
+            }
+
+        def _key(k):
+            # 键是毫秒时间戳字符串，按数值排序才是时间序；万一哪天不是纯数字，
+            # 退回字符串排序，也不要让整个接口炸掉。
+            text = str(k)
+            return (0, int(text), "") if text.lstrip("-").isdigit() else (1, 0, text)
+
+        index = sorted(raw, key=_key)
+        rows = [[_num(v) for v in raw[k]] for k in index]
+        width = max((len(r) for r in rows), default=0)
+        columns = list(_DIVID_COLUMNS[:width])
+        columns += [f"col{i}" for i in range(len(columns), width)]
         return {
-            "columns": list(df.columns),
-            "rows": df.values.tolist(),
-            "index": list(df.index),
-            "count": len(df),
+            "columns": columns,
+            "rows": rows,
+            "index": [_as_yyyymmdd(k) for k in index],
+            "count": len(rows),
         }
 
     def subscribe_whole_quote(self, market_list: List[str]):
-        """订阅全市场行情。"""
+        """订阅全市场行情 —— **已废弃，在大 QMT 上不做任何事**。
 
-        from xtquant import xtdata
-        xtdata.subscribe_whole_quote(market_list)
+        MiniQMT 时代它的实际价值是副作用：订阅会预热终端本地缓存，后续
+        `get_market_data` 读得更快。大 QMT 上这个副作用没有了，它建立的是一条
+        **推送订阅**，而推送要送到 `callback`：
+
+        - qmt_gate 从来没有消费全推行情的通道（WebSocket 只推订单和成交），
+          所以没有 callback 可给，数据推出来也没人收；
+        - 订阅要靠客户端进程持续发心跳维持，服务端 30 秒没收到就回收；
+        - 桥返回的 `sub_id` 是退订凭证，而这个接口的签名没有地方安放它。
+
+        真去订阅只会换来一个没有消费者的订阅、一个后台心跳线程和一个泄漏的
+        `sub_id`。所以这里**不再向下调用**，只记一条日志，让"什么都没发生"这件事
+        在日志里看得见，而不是伪装成一次成功的订阅。
+
+        接口本身保留、仍返回 200，是为了不破坏 SDK 契约 —— 和 `/financial`、
+        `/sectors` 一样属于「大 QMT 上的能力边界」。
+        """
+
+        logger.warning(
+            "subscribe_whole_quote is a no-op on the Big QMT bridge "
+            "(no push consumer in this service); ignoring markets=%s",
+            market_list,
+        )
 
     def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True):
         """获取批量行情，并转换成按股票分组的 JSON 结构。
@@ -419,7 +667,7 @@ class QMTService(XtQuantTraderCallback):
         }
         """
 
-        from xtquant import xtdata
+        xtdata = _bridge.xtdata
 
         if not field_list:
             field_list = ["time", "open", "high", "low", "close", "volume", "amount"]
@@ -427,12 +675,11 @@ class QMTService(XtQuantTraderCallback):
         if not stock_list:
             return {}
 
-        # 先下载再查询，确保本地有缓存
-        for stock in stock_list:
-            dl_start = start_time if start_time else "20200101"
-            xtdata.download_history_data(stock_code=stock, period=period, start_time=dl_start, end_time=end_time)
-
-        data = xtdata.get_market_data(
+        # 不再逐只预下载。大 QMT 的下载要占用策略主线程，一次批量查询里对每只
+        # 标的各发一次下载会把主线程按住很久；而终端本身已经有这些数据，查询直接
+        # 就能读到。历史缺口请用 QMT 的「数据管理/补充数据」补，或单独调
+        # POST /data/download。
+        data = xtdata.get_market_data_ex(
             field_list=field_list,
             stock_list=stock_list,
             period=period,
@@ -440,48 +687,34 @@ class QMTService(XtQuantTraderCallback):
             end_time=end_time,
             count=count,
             dividend_type=dividend_type,
-            fill_data=fill_data
+            fill_data=fill_data,
         )
+        if data is None:
+            raise RuntimeError("QMT batch market data unavailable")
 
-        # 调试日志：检查返回数据
-        if "time" not in data or data.get("time") is None:
-            print(f"DEBUG get_market_data_ex: no time field. period={period} count={count} start={start_time} end={end_time} data_keys={list(data.keys()) if data else 'empty'}")
-        else:
-            time_df = data["time"]
-            print(f"DEBUG get_market_data_ex: time_df shape={time_df.shape} index={list(time_df.index)} cols_count={len(time_df.columns)}")
-
-        # 这里的核心工作仍然是“DataFrame 风格 -> JSON 风格”的转换。
+        # 大 QMT 直接按代码分组返回，每只一张表（行=时间、列=字段），
+        # 所以这里只需按行摊平，不必再做矩阵转置。
         result = {}
 
         for stock in stock_list:
-            stock_data = []
-            if "time" not in data or data["time"] is None:
+            frame = data.get(stock)
+            if frame is None or not len(frame):
                 result[stock] = []
                 continue
 
-            time_df = data["time"]
-            if stock not in time_df.index:
-                result[stock] = []
-                continue
-
-            columns = list(time_df.columns)
-
-            for col in columns:
+            columns = set(frame.columns)
+            rows = []
+            for _, row in frame.iterrows():
                 bar = {}
                 for field in field_list:
-                    if field in data and data[field] is not None:
-                        field_df = data[field]
-                        if stock in field_df.index:
-                            val = field_df.loc[stock, col]
-                            # numpy / pandas 标量先转成原生 Python 类型，
-                            # 否则后续 JSON 序列化可能出现兼容性问题。
-                            if hasattr(val, "item"):
-                                val = val.item()
-                            bar[field] = val
+                    if field in columns:
+                        # 整数语义的字段统一成 int，其余保留原本类型（cast=None
+                        # 只拆 numpy 包装并把 NaN 归成 None）。
+                        cast = int if field in _INT_BAR_FIELDS else None
+                        bar[field] = _num(row.get(field), cast)
                 if bar:
-                    stock_data.append(bar)
-
-            result[stock] = stock_data
+                    rows.append(bar)
+            result[stock] = rows
 
         return result
 
@@ -509,7 +742,7 @@ class QMTService(XtQuantTraderCallback):
                 "order_remark": getattr(order, "order_remark", "")
             }
         }
-        self.queue.put(event)
+        self.events.publish(event)
 
     def on_stock_trade(self, trade):
         """成交回报回调。"""
@@ -531,12 +764,17 @@ class QMTService(XtQuantTraderCallback):
                 "traded_time": trade.traded_time
             }
         }
-        self.queue.put(event)
+        self.events.publish(event)
 
     def on_stock_asset(self, asset):
         """资金变动回调。
 
         当账户资金发生变化（如下单冻结、成交扣款等）时触发。
+
+        注意：**大 QMT 桥接层没有这个回调**（`XtQuantTraderCallback` 上不存在
+        `on_stock_asset`），所以经桥运行时它不会被调用，`ASSET_UPDATE` 事件也就
+        不会出现在 WebSocket 流里。方法先保留 —— 消费方要拿资金变动，目前只能
+        轮询 `GET /assets`。
         """
 
         logger.info(
@@ -555,7 +793,7 @@ class QMTService(XtQuantTraderCallback):
                 "total_asset": getattr(asset, "total_asset", 0.0)
             }
         }
-        self.queue.put(event)
+        self.events.publish(event)
 
     def on_order_error(self, order_error):
         """下单失败回调。
@@ -578,7 +816,7 @@ class QMTService(XtQuantTraderCallback):
                 "order_remark": getattr(order_error, "order_remark", "")
             }
         }
-        self.queue.put(event)
+        self.events.publish(event)
 
     def on_cancel_error(self, cancel_error):
         """撤单失败回调。
@@ -600,7 +838,7 @@ class QMTService(XtQuantTraderCallback):
                 "error_msg": getattr(cancel_error, "error_msg", "")
             }
         }
-        self.queue.put(event)
+        self.events.publish(event)
 
     def on_disconnected(self):
         """QMT 断连回调。
@@ -611,7 +849,7 @@ class QMTService(XtQuantTraderCallback):
 
         logger.warning("QMT Disconnected, starting auto-reconnect...")
         self.connected = False
-        self.queue.put({"type": "ERROR", "data": {"message": "Disconnected, reconnecting..."}})
+        self.events.publish({"type": "ERROR", "data": {"message": "Disconnected, reconnecting..."}})
         self._start_reconnect()
 
     # --- 重连机制 ---
@@ -665,9 +903,16 @@ class QMTService(XtQuantTraderCallback):
                 new_trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
                 new_trader.register_callback(self)
                 new_trader.start()
-                res = new_trader.connect()
+                new_trader.connect()
 
-                if res == 0:
+                # connect() 恒返回 0，用 ping 判定桥是否真的回来了；否则重连会
+                # 在桥仍然死着的时候立刻“成功”，把服务标成可用。
+                try:
+                    alive = bool((new_trader.client.call("ping") or {}).get("pong"))
+                except Exception:
+                    alive = False
+
+                if alive:
                     new_trader.subscribe(self.account)
                     # 替换旧 trader
                     try:
@@ -679,7 +924,7 @@ class QMTService(XtQuantTraderCallback):
                     logger.info("QMT reconnected successfully after %d attempts.", attempt)
 
                     # 通知 WebSocket 客户端已恢复
-                    self.queue.put({
+                    self.events.publish({
                         "type": "INFO",
                         "data": {"message": "Reconnected", "attempts": attempt}
                     })
@@ -688,7 +933,7 @@ class QMTService(XtQuantTraderCallback):
                     self._sync_missed_orders()
                     break
                 else:
-                    logger.warning("Reconnect attempt %d failed: connect returned %s", attempt, res)
+                    logger.warning("Reconnect attempt %d failed: bridge did not answer ping", attempt)
                     try:
                         new_trader.stop()
                     except Exception:
@@ -724,7 +969,7 @@ class QMTService(XtQuantTraderCallback):
                             "order_remark": getattr(o, "order_remark", "")
                         }
                     }
-                    self.queue.put(event)
+                    self.events.publish(event)
 
             # 查询全量成交，筛选出之前没推送过的
             trades = self.trader.query_stock_trades(self.account)
@@ -746,7 +991,7 @@ class QMTService(XtQuantTraderCallback):
                             "traded_time": t.traded_time
                         }
                     }
-                    self.queue.put(event)
+                    self.events.publish(event)
 
             logger.info("Synced missed data after reconnect: %d new orders, %d new trades",
                         new_order_count, new_trade_count)

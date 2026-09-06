@@ -72,8 +72,19 @@ class QMTClient:
         # ws_url 对应订单/成交事件的实时推送通道。
         self.ws_url = f"ws://{config.host}:{config.port}/api/v1/ws/events"
         self.running = False
-        self.on_order_update: Optional[Callable[[Dict], Any]] = None
-        self.on_trade_report: Optional[Callable[[Dict], Any]] = None
+
+        # 事件回调。同步函数和 async 函数都支持，不设置就是不关心该类事件。
+        #
+        # 每个回调收到的是事件的 `data` 部分；只有 `on_event` 收到完整事件
+        # （含 `type` 和 `timestamp`），因为它是兜底通道，需要知道类型。
+        self.on_order_update: Optional[Callable[[Dict], Any]] = None   # 委托状态变化
+        self.on_trade_report: Optional[Callable[[Dict], Any]] = None   # 成交回报
+        self.on_order_error: Optional[Callable[[Dict], Any]] = None    # 柜台拒单
+        self.on_cancel_error: Optional[Callable[[Dict], Any]] = None   # 撤单被拒
+        self.on_error: Optional[Callable[[Dict], Any]] = None          # 服务级异常
+        # 兜底：接收所有没被上面任何一个回调消费掉的事件。设了它，服务端将来新增
+        # 事件类型也不会在客户端无声消失。
+        self.on_event: Optional[Callable[[Dict], Any]] = None
 
         # 把配置对象转换为 aiohttp 可直接使用的超时与重试参数。
         self.timeout = aiohttp.ClientTimeout(total=config.timeout)
@@ -207,6 +218,8 @@ class QMTClient:
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
         dividend_type: str = "front",
+        fill_data: bool = True,
+        download: bool = False,
     ) -> Dict:
         """获取历史 K 线数据。"""
 
@@ -215,6 +228,8 @@ class QMTClient:
             "period": period,
             "count": count,
             "dividend_type": dividend_type,
+            "fill_data": str(fill_data).lower(),
+            "download": str(download).lower(),
         }
         if start_time:
             params["start_time"] = start_time
@@ -223,6 +238,8 @@ class QMTClient:
         status, data = await self._request_json_with_retry("GET", "/market_data", params=params)
         if status != 200:
             raise RuntimeError(f"get_kline failed: {data}")
+        if not isinstance(data, dict) or not isinstance(data.get("bars"), list):
+            raise RuntimeError("QMT market data unavailable: missing bars list")
         return data
 
     async def get_tick(self, code: str) -> Dict:
@@ -330,7 +347,19 @@ class QMTClient:
         )
         if status != 200:
             raise RuntimeError(f"get_trading_calendar failed: {data}")
-        return data.get("calendar", [])
+        if not isinstance(data, dict) or not isinstance(data.get("calendar"), list):
+            raise RuntimeError("QMT calendar query unavailable: missing calendar list")
+        return data["calendar"]
+
+    async def get_trading_dates(
+        self, market: str, start_time: str, end_time: str,
+    ) -> List[str]:
+        """Historical sessions from xtdata.get_trading_dates; never predicts future days."""
+        params = {"market": market, "start_time": start_time, "end_time": end_time}
+        status, data = await self._request_json_with_retry("GET", "/trading_dates", params=params)
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("calendar"), list):
+            raise RuntimeError("QMT historical calendar unavailable")
+        return data["calendar"]
 
     async def get_financial_data(self, stock_code: str) -> Dict:
         """获取单只证券的财务数据。"""
@@ -451,23 +480,55 @@ class QMTClient:
                 logger.warning("WebSocket connection failed: %s", e)
                 await asyncio.sleep(max(1.0, self.retry_delay))
 
+    # 事件类型 -> 回调属性名。新增服务端事件类型时在这里登记即可。
+    _EVENT_ROUTES = {
+        "ORDER_UPDATE": "on_order_update",
+        "TRADE_REPORT": "on_trade_report",
+        "ORDER_ERROR": "on_order_error",
+        "CANCEL_ERROR": "on_cancel_error",
+        "ERROR": "on_error",
+    }
+
+    # 这几类事件代表「出事了」。没人处理的话要在日志里出声，而不是消失 ——
+    # 一笔被柜台拒掉的委托如果谁都没看见，调用方会一直以为单还挂着。
+    _LOUD_IF_UNHANDLED = {"ORDER_ERROR", "CANCEL_ERROR", "ERROR"}
+
+    @staticmethod
+    async def _invoke(callback, payload):
+        """调用回调，同步/异步都支持；回调自己抛异常不应该拖垮事件循环。"""
+
+        try:
+            result = callback(payload)
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception:
+            logger.exception("event callback raised")
+
     async def _handle_event(self, event):
-        """把事件按类型路由到用户注册的回调。"""
+        """把事件按类型路由到用户注册的回调。
+
+        没有对应回调的事件会交给 `on_event` 兜底；连 `on_event` 都没设时，错误类
+        事件记 warning。原来这里是 `else: pass` —— 服务端推的 ORDER_ERROR 等在
+        客户端被无声丢弃，看起来和「柜台从没拒过单」完全一样。
+        """
 
         event_type = event.get("type")
         data = event.get("data")
 
-        if event_type == "ORDER_UPDATE" and self.on_order_update:
-            result = self.on_order_update(data)
-            if asyncio.iscoroutine(result):
-                await result
-        elif event_type == "TRADE_REPORT" and self.on_trade_report:
-            result = self.on_trade_report(data)
-            if asyncio.iscoroutine(result):
-                await result
+        attr = self._EVENT_ROUTES.get(event_type)
+        callback = getattr(self, attr, None) if attr else None
+        if callback is not None:
+            await self._invoke(callback, data)
+            return
+
+        if self.on_event is not None:
+            await self._invoke(self.on_event, event)
+            return
+
+        if event_type in self._LOUD_IF_UNHANDLED:
+            logger.warning("unhandled %s event dropped: %s", event_type, data)
         else:
-            # 其他事件类型暂时忽略，例如 ERROR 或未来扩展事件。
-            pass
+            logger.debug("no handler for %s event", event_type)
 
     def stop(self):
         """停止事件监听循环。"""

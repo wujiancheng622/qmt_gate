@@ -357,3 +357,6 @@ PROJECT_*.md
 
 # Local verification scripts
 verify_*.sh
+
+# BigQMT 桥接客户端配置（含资金账号，勿提交）
+bigqmt_signal_trader_client_config.py

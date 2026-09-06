@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 from fastapi import HTTPException
-from xtquant import xtconstant
+from bigqmt_signal_trader import xtquant_compat as xtconstant
 
 from qmt_bridge import QMTClient, QMTClientConfig
 from qmt_bridge import sdk as sdk_module
@@ -190,13 +190,16 @@ def test_sdk_does_not_retry_order_post(monkeypatch: pytest.MonkeyPatch):
     assert calls == 1
 
 
-def test_calendar_service_passes_through_xtdata(monkeypatch: pytest.MonkeyPatch):
-    from xtquant import xtdata
+def test_calendar_service_passes_through_the_bridge(monkeypatch: pytest.MonkeyPatch):
+    """日历值原样透传；只有能识别成日期的才归一，识别不了的不改写。"""
+
+    from qmt_bridge.app.services.qmt_handler import _bridge
 
     monkeypatch.setattr(
-        xtdata,
+        _bridge.xtdata,
         "get_trading_calendar",
         lambda market, start, end: [f"{market}:{start}:{end}"],
+        raising=False,
     )
     service = make_service(connected=False)
 
