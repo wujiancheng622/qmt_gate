@@ -164,3 +164,67 @@ def test_async_callbacks_are_awaited():
     client.on_order_error = handler
     run(client._handle_event(EVENTS[2]))
     assert seen == ["2"]
+
+
+# ------------------------------------------------- ASSET_UPDATE（轮询补出来的）
+
+
+def test_asset_update_is_published_only_when_the_numbers_change():
+    """桥接层没有 on_stock_asset，这条事件由心跳里的轮询补出来。
+
+    只在数值真的变了才推 —— 否则每个心跳周期都会给所有订阅者发一条内容相同的
+    事件，把事件流变成噪声。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import QMTService
+
+    class FakeAsset:
+        def __init__(self, cash):
+            self.account_id = "acct"
+            self.cash = cash
+            self.market_value = 100.0
+            self.total_asset = cash + 100.0
+
+    async def scenario():
+        service = object.__new__(QMTService)
+        service.account_id = "acct"
+        service.events = EventHub()
+        service._last_asset_snapshot = None
+        cash = [10.0]
+        service.get_assets = lambda: FakeAsset(cash[0])
+
+        sub = service.events.subscribe()
+        service._poll_asset()                 # 首次：应推
+        service._poll_asset()                 # 数值没变：不应推
+        cash[0] = 20.0
+        service._poll_asset()                 # 变了：应推
+        await asyncio.sleep(0)
+
+        events = []
+        while True:
+            try:
+                events.append(await asyncio.wait_for(sub.get(), timeout=0.05))
+            except asyncio.TimeoutError:
+                break
+        return events
+
+    events = run(scenario())
+    assert [e["type"] for e in events] == ["ASSET_UPDATE", "ASSET_UPDATE"]
+    assert [e["data"]["cash"] for e in events] == [10.0, 20.0]
+
+
+def test_asset_poll_survives_a_failing_query():
+    """桥不可达时轮询不能把心跳线程搞崩。"""
+
+    from qmt_bridge.app.services.qmt_handler import QMTService
+
+    service = object.__new__(QMTService)
+    service.account_id = "acct"
+    service.events = EventHub()
+    service._last_asset_snapshot = None
+
+    def boom():
+        raise RuntimeError("QMT not connected")
+
+    service.get_assets = boom
+    service._poll_asset()  # 不抛就算过

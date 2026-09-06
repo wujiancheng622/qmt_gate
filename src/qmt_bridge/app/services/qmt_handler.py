@@ -150,6 +150,8 @@ class QMTService(XtQuantTraderCallback):
         # 最近一次 ping 成功的时间。`connected` 由心跳维护，最长可能落后一个心跳
         # 周期，所以把时间戳一并暴露给 /health，让调用方自己判断新鲜度。
         self.last_ping_at: float = 0.0
+        # 上一次推送过的资金快照，用来判断「有没有变」，避免重复推同样的事件。
+        self._last_asset_snapshot: tuple | None = None
 
         # 重连相关状态
         self._reconnect_thread = None
@@ -228,12 +230,54 @@ class QMTService(XtQuantTraderCallback):
             self._heartbeat_thread.join(timeout=5)
             self._heartbeat_thread = None
 
+    def _poll_asset(self):
+        """轮询账户资金，变化了就推一条 ASSET_UPDATE。
+
+        大 QMT 桥接层没有 `on_stock_asset` 回调，资金变动不会自己推过来。
+        `ASSET_UPDATE` 是本服务对外承诺的事件类型，与其让它悄悄消失，不如在
+        心跳里顺带查一次 —— 心跳线程本来就在跑，多这一次查询没有额外的线程成本。
+
+        只在数值真的变了的时候推，避免每个心跳周期都给所有订阅者发一条相同的
+        事件。代价是资金变动从「推送」变成「最多滞后一个心跳周期」，这一点在
+        `EventType.ASSET_UPDATE` 的说明里注明了。
+        """
+
+        try:
+            asset = self.get_assets()
+        except Exception as exc:
+            logger.debug("asset poll skipped: %s", exc)
+            return
+
+        snapshot = (
+            _num(getattr(asset, "cash", None)),
+            _num(getattr(asset, "market_value", None)),
+            _num(getattr(asset, "total_asset", None)),
+        )
+        if snapshot == self._last_asset_snapshot:
+            return
+        self._last_asset_snapshot = snapshot
+
+        cash, market_value, total_asset = snapshot
+        self.events.publish(
+            {
+                "type": "ASSET_UPDATE",
+                "timestamp": time.time(),
+                "data": {
+                    "account_id": str(getattr(asset, "account_id", self.account_id)),
+                    "cash": cash,
+                    "market_value": market_value,
+                    "total_asset": total_asset,
+                },
+            }
+        )
+
     def _heartbeat_loop(self):
         interval = max(5, int(settings.HEALTH_CHECK_INTERVAL))
         while not self._heartbeat_stop.wait(interval):
             alive = self.ping()
             if alive:
                 self.connected = True
+                self._poll_asset()
                 continue
             if self.connected:
                 # 从“通”掉到“不通”的那一刻才告警并起重连，避免重连期间每个

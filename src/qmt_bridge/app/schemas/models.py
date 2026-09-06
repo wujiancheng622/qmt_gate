@@ -90,9 +90,10 @@ class EventType(str, Enum):
     ERROR = "ERROR"                    # 桥不可达等服务级异常
     INFO = "INFO"                      # 重连成功等提示
 
-    # 资金变动。**大 QMT 后端上不会出现** —— 桥接层没有 on_stock_asset 回调。
-    # 需要资金变化请轮询 GET /assets。保留是为了让历史消费方的映射表不至于
-    # KeyError。
+    # 资金变动。桥接层没有 on_stock_asset 回调，所以这条不是柜台推过来的，而是
+    # 服务端在心跳里顺带查 /assets、发现数值变了才推 —— 相当于「最多滞后一个
+    # HEALTH_CHECK_INTERVAL（默认 30 秒）」，不是实时。需要更即时的资金数据请
+    # 直接查 GET /assets。
     ASSET_UPDATE = "ASSET_UPDATE"
 
 
