@@ -206,3 +206,64 @@ def test_calendar_service_passes_through_the_bridge(monkeypatch: pytest.MonkeyPa
     assert service.get_trading_calendar("SH", "20260728", "20260729") == [
         "SH:20260728:20260729"
     ]
+
+
+# ------------------------------------------------- 桥私有配置的加载路径
+
+
+def test_the_repo_root_is_importable():
+    """仓库根目录必须在 sys.path 上。
+
+    桥的 Redis 凭据在根目录的 `bigqmt_signal_trader_client_config.py` 里，由
+    `load_client_config()` **按模块名 import**。根目录不在 sys.path 上时它静默
+    返回空配置 —— 没有密码，Redis 回 `NOAUTH Authentication required`，而服务
+    照常启动、进重连循环、`/health` 报 connected:false，日志里没有任何东西
+    指向真正的原因。
+
+    实测 2026-09-07：`uv run qmt-bridge`（就是仓库自带的 `run.ps1 start`）走
+    console script，sys.path[0] 是 venv 的 Scripts 目录，正是坏的那一种；
+    而 `python -m uvicorn` 会把 CWD 放进 sys.path，恰好能用。
+    """
+
+    import sys
+    from pathlib import Path
+
+    from qmt_bridge.app.core import config
+
+    root = Path(config.__file__).parent.parent.parent.parent.parent
+    assert str(root) in sys.path, (
+        f"仓库根目录 {root} 不在 sys.path 上，桥的私有配置会 import 不到"
+    )
+
+
+def test_a_missing_client_config_is_reported_loudly(monkeypatch, caplog):
+    """配置模块找不到时，必须直接说出来，而不是让人从 NOAUTH 一路倒推。"""
+
+    import logging
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(qmt_handler._bridge, "load_client_config",
+                        lambda *a, **k: {}, raising=False)
+    with caplog.at_level(logging.ERROR):
+        qmt_handler._warn_if_no_client_config()
+
+    assert "NOAUTH" in caplog.text
+    assert "bigqmt_signal_trader_client_config" in caplog.text
+
+
+def test_a_present_client_config_is_silent(monkeypatch, caplog):
+    """配置正常时不要出声 —— 每次启动都报警的警告等于没有警告。"""
+
+    import logging
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(
+        qmt_handler._bridge, "load_client_config",
+        lambda *a, **k: {"redis_config": {"host": "127.0.0.1", "password": "x"}},
+        raising=False)
+    with caplog.at_level(logging.ERROR):
+        qmt_handler._warn_if_no_client_config()
+
+    assert caplog.text == ""

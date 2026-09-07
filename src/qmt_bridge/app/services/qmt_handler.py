@@ -24,6 +24,7 @@
 import logging
 import math
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
@@ -146,6 +147,39 @@ TERMINAL_ORDER_STATUS = frozenset({53, 54, 56, 57})    # 部撤/已撤/已成/�
 CANCELLED_ORDER_STATUS = frozenset({53, 54})           # 部撤/已撤 —— 撤成功了
 CANCELLING_ORDER_STATUS = frozenset({51, 52})          # 已报待撤/部成待撤 —— 还在撤
 WORKING_ORDER_STATUS = frozenset({48, 49, 50, 55})     # 未报/待报/已报/部成 —— 还挂着
+
+
+def _warn_if_no_client_config() -> None:
+    """启动时确认桥的私有配置真的加载到了。
+
+    Redis 凭据在仓库根目录的 `bigqmt_signal_trader_client_config.py` 里，靠模块名
+    import。找不到时 `load_client_config()` 返回空配置 —— 没有密码，Redis 直接
+    回 `NOAUTH Authentication required`，而服务只会打一条 "ping failed" 就进重连
+    循环，重连永远不会成功，日志里也没有任何东西指向真正的原因。
+
+    实测 2026-09-07：`uv run qmt-bridge`（即 `run.ps1 start`）就是这样，而
+    `python -m uvicorn` 正常 —— 差别只在 sys.path 里有没有仓库根目录。
+    config.py 现在会自己补上，这里再确认一次并说清楚，免得下次换个装法又踩。
+    """
+
+    try:
+        config = _bridge.load_client_config() or {}
+    except Exception as exc:                      # pragma: no cover - 防御
+        logger.warning("could not read the bridge client config: %s", exc)
+        return
+
+    if config.get("redis_config"):
+        return
+
+    logger.error(
+        "bridge client config not found -- Redis will connect without "
+        "credentials and every call will fail with NOAUTH. Expected an "
+        "importable module named %s on sys.path (normally %s in the repo root). "
+        "sys.path[0] is %s",
+        " or ".join(_bridge.DEFAULT_CLIENT_CONFIG_MODULES),
+        "bigqmt_signal_trader_client_config.py",
+        sys.path[0] if sys.path else "<empty>",
+    )
 
 
 def _order_to_dict(order) -> Dict:
@@ -505,6 +539,7 @@ class QMTService(XtQuantTraderCallback):
         """启动 QMT 服务并尝试建立连接。"""
 
         logger.info("Starting QMT Service (account=%s)", _mask_account(self.account_id))
+        _warn_if_no_client_config()
         self.trader.register_callback(self)
         self.trader.start()
         self.trader.connect()

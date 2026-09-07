@@ -18,11 +18,27 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).parent.parent.parent.parent.parent
+
+# 仓库根目录必须在 sys.path 上。
+#
+# 桥的 Redis 凭据不在 .env 里，而在根目录的
+# `bigqmt_signal_trader_client_config.py`（gitignore 掉的私有文件）里，
+# 由 `load_client_config()` **按模块名 import**。所以根目录不在 sys.path 上
+# 时它就静默返回空配置 —— 没有密码，Redis 回 `NOAUTH Authentication required`，
+# 服务照常启动、进重连循环、`/health` 报 connected:false，**只字不提真正的原因**。
+#
+# 这取决于怎么启动：`python -m uvicorn ...` 会把 CWD 放进 sys.path（能用），
+# 而 `uv run qmt-bridge` 走 console script，sys.path[0] 是 venv 的 Scripts
+# 目录（不能用）—— 也就是仓库自带的 `run.ps1 start` 恰好是坏的那一种。
+# 与其要求每种启动方式都自己设 PYTHONPATH，不如在这里自己补上。
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 # 加载 .env 文件（如果存在）
 try:
     from dotenv import load_dotenv
-    # 从当前文件位置向上查找 .env
-    _env_file = Path(__file__).parent.parent.parent.parent.parent / ".env"
+    _env_file = _REPO_ROOT / ".env"
     if _env_file.exists():
         load_dotenv(_env_file)
         logging.info(f"Loaded .env from: {_env_file}")
