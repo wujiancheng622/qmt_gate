@@ -26,7 +26,7 @@ import math
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Set
 
@@ -170,6 +170,47 @@ def _order_to_dict(order) -> Dict:
         "order_type": order.order_type,
         "order_time": order.order_time,
     }
+
+
+# 各周期一个交易日大约多少根，用来把 count 折算成需要下载的天数。
+_BARS_PER_TRADING_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
+
+
+def _fetch_count_for(count: int) -> int:
+    """向桥请求的根数 —— 比调用方要的多一根。
+
+    大 QMT 在每根分钟 K 线切换时有一个约 15 秒的空窗：当前这根已经收尾、下一根
+    还没建立，`count=N` 只回得出 N-1 根。实测每分钟第 45~59 秒稳定复现，
+    `count=1` 在那段时间**直接回空表** —— 策略每个 tick 取最新一根价格的话，
+    每分钟约四分之一的时间会拿不到数据，而空表和「这只票今天没交易」长得一样。
+
+    多要一根就能填掉这个空窗（实测 18 次采样从 6 次空变成 0 次空），代价只是
+    偶尔多传一根 bar。要全量（count<=0）时不动。
+    """
+
+    return count + 1 if count > 0 else count
+
+
+def _download_start_for(period: str, count: int, start_time: str) -> str:
+    """自动补历史时的下载起点。
+
+    原来无条件用 '20200101'：调用方只要最近 3 根 1m 线，也会去拉六年多的分钟
+    数据 —— 实测单只 5~13 秒，首次请求还会被 QMT_OPERATION_TIMEOUT 掐成 503。
+    策略每个 tick 拿最新一根分钟线是常规用法，不该付这个代价。
+
+    调用方显式给了 start_time 就听它的；只给 count 时按周期折算出够用的天数
+    （交易日 -> 自然日粗略乘 2，再加 7 天缓冲盖过长假）；要全量（count<0）时
+    仍然拉全量。
+    """
+
+    if start_time:
+        return start_time
+    bars_per_day = _BARS_PER_TRADING_DAY.get(period)
+    if bars_per_day is None or count is None or count < 0:
+        return "20200101"
+    trading_days = max(1, -(-int(count) // bars_per_day))   # 向上取整
+    span = timedelta(days=trading_days * 2 + 7)
+    return (datetime.now(_CN_TZ) - span).strftime("%Y%m%d")
 
 
 def _warn_if_not_settled(order_id, stock_code: str) -> None:
@@ -564,7 +605,7 @@ class QMTService(XtQuantTraderCallback):
             # 下载动作与查询动作解耦是为了兼顾：
             # - 初次拉分钟线时先补历史
             # - 后续查询仍走统一接口
-            download_start = start_time if start_time else "20200101"
+            download_start = _download_start_for(period, count, start_time)
             download_end = end_time if end_time else ""
             logger.info(
                 "Downloading %s history for %s from %s to %s",
@@ -588,7 +629,8 @@ class QMTService(XtQuantTraderCallback):
             period=period,
             start_time=start_time if start_time else "",
             end_time=end_time if end_time else "",
-            count=count,
+            # 多要一根盖过分钟线切换的空窗，见 _fetch_count_for
+            count=_fetch_count_for(count),
             dividend_type=dividend_type,
             fill_data=fill_data,
         )
@@ -621,6 +663,9 @@ class QMTService(XtQuantTraderCallback):
                     "open_interest": _num(row.get("openInterest"), int) if "openInterest" in columns else 0,
                 }
             )
+        # 上面多要了一根，这里截回调用方要的根数
+        if count > 0:
+            result = result[-count:]
         return {"stock_code": stock_code, "dividend_type": dividend_type,
                 "fill_data": fill_data, "bars": result}
 
@@ -884,7 +929,7 @@ class QMTService(XtQuantTraderCallback):
             market_list,
         )
 
-    def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True):
+    def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True, download: bool = False):
         """获取批量行情，并转换成按股票分组的 JSON 结构。
 
         返回结构示意：
@@ -893,6 +938,11 @@ class QMTService(XtQuantTraderCallback):
             "600000.SH": [{"time": ..., "open": ..., "close": ...}, ...],
             "600036.SH": [...]
         }
+
+        **分钟线要先预热。** 日线终端有全量数据，随查随有；分钟线则只有终端下载
+        过的标的才查得到，没下载过的会返回空列表（实测连查三次都是空，不是重试
+        能解决的）。首次对一批新标的取分钟线时传 `download=True` 预热一次，之后
+        常规轮询就不用带了。
         """
 
         xtdata = _bridge.xtdata
@@ -903,17 +953,34 @@ class QMTService(XtQuantTraderCallback):
         if not stock_list:
             return {}
 
-        # 不再逐只预下载。大 QMT 的下载要占用策略主线程，一次批量查询里对每只
-        # 标的各发一次下载会把主线程按住很久；而终端本身已经有这些数据，查询直接
-        # 就能读到。历史缺口请用 QMT 的「数据管理/补充数据」补，或单独调
-        # POST /data/download。
+        # 默认不逐只预下载：大 QMT 的下载要占用策略主线程，一次批量查询里对每只
+        # 标的各发一次下载会把主线程按住很久（实测单只 1m 要 5~13 秒）。终端已经
+        # 有的数据查询直接读得到，所以常规轮询不该付这个代价。
+        #
+        # 但终端**没有**某只票的分钟数据时，这里会静默返回空表 —— 策略拿不到价格
+        # 却看不出原因。所以给一个显式的 download 开关，供启动时预热用；平时仍然
+        # 关着。
+        if download:
+            for stock in stock_list:
+                try:
+                    xtdata.download_history_data(
+                        stock_code=stock,
+                        period=period,
+                        start_time=_download_start_for(period, count, start_time),
+                        end_time=end_time or "",
+                        dividend_type=dividend_type,
+                    )
+                except Exception as exc:
+                    logger.warning("prefetch failed for %s (%s): %s", stock, period, exc)
+
         data = xtdata.get_market_data_ex(
             field_list=field_list,
             stock_list=stock_list,
             period=period,
             start_time=start_time,
             end_time=end_time,
-            count=count,
+            # 同上，多要一根盖过分钟线切换的空窗
+            count=_fetch_count_for(count),
             dividend_type=dividend_type,
             fill_data=fill_data,
         )
@@ -942,7 +1009,17 @@ class QMTService(XtQuantTraderCallback):
                         bar[field] = _num(row.get(field), cast)
                 if bar:
                     rows.append(bar)
-            result[stock] = rows
+            result[stock] = rows[-count:] if count > 0 else rows
+
+        # 空结果要留痕。策略每个 tick 批量取分钟线，某只票没预热就是一直空表，
+        # 而空表和「这只票今天没交易」长得一样 —— 不出声的话排查时无从下手。
+        empty = [s for s, rows in result.items() if not rows]
+        if empty:
+            logger.warning(
+                "batch %s data empty for %d/%d symbols: %s%s",
+                period, len(empty), len(stock_list), empty[:5],
+                " ..." if len(empty) > 5 else "",
+            )
 
         return result
 

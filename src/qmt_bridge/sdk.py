@@ -274,8 +274,14 @@ class QMTClient:
         count: int = -1,
         dividend_type: str = "front",
         fill_data: bool = True,
+        download: bool = False,
     ) -> Dict:
-        """批量获取行情数据。"""
+        """批量获取行情数据。
+
+        **分钟线要先预热。** 日线随查随有；分钟线只有终端下载过的标的才查得到，
+        没下载过的返回空列表（重试也没用）。首次对一批新标的取分钟线时传
+        `download=True` 预热一次（每只 5~13 秒），之后常规轮询不必再带。
+        """
 
         payload = {
             "stock_list": stock_list,
@@ -286,6 +292,7 @@ class QMTClient:
             "count": count,
             "dividend_type": dividend_type,
             "fill_data": fill_data,
+            "download": download,
         }
         status, data = await self._request_json_with_retry("POST", "/market_data/batch", json=payload)
         if status != 200:

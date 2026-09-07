@@ -392,6 +392,9 @@ class BatchMarketDataRequest(BaseModel):
     count: int = -1
     dividend_type: str = "front"
     fill_data: bool = True
+    # 分钟线只有终端下载过的标的才查得到。首次对一批新标的取分钟线时打开它
+    # 预热一次（每只 5~13 秒，别在常规轮询里开）。
+    download: bool = False
 
 
 @router.post("/market_data/batch")
@@ -408,6 +411,7 @@ async def get_market_data_batch(request: BatchMarketDataRequest):
         request.count,
         request.dividend_type,
         request.fill_data,
+        request.download,
     )
 
 
