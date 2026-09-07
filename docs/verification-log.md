@@ -293,6 +293,25 @@ trade/order 事件，**两条 SQL 都只按 symbol 和 ts 过滤，不看 accoun
 3. **取历史区间一定要 `fill_data=false`**，否则标的上市前的日子会被填成
    O=H=L=C=0 的 K 线。
 
+### policy 的监控前后端
+
+`start_backend.bat`（uvicorn，8765）+ `start_frontend.bat`（vite，5173）。
+2026-09-07 傍晚端到端验过：
+
+| 检查 | 结果 |
+|---|:---:|
+| 前端页面 http://localhost:5173 | ✅ HTTP 200 |
+| 前端经 vite 代理打后端（页面真正走的路径） | ✅ |
+| `/api/health` `/api/runtime-status` `/api/symbols` `/api/decisions` `/api/system-events` `/api/order-flows` `/api/logs/errors` | ✅ |
+| `/api/orders` `/api/trades` `/api/snapshots` `/api/position-trend` | ✅ 需带 `symbol` 参数，否则 422 |
+| **证券名称解析走 qmt_gate**（迁移改过的那条） | ✅ TCL科技 / 京东方Ａ / 纳斯达克ETF华夏 / 计算机ETF国泰 |
+| 不存在的代码 | ✅ `name: null, supported: false`，靠 `1440c9e` 的 404 |
+
+**曾经起不来的原因不是迁移**：8765 被另一个项目 `D:/src/update/etf` 的
+`python -m http.server` 占了六天（临时起来翻 `.cache/lean_doc_exports` 文档，
+忘了关），四个进程里三个是同一条 `uv run` 的父子孙链。杀掉即可。
+前端从头到尾就是好的。
+
 ### 收盘后的其余查询
 
 assets 104ms / positions 91ms / orders 126ms / trades 87ms / instrument 2ms /
