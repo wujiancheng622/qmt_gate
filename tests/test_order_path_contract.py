@@ -1,0 +1,357 @@
+"""下单链路契约：成交时间、成交去重、失败判据、参数错误的状态码。
+
+这四条都是 2026-09-07 开盘后拿真实委托跑出来的，不是读文档推的：
+
+- 柜台查询回来的成交对象 `traded_time` **恒为 0**，真正带时间的是
+  `traded_at`（'92933' = 09:29:33）；回调路径上的同名字段却是好的。两条路径
+  时间口径不一致，调用方按哪个写都会在另一条上踩空。
+- 成交去重键原来是 `order_id + traded_time`。既然 traded_time 恒为 0，一笔
+  委托分批成交时几条记录的键完全相同 —— 重连补推只推得出第一条。
+- `order_stock` 失败不只回 -1，只判 -1 会把 -2/-3 当成合法 order_id 交给
+  调用方，它拿去查委托、去撤单，全都查无此单。
+- order_id 每天重新编号，去重集合跨日不清会把今天的同号委托挡在补推之外。
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import HTTPException
+from qmt_bridge.app.services.event_hub import EventHub
+from qmt_bridge.app.services.qmt_handler import (
+    QMTService, _trade_key, _trade_timestamp,
+)
+
+
+class FakeTrade:
+    """柜台成交对象的形状，字段取自真实回包。"""
+
+    def __init__(self, order_id="220", traded_time=0, traded_at="92933",
+                 traded_id="50001375"):
+        self.order_id = order_id
+        self.stock_code = "510300.SH"
+        self.traded_price = 4.636
+        self.traded_volume = 100
+        self.traded_amount = 463.6
+        self.traded_time = traded_time
+        self.traded_at = traded_at
+        self.traded_id = traded_id
+
+
+# ------------------------------------------------------------ 成交时间还原
+
+
+def test_traded_time_is_restored_from_traded_at():
+    """查询路径回 0，用 traded_at 还原成当日的真实时刻。"""
+
+    ts = _trade_timestamp(FakeTrade())
+    assert ts > 0
+    when = datetime.fromtimestamp(ts, ZoneInfo("Asia/Shanghai"))
+    assert (when.hour, when.minute, when.second) == (9, 29, 33)
+    assert when.date() == datetime.now(ZoneInfo("Asia/Shanghai")).date()
+
+
+def test_a_good_traded_time_is_left_alone():
+    """回调路径上的 traded_time 是对的，不能被 traded_at 覆盖掉。"""
+
+    assert _trade_timestamp(FakeTrade(traded_time=1788744556)) == 1788744556
+
+
+def test_missing_time_information_degrades_to_zero():
+    """两个字段都没有时返回 0 —— 与修复前一致，不会更糟。"""
+
+    assert _trade_timestamp(FakeTrade(traded_time=0, traded_at="")) == 0
+    assert _trade_timestamp(FakeTrade(traded_time=0, traded_at="not-a-time")) == 0
+
+
+# ------------------------------------------------------------ 成交去重
+
+
+def test_partial_fills_of_one_order_get_distinct_keys():
+    """同一委托分批成交，键必须不同，否则补推只剩第一条。"""
+
+    first = FakeTrade(order_id="220", traded_id="50001375")
+    second = FakeTrade(order_id="220", traded_id="50001376")
+    assert _trade_key(first) != _trade_key(second)
+
+
+def test_trade_key_falls_back_when_the_counter_gives_no_id():
+    trade = FakeTrade(traded_id=None)
+    trade.trade_id = None
+    assert _trade_key(trade) == "220_%d" % _trade_timestamp(trade)
+
+
+# ------------------------------------------------------------ 跨日去重
+
+
+def _bare_service():
+    service = object.__new__(QMTService)
+    service.events = EventHub()
+    service._pushed_order_ids = set()
+    service._pushed_trade_keys = set()
+    return service
+
+
+def test_dedup_sets_are_cleared_when_the_trading_day_rolls():
+    """order_id 每日重编号：昨天的 515 不能挡住今天的 515。"""
+
+    service = _bare_service()
+    service._dedup_day = "20260904"          # 上一个交易日
+    service._pushed_order_ids.add("515")
+
+    service._roll_dedup_day()
+
+    assert service._pushed_order_ids == set()
+    assert service._dedup_day != "20260904"
+
+
+def test_dedup_sets_survive_within_the_same_day():
+    service = _bare_service()
+    service._dedup_day = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+    service._pushed_order_ids.add("204")
+    service._roll_dedup_day()
+    assert service._pushed_order_ids == {"204"}
+
+
+# ------------------------------------------------------------ 路由层判据
+
+
+@pytest.mark.parametrize("returned", [-1, -2, -3, 0, None])
+def test_any_negative_return_is_a_failed_submission(monkeypatch, returned):
+    """order_stock 不止用 -1 表示失败。
+
+    -2/-3 被当成合法 order_id 返回给调用方时不会报错 —— 调用方拿着 "-3" 去查
+    委托、去撤单才发现查无此单，而那时已经不知道单到底下没下出去。
+    """
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.settings, "TRADING_ENABLED", True)
+    monkeypatch.setattr(api.qmt_service, "submit_order", lambda order: returned)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.create_order(_probe_order()))
+    assert excinfo.value.status_code == 400
+
+
+def test_a_real_order_id_is_returned_as_is(monkeypatch):
+    """别把修复做成「一律拒绝」—— 正常的 order_id 必须原样传出去。"""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.settings, "TRADING_ENABLED", True)
+    monkeypatch.setattr(api.qmt_service, "submit_order", lambda order: 204)
+
+    resp = asyncio.run(api.create_order(_probe_order()))
+    assert resp.order_id == "204"
+
+
+def test_a_non_numeric_order_id_survives_the_success_check(monkeypatch):
+    """港股的 OrderId 是 int 子类、值为正的代理数，但 str() 要给出合同编号。
+
+    `order_id <= 0` 这个判据必须放它过去，而返回给调用方的必须是券商认得的
+    'xt1090521403'，不是代理数 —— 调用方拿代理数是撤不掉单的。
+    """
+
+    import asyncio
+
+    from bigqmt_signal_trader.order_id import OrderId
+    from qmt_bridge.app.routers import api
+
+    hk_id = OrderId("xt1090521403")
+    assert hk_id > 0, "代理值必须为正，否则会被判成下单失败"
+
+    monkeypatch.setattr(api.settings, "TRADING_ENABLED", True)
+    monkeypatch.setattr(api.qmt_service, "submit_order", lambda order: hk_id)
+
+    resp = asyncio.run(api.create_order(_probe_order()))
+    assert resp.order_id == "xt1090521403"
+
+
+def _probe_order():
+    from qmt_bridge.app.schemas.models import Direction, OrderRequest
+
+    return OrderRequest(stock_code="510300.SH", volume=100, price=4.201,
+                        direction=Direction.BUY)
+
+
+def test_a_non_numeric_order_id_is_passed_through_to_the_counter():
+    """港股通的合同编号形如 'xt1090521403' —— 不是数字，但完全合法。
+
+    这里一度做过 `int(order_id)` 校验，把它挡成 422。A 股看不出问题（编号都是
+    数字），港股撤单则永远失败。柜台自己认得这个字符串，我们原样递过去。
+    """
+
+    service = object.__new__(QMTService)
+    service.connected = True
+    service.account = object()
+    passed = []
+
+    class FakeTrader:
+        def cancel_order_stock(self, account, order_id):
+            passed.append(order_id)
+            return 0
+
+    service.trader = FakeTrader()
+
+    assert service.cancel_order("xt1090521403") == 0
+    assert passed == ["xt1090521403"], "必须原样传，不能转换"
+
+
+def test_an_empty_order_id_is_a_client_error():
+    """空 order_id 是请求的问题，报 422；报 500 会让调用方以为服务挂了去重试。"""
+
+    service = object.__new__(QMTService)
+    service.connected = True
+    with pytest.raises(ValueError, match="must not be empty"):
+        service.cancel_order("   ")
+
+
+def test_the_router_maps_that_value_error_to_422():
+    import asyncio
+
+    from qmt_bridge.app.routers.api import _call_api
+
+    def boom():
+        raise ValueError("order_id must not be empty")
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(_call_api(boom))
+    assert excinfo.value.status_code == 422
+    assert "empty" in excinfo.value.detail
+
+
+# ------------------------------------------------------------ 买卖方向
+
+
+class FakeOrderRecord:
+    def __init__(self, order_type=None, offset_flag=None, direction=48):
+        if order_type is not None:
+            self.order_type = order_type
+        if offset_flag is not None:
+            self.offset_flag = offset_flag
+        self.direction = direction
+
+
+def test_side_reads_buy_and_sell_from_order_type():
+    """direction 在股票账户上买卖都是 48，判断只能靠 order_type。"""
+
+    from qmt_bridge.app.services.qmt_handler import _side_of
+
+    buy = FakeOrderRecord(order_type=23, offset_flag=48)
+    sell = FakeOrderRecord(order_type=24, offset_flag=49)
+    assert _side_of(buy) == "BUY"
+    assert _side_of(sell) == "SELL"
+    # 两笔的 direction 一模一样 —— 这正是不能用它判断的原因。
+    assert buy.direction == sell.direction == 48
+
+
+def test_side_falls_back_to_offset_flag():
+    from qmt_bridge.app.services.qmt_handler import _side_of
+
+    assert _side_of(FakeOrderRecord(offset_flag=48)) == "BUY"
+    assert _side_of(FakeOrderRecord(offset_flag=49)) == "SELL"
+
+
+def test_side_admits_when_it_cannot_tell():
+    """猜不出来就说猜不出来，不要默认成 BUY。"""
+
+    from qmt_bridge.app.services.qmt_handler import _side_of
+
+    assert _side_of(FakeOrderRecord()) == "UNKNOWN"
+
+
+# ------------------------------------------------------------ 未受理告警
+
+
+def test_a_passorder_local_id_is_logged(caplog):
+    """柜台没受理时回的是 'xt...' 本地序号 —— 至少要在日志里留下痕迹。"""
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_not_settled
+
+    with caplog.at_level("WARNING", logger="qmt_bridge.app.services.qmt_handler"):
+        _warn_if_not_settled("xt1090522129", "09988.HGT")
+    assert "xt1090522129" in caplog.text
+    assert "09988.HGT" in caplog.text
+
+
+def test_a_real_broker_number_is_not_flagged(caplog):
+    from qmt_bridge.app.services.qmt_handler import _warn_if_not_settled
+
+    with caplog.at_level("WARNING", logger="qmt_bridge.app.services.qmt_handler"):
+        _warn_if_not_settled("892", "510300.SH")
+    assert caplog.text == ""
+
+
+# ------------------------------------------------------------ 补推记账
+
+
+class RecordingHub:
+    """只记下发布了什么，不需要跑事件循环。"""
+
+    def __init__(self):
+        self.published = []
+
+    def publish(self, event):
+        self.published.append(event)
+
+
+def test_backfilled_records_are_only_pushed_once():
+    """补推后不记账的话，每次重连都会把当日全部委托和成交重推一遍。"""
+
+    service = _bare_service()
+    service.events = RecordingHub()
+    service._dedup_day = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+    service.account = object()
+
+    class FakeOrder:
+        order_id, stock_code, order_status = "204", "510300.SH", 54
+        order_volume, strategy_name, order_remark = 100, "BIGQMT_GATE", "sig-1"
+
+    class FakeTrader:
+        def query_stock_orders(self, account, cancelable_only):
+            return [FakeOrder()]
+
+        def query_stock_trades(self, account):
+            return [FakeTrade(traded_id="50001375"),
+                    FakeTrade(traded_id="50001376")]
+
+    service.trader = FakeTrader()
+
+    service._sync_missed_orders()
+    after_first = len(service.events.published)
+    service._sync_missed_orders()          # 第二次重连
+    after_second = len(service.events.published)
+
+    assert after_first == 3, "1 条委托 + 2 条成交"
+    assert after_second == 3, "第二次重连不该重推任何一条"
+    assert service._pushed_order_ids == {"204"}
+    assert len(service._pushed_trade_keys) == 2
+
+
+def test_backfilled_trades_carry_a_real_timestamp():
+    """补推出去的 TRADE_REPORT 也得带真实时间，不能是 0。"""
+
+    service = _bare_service()
+    service.events = RecordingHub()
+    service._dedup_day = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+    service.account = object()
+
+    class FakeTrader:
+        def query_stock_orders(self, account, cancelable_only):
+            return []
+
+        def query_stock_trades(self, account):
+            return [FakeTrade()]
+
+    service.trader = FakeTrader()
+    service._sync_missed_orders()
+
+    assert service.events.published[0]["data"]["traded_time"] > 0

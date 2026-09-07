@@ -15,10 +15,14 @@ from enum import Enum
 
 
 class OrderStatus(str, Enum):
-    """订单状态枚举。
+    """订单状态枚举 —— **接口并不返回它**。
 
-    这里是桥接层内部抽象出来的标准状态名。
-    如果底层 QMT 返回的是数字或其他格式，通常会在更外层做映射后再使用。
+    这是桥接层早期设计的抽象状态名，但那层映射从来没有接上：`/orders` 直接透传
+    柜台的数字状态（50 已报 / 54 已撤 / 56 已成 / 57 废单 …），没有任何代码把它
+    翻成这里的字符串。留着是因为它已经在 `qmt_bridge` 的导出里，删掉会打断调用
+    方的 import；但照着它写 `if status == OrderStatus.FILLED` 永远不成立。
+
+    判断状态请用数字，对照表见 docs/api/reference.md 的枚举附录。
     """
 
     SUBMITTED = "SUBMITTED"
@@ -29,11 +33,14 @@ class OrderStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 class Direction(int, Enum):
-    """买卖方向枚举。
+    """买卖方向枚举 —— 只用于**下单请求**。
 
     数值与 QMT / 券商接口常见约定保持一致：
     - 23: 买入
     - 24: 卖出
+
+    注意查询结果里的 `direction` 字段不是这个：那是持仓方向，股票账户上买单卖单
+    **都是 48**。查询结果判买卖请用 `side`（"BUY"/"SELL"）或 `order_type`。
     """
 
     BUY = 23

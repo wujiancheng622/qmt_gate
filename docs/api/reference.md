@@ -41,21 +41,57 @@ res = await client.submit_order(order)
 print(res.order_id)
 ```
 
+> **下单成功不等于柜台受理。** `order_id` 是券商的合同编号（如 `892`）。若返回值
+> 形如 `xt1090522129`，那是 QMT 本地的 passorder 序号，意味着柜台没有接单 ——
+> 实测中这类委托要么是废单（`order_status=57`），要么根本不出现在委托列表里
+> （模拟账号下的港股通即如此）。服务端会为此打一条 WARNING 日志。
+> 对下单结果敏感的策略，提交后应查一次 `/orders` 确认。
+
 ### 撤单 (Cancel Order)
 - **DELETE** `/orders/{order_id}` - 使用RESTful DELETE方法
 - **SDK 方法**: `client.cancel_order(order_id: str)`
 - **Path Param**: `order_id` - 委托单号（字符串）
 - **返回**: 成功时返回 `{"status": "cancelled", "order_id": "xxx", "result_code": 0}`
-- **错误**: 404 如果订单不存在或无法撤销
+- **错误**: 422 如果 `order_id` 为空；404 如果订单不存在或无法撤销
+
+> `order_id` **不保证是数字**，请当字符串原样回传，不要转 int。A 股的合同编号是
+> `892` 这样的数字，港股通回来的是 `xt1090521403`。
 
 ### 查询委托 (Query Orders)
 - **GET** `/orders`
 - **SDK 方法**: `client.get_orders(cancelable_only: bool)`
 - **Query Params**: `cancelable_only` (bool, default=False)
 
+**响应字段**:
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| `order_id` | str | 合同编号，撤单时原样回传 |
+| `stock_code` | str | 证券代码 |
+| `order_status` | int | 50 已报 / 54 已撤 / 56 已成 / 57 废单 |
+| `side` | str | **判买卖用这个**：`BUY` / `SELL` / `UNKNOWN` |
+| `order_type` | int | 23 买 / 24 卖 |
+| `direction` | int | 持仓方向，股票账户上**恒为 48**，不表示买卖 |
+| `offset_flag` | int | 48 开仓 / 49 平仓 |
+| `order_volume` / `traded_volume` | int | 委托量 / 已成量 |
+| `price` | float | 委托价（市价单会显示保护限价） |
+| `strategy_name` | str | 见下方说明，**不是**你传的 `strategy_id` |
+| `order_remark` | str | 你传的备注，原样回来 |
+| `order_time` | int | Unix 秒 |
+
+> ⚠️ **`direction` 会骗人**。下单请求里 `direction` 用 23/24，而查询结果里的
+> `direction` 是持仓方向，买单卖单**都是 48**。照着它写判断会把所有卖单当成买单。
+> 请用 `side`（或 `order_type`）。
+
+> ⚠️ **`strategy_name` 不是 `strategy_id`**。你在 `OrderRequest.strategy_id` 里传的
+> 值到不了柜台，回来的固定是大 QMT 侧的策略名（`BIGQMT_GATE`）。需要把委托关联回
+> 自己的信号，请用 `order_remark` —— 实测可以原样回填。
+
 ### 查询成交 (Query Trades)
 - **GET** `/trades`
 - **SDK 方法**: `client.get_trades()`
+
+字段与委托类似，另有 `traded_price` / `traded_volume` / `traded_amount` /
+`traded_time`（Unix 秒）。`side`、`direction`、`strategy_name` 的说明同上。
 
 ### 查询资产 (Query Assets)
 - **GET** `/assets`
@@ -65,6 +101,11 @@ print(res.order_id)
 - `total_asset`: 总资产
 - `cash`: 可用资金
 - `market_value`: 持仓市值
+
+> **不要假设 `total_asset == cash + market_value`。** 实测两者稳定相差一万余元
+> （2026-09-07 为 11,545.46，且随行情变动）。`market_value` 与 `/positions` 各项
+> 市值之和精确相等，差额来自 QMT 自己的总资产口径。要做资金校验请以
+> `cash + market_value` 为准，或直接用 `total_asset`，但不要两者互推。
 
 ### 查询持仓 (Query Positions)
 - **GET** `/positions`
@@ -137,20 +178,43 @@ print(res.order_id)
 ## 附录：枚举常量表
 
 ### 交易方向 (Direction)
+
+**下单时**（`OrderRequest.direction`）：
+
 | 值 | 常量名 | 说明 |
 |:---|:---|:---|
 | 23 | `Direction.BUY` | 买入 |
 | 24 | `Direction.SELL` | 卖出 |
 
-### 订单状态 (OrderStatus)
-| 值 | 说明 |
-|:---|:---|
-| `SUBMITTED` | 已提交 |
-| `FILLED` | 全部成交 |
-| `PARTIALLY_FILLED` | 部成 |
-| `CANCELLED` | 已撤单 |
-| `REJECTED` | 已拒绝 |
-| `UNKNOWN` | 未知 |
+**查询结果里**，同名字段是另一回事 —— 见 `/orders` 一节。对照关系：
+
+| 查询字段 | 买单 | 卖单 | 能否用来判买卖 |
+|:---|:---|:---|:---|
+| `side` | `"BUY"` | `"SELL"` | ✅ 推荐 |
+| `order_type` | 23 | 24 | ✅ |
+| `offset_flag` | 48 (开仓) | 49 (平仓) | ✅ |
+| `direction` | 48 | **48** | ❌ 恒为 48 |
+
+### 订单状态 (order_status)
+
+`/orders` 返回的 `order_status` 是**数字**，不是字符串。取值：
+
+| 值 | 常量名 | 说明 |
+|:---|:---|:---|
+| 48 | `ORDER_UNREPORTED` | 未报 |
+| 49 | `ORDER_WAIT_REPORTING` | 待报 |
+| 50 | `ORDER_REPORTED` | 已报 |
+| 51 | `ORDER_REPORTED_CANCEL` | 已报待撤 |
+| 52 | `ORDER_PARTSUCC_CANCEL` | 部成待撤 |
+| 53 | `ORDER_PART_CANCEL` | 部撤 |
+| 54 | `ORDER_CANCELED` | 已撤 |
+| 55 | `ORDER_PART_SUCC` | 部成 |
+| 56 | `ORDER_SUCCEEDED` | 已成 |
+| 57 | `ORDER_JUNK` | **废单** |
+| 255 | `ORDER_UNKNOWN` | 未知 |
+
+> `schemas.models.OrderStatus` 里那组字符串（`SUBMITTED` / `FILLED` …）是桥接层
+> 早期设计的抽象状态名，**接口并不返回它**。请按上表的数字判断。
 
 ---
 

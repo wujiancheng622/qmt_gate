@@ -94,6 +94,11 @@ async def _call_api(fn, *args, **kwargs):
             raise HTTPException(status_code=503, detail=msg)
         logger.exception("RuntimeError in QMT call")
         raise HTTPException(status_code=500, detail="Internal server error")
+    except ValueError as e:
+        # 服务层用 ValueError 表示「请求参数本身不合法」（如 order_id 不是数字）。
+        # 这类是调用方的问题，报 422 而不是 500 —— 否则调用方会以为是服务挂了
+        # 而去重试，重试同样的坏参数还是失败。
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception:
         logger.exception("Unhandled exception in QMT call")
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -112,7 +117,11 @@ async def create_order(order: OrderRequest):
     if not settings.TRADING_ENABLED:
         raise HTTPException(status_code=403, detail="Trading is disabled via TRADING_ENABLED=False")
     order_id = await _call_api(qmt_service.submit_order, order)
-    if order_id == -1 or order_id is None:
+    # 失败判据是「非正数」而不是「等于 -1」。桥返回的 OrderId 是 int 子类且
+    # 恒为正（非数字合同编号也会折成一个正的代理值），提交失败才回裸 -1；
+    # 只判 -1 会让将来任何其它负值/0 被当成合法 order_id 交给调用方，而它拿着
+    # 那个数去查委托、去撤单只会查无此单，且分不清单到底下出去没有。
+    if order_id is None or order_id <= 0:
         raise HTTPException(status_code=400, detail="Order submission failed")
     return OrderResponse(order_id=str(order_id))
 

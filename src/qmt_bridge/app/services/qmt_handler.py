@@ -47,6 +47,107 @@ logger = logging.getLogger(__name__)
 # MARKET_PEER_PRICE_FIRST 写法不必改。
 xtconstant = _bridge
 
+_CN_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _today() -> str:
+    """当前交易日（YYYYMMDD，上海时区）。用于按日切分推送去重集合。"""
+
+    return datetime.now(_CN_TZ).strftime("%Y%m%d")
+
+
+def _trade_timestamp(trade) -> int:
+    """成交时间的 Unix 秒。
+
+    `query_stock_trades()` 回来的成交对象里 `traded_time` **恒为 0**（回调里的
+    同名字段是好的，只有查询这条路径坏）。同一个对象上的 `traded_at` 是
+    'HHMMSS' 字符串（如 '92933' = 09:29:33，注意不补前导零），用它加当日日期
+    还原。取不到就返回 0，与修复前的行为一致，不会更糟。
+    """
+
+    raw = getattr(trade, "traded_time", 0)
+    try:
+        raw = int(raw)
+    except (TypeError, ValueError):
+        raw = 0
+    if raw > 0:
+        return raw
+
+    at = str(getattr(trade, "traded_at", "") or "").strip()
+    if not at.isdigit():
+        return 0
+    try:
+        clock = datetime.strptime(at.zfill(6), "%H%M%S").time()
+        today = datetime.now(_CN_TZ).date()
+        return int(datetime.combine(today, clock, tzinfo=_CN_TZ).timestamp())
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def _side_of(record) -> str:
+    """委托/成交是买还是卖，"BUY" / "SELL" / "UNKNOWN"。
+
+    存在的理由是 `direction` 这个字段名会骗人：股票账户上它**恒为 48**
+    （DIRECTION_FLAG_BUY，多头），卖单也是 48 —— 它说的是持仓方向，不是这笔
+    委托的买卖。真正区分买卖的是 `order_type`（23 买 / 24 卖）。
+
+    偏偏下单请求 `OrderRequest.direction` 用的又是 23/24，同一个词在进和出两
+    个方向上含义不同，照着 `direction` 写判断的调用方会把所有卖单当成买单。
+    原字段照旧返回（契约不破），另给这一个不会看错的。
+    """
+
+    order_type = getattr(record, "order_type", None)
+    if order_type == xtconstant.STOCK_BUY:
+        return "BUY"
+    if order_type == xtconstant.STOCK_SELL:
+        return "SELL"
+    # 成交对象上偶尔没有 order_type，退回到 offset_flag：48 开仓 = 买，49 平仓 = 卖
+    offset = getattr(record, "offset_flag", None)
+    if offset == xtconstant.OFFSET_FLAG_OPEN:
+        return "BUY"
+    if offset == xtconstant.OFFSET_FLAG_CLOSE:
+        return "SELL"
+    return "UNKNOWN"
+
+
+def _warn_if_not_settled(order_id, stock_code: str) -> None:
+    """下单返回了 passorder 的本地序号而不是柜台合同编号时，喊一声。
+
+    2026-09-07 实测：柜台受理的委托，`order_sys_id` 是纯数字合同编号（'892'）；
+    柜台**没有**受理的，回来的是 passorder 本地序号 'xt1090522129' 这种形状 ——
+    100 笔资金不足的废单全是 xt 前缀且 order_status=57，港股通那笔更是连委托
+    列表都没进去。
+
+    但 xt 前缀在这里只是**观察到的信号，不是协议保证**，所以不据此报错 ——
+    万一别的账户/品种上它是合法编号，判失败就是误伤。只记 WARNING：单没下出
+    去时服务端日志里有痕迹，不至于事后完全无从查起。调用方要确认委托真的到了
+    柜台，仍应查一次 GET /orders。
+    """
+
+    sys_id = str(order_id or "")
+    if sys_id.startswith("xt"):
+        logger.warning(
+            "order for %s came back with a passorder-local id %s instead of a "
+            "broker order number; the counter likely did not accept it "
+            "(check GET /orders)",
+            stock_code, sys_id,
+        )
+
+
+def _trade_key(trade) -> str:
+    """成交去重键。
+
+    原来用 `order_id + traded_time` 组合，而 `traded_time` 在查询路径上恒为 0
+    —— 一笔委托分多次成交时，几条记录的键完全相同，重连补推只会推出第一条，
+    其余被当成重复丢掉。柜台给了 `traded_id`（本例 '50001375'）是成交流水的
+    唯一编号，直接用它。取不到才退回旧组合键。
+    """
+
+    traded_id = getattr(trade, "traded_id", None) or getattr(trade, "trade_id", None)
+    if traded_id:
+        return f"tid:{traded_id}"
+    return f"{trade.order_id}_{_trade_timestamp(trade)}"
+
 
 # /market_data 对外承诺的整套 bar 字段。显式列出而不是留空，是因为空
 # field_list 会让桥退回 RPC 全量取数（实测慢一个数量级）。
@@ -159,9 +260,13 @@ class QMTService(XtQuantTraderCallback):
         # 心跳相关状态。大 QMT 桥断掉时不会回调 on_disconnected，只能主动探。
         self._heartbeat_thread = None
         self._heartbeat_stop = threading.Event()
-        # 记录已推送过的 order_id 和 成交记录，用于重连后去重
+        # 记录已推送过的 order_id 和 成交记录，用于重连后去重。
+        # 必须按交易日分隔：QMT 的 order_id 每天从头重新编号，跨日沿用同一个集合
+        # 会把「今天的 515」误判成「昨天推过的 515」，重连补推时被静默跳过。
+        # `_dedup_day` 记录集合当前属于哪一天，换日时整体清空。
         self._pushed_order_ids: Set[str] = set()
         self._pushed_trade_keys: Set[str] = set()
+        self._dedup_day: str = _today()
 
         self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
         # 账户类型以大 QMT 侧的 BIGQMT_ACCOUNT_TYPE 为准 —— 客户端声明的类型不会
@@ -318,7 +423,7 @@ class QMTService(XtQuantTraderCallback):
             if float(order.price) > 0
             else xtconstant.MARKET_PEER_PRICE_FIRST
         )
-        return self.trader.order_stock(
+        order_id = self.trader.order_stock(
             self.account,
             order.stock_code,
             order.direction.value,
@@ -328,6 +433,8 @@ class QMTService(XtQuantTraderCallback):
             order.strategy_id,
             order.order_remark,
         )
+        _warn_if_not_settled(order_id, order.stock_code)
+        return order_id
 
     def get_assets(self):
         """获取账户资产。
@@ -536,11 +643,21 @@ class QMTService(XtQuantTraderCallback):
         return [_as_yyyymmdd(value) for value in dates]
 
     def cancel_order(self, order_id: str):
-        """撤单。"""
+        """撤单。
+
+        **不要把 order_id 转成 int。** 它不总是数字：A 股的合同编号形如
+        '204'，港股通回来的是 'xt1090521403'。`cancel_order_stock` 本来就收
+        字符串，桥内部的 `_resolve_order_sys_id` 会在 OrderId / int / 字符串
+        三种形态间还原出券商真正认的那个 合同编号 —— 我们只要原样递过去。
+        转 int 会让港股撤单永远失败。
+        """
 
         if not self.connected:
             raise RuntimeError("QMT not connected")
-        return self.trader.cancel_order_stock(self.account, int(order_id))
+        sys_id = str(order_id).strip()
+        if not sys_id:
+            raise ValueError("order_id must not be empty")
+        return self.trader.cancel_order_stock(self.account, sys_id)
 
     def query_orders(self, cancelable_only: bool = False):
         """查询委托列表，并整理成可 JSON 序列化的结构。"""
@@ -560,7 +677,9 @@ class QMTService(XtQuantTraderCallback):
                 "traded_volume": o.traded_volume,
                 "strategy_name": o.strategy_name,
                 "order_remark": o.order_remark,
+                # direction 在股票账户上恒为 48，判买卖请用 side，见 _side_of
                 "direction": o.direction,
+                "side": _side_of(o),
                 "offset_flag": o.offset_flag,
                 "order_type": o.order_type,
                 "order_time": o.order_time
@@ -582,11 +701,14 @@ class QMTService(XtQuantTraderCallback):
                 "stock_code": t.stock_code,
                 "traded_price": t.traded_price,
                 "traded_volume": t.traded_volume,
-                "traded_time": t.traded_time,
+                # 不能直接取 t.traded_time —— 查询路径上它恒为 0，见 _trade_timestamp
+                "traded_time": _trade_timestamp(t),
                 "traded_amount": t.traded_amount,
                 "strategy_name": t.strategy_name,
                 "order_remark": t.order_remark,
+                # 同上：direction 恒为 48，判买卖请用 side
                 "direction": t.direction,
+                "side": _side_of(t),
                 "offset_flag": t.offset_flag
             }
             for t in trades
@@ -763,6 +885,25 @@ class QMTService(XtQuantTraderCallback):
         return result
 
     # --- Callbacks ---
+    def _roll_dedup_day(self) -> None:
+        """换日时清空推送去重集合。
+
+        每个进入去重逻辑的入口都先调一次。服务通常跨夜长驻，不清理的话集合会
+        一直涨；但真正的问题不是内存 —— 是 order_id 每日重编号，昨天的编号会
+        把今天的同号委托挡在补推之外。
+        """
+
+        today = _today()
+        if today != self._dedup_day:
+            logger.info(
+                "Trading day rolled %s -> %s; clearing push dedup sets (%d orders, %d trades)",
+                self._dedup_day, today,
+                len(self._pushed_order_ids), len(self._pushed_trade_keys),
+            )
+            self._pushed_order_ids.clear()
+            self._pushed_trade_keys.clear()
+            self._dedup_day = today
+
     def on_stock_order(self, order):
         """订单状态更新回调。
 
@@ -772,6 +913,7 @@ class QMTService(XtQuantTraderCallback):
 
         order_id = str(order.order_id)
         # 记录已推送的 order_id，用于重连后去重
+        self._roll_dedup_day()
         self._pushed_order_ids.add(order_id)
 
         event = {
@@ -792,9 +934,8 @@ class QMTService(XtQuantTraderCallback):
         """成交回报回调。"""
 
         order_id = str(trade.order_id)
-        traded_time = str(trade.traded_time)
-        # 用 order_id + traded_time 组合作为成交的唯一键
-        trade_key = f"{order_id}_{traded_time}"
+        trade_key = _trade_key(trade)
+        self._roll_dedup_day()
         self._pushed_trade_keys.add(trade_key)
 
         event = {
@@ -805,7 +946,9 @@ class QMTService(XtQuantTraderCallback):
                 "stock_code": trade.stock_code,
                 "traded_price": trade.traded_price,
                 "traded_volume": trade.traded_volume,
-                "traded_time": trade.traded_time
+                # 回调这条路径上 traded_time 本身是好的，但仍走同一个函数，
+                # 保证 WS 事件和 GET /trades 的时间口径不会分叉
+                "traded_time": _trade_timestamp(trade)
             }
         }
         self.events.publish(event)
@@ -994,6 +1137,8 @@ class QMTService(XtQuantTraderCallback):
         """
 
         try:
+            # 断连可能跨夜，补推前先按日切一次去重集合
+            self._roll_dedup_day()
             # 查询全量委托，筛选出之前没推送过的
             orders = self.trader.query_stock_orders(self.account, False)
             new_order_count = 0
@@ -1001,6 +1146,8 @@ class QMTService(XtQuantTraderCallback):
                 order_id = str(o.order_id)
                 if order_id not in self._pushed_order_ids:
                     new_order_count += 1
+                    # 补推的也要记账，否则下一次重连会把同一批再推一遍
+                    self._pushed_order_ids.add(order_id)
                     event = {
                         "type": "ORDER_UPDATE",
                         "timestamp": time.time(),
@@ -1020,10 +1167,10 @@ class QMTService(XtQuantTraderCallback):
             new_trade_count = 0
             for t in (trades or []):
                 order_id = str(t.order_id)
-                traded_time = str(t.traded_time)
-                trade_key = f"{order_id}_{traded_time}"
+                trade_key = _trade_key(t)
                 if trade_key not in self._pushed_trade_keys:
                     new_trade_count += 1
+                    self._pushed_trade_keys.add(trade_key)
                     event = {
                         "type": "TRADE_REPORT",
                         "timestamp": time.time(),
@@ -1032,7 +1179,7 @@ class QMTService(XtQuantTraderCallback):
                             "stock_code": t.stock_code,
                             "traded_price": t.traded_price,
                             "traded_volume": t.traded_volume,
-                            "traded_time": t.traded_time
+                            "traded_time": _trade_timestamp(t)
                         }
                     }
                     self.events.publish(event)

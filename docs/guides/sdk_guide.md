@@ -113,16 +113,36 @@ print(f"订单ID: {result.order_id}")
 # 查询委托（返回 {"orders": [...]}）
 orders_resp = await client.get_orders(cancelable_only=False)
 for order in orders_resp.get("orders", []):
-    print(f"订单 {order.get('order_id')}: {order.get('stock_code')}")
+    # 判买卖用 side，不要用 direction —— 后者恒为 48
+    print(f"订单 {order['order_id']}: {order['side']} {order['stock_code']} "
+          f"状态={order['order_status']}")
 
 # 查询成交（返回 {"trades": [...]}）
 trades_resp = await client.get_trades()
 
-# 撤单
+# 撤单：order_id 原样回传，不要转 int（港股的形如 'xt1090521403'）
 await client.cancel_order(result.order_id)
 ```
 
 **安全提示**：服务端必须设置 `TRADING_ENABLED=True` 才能执行下单，否则返回 403。
+
+#### 三个会让人写错代码的地方
+
+1. **`direction` 在查询结果里恒为 48**，买单卖单都一样。它是持仓方向，不是这笔
+   委托的买卖。判买卖请用 `side`（`"BUY"` / `"SELL"`）或 `order_type`（23 / 24）。
+   下单请求里的 `direction`（23/24）才是买卖 —— 同名不同义。
+2. **`strategy_id` 传不到柜台**。委托和成交回来的 `strategy_name` 固定是大 QMT
+   侧的策略名（`BIGQMT_GATE`）。要把委托关联回自己的信号，用 `order_remark`，
+   它能原样回填。
+3. **拿到 `order_id` 不等于柜台受理了**。形如 `xt1090522129` 的返回值是 QMT 本地
+   的 passorder 序号，意味着没进柜台（废单，或者压根不出现在委托列表里）。真实
+   合同编号是 `892` 这样的。对结果敏感的策略，提交后查一次 `get_orders()` 确认。
+
+```python
+result = await client.submit_order(order)
+if str(result.order_id).startswith("xt"):
+    logger.error("委托未被柜台受理: %s", result.order_id)
+```
 
 ### 3.4 板块与合约
 
@@ -163,8 +183,23 @@ asyncio.run(listen_events())
 ```
 
 事件类型：
-- `ORDER_UPDATE`：订单状态变化
-- `TRADE_REPORT`：成交回报
+
+| 类型 | 触发时机 | 对应回调 |
+|:---|:---|:---|
+| `ORDER_UPDATE` | 委托状态变化（已报/已撤/已成/废单） | `on_order_update` |
+| `TRADE_REPORT` | 成交回报 | `on_trade_report` |
+| `ORDER_ERROR` | 柜台拒单 | `on_order_error` |
+| `CANCEL_ERROR` | 撤单被拒 | `on_cancel_error` |
+| `ERROR` | 桥不可达等服务级异常 | `on_error` |
+| `INFO` | 重连成功等提示 | `on_event` |
+| `ASSET_UPDATE` | 资金变动（心跳轮询，最多滞后一个心跳周期） | `on_event` |
+
+没有专用回调的事件会走 `on_event` catch-all；两个都没设时，错误类事件会打
+WARNING 日志，不会被无声丢掉。
+
+实测时序：下单后 `ORDER_UPDATE`(50 已报) **早于 HTTP 响应到达**，成交时依次收到
+`ORDER_UPDATE`(56 已成) 和 `TRADE_REPORT`。所以按 `order_id` 关联事件的代码要能
+处理「事件比 `submit_order()` 的返回值先到」。
 
 ---
 
