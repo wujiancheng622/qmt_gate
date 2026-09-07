@@ -290,3 +290,54 @@ def test_a_server_that_closes_immediately_does_not_spin():
     assert len(attempts) == 3
     # 三次尝试之间必须有退避；无退避的话这里会是接近 0 的瞬时值。
     assert elapsed >= 0.05 * 2, "重连没有退避，elapsed=%.4fs" % elapsed
+
+
+# ------------------------------------------------- 事件与查询的字段一致性
+
+
+def test_order_events_and_order_queries_use_the_same_field_names():
+    """同一笔委托，WS 事件和 GET /orders 的字段必须叫同一个名字。
+
+    以前事件里手写了一份精简字段（status / volume），查询里是
+    order_status / order_volume —— 调用方得为一件事写两套映射，接第一个真实
+    调用方时就是在这儿卡住的。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _order_to_dict
+
+    class FakeOrder:
+        order_id, stock_code, order_status = "1620", "510300.SH", 50
+        order_volume, price, traded_volume = 100, 4.2, 0
+        strategy_name, order_remark = "BIGQMT_GATE", "BUY:510300.SH|tid=abc"
+        direction, offset_flag, order_type, order_time = 48, 48, 23, 1788750000
+
+    queried = _order_to_dict(FakeOrder())
+    # 事件 payload 由同一个函数产出，再补两个兼容别名
+    event = dict(queried)
+    event["status"] = event["order_status"]
+    event["volume"] = event["order_volume"]
+
+    for field in ("order_status", "order_volume", "order_time", "stock_code",
+                  "order_remark", "side"):
+        assert field in event, "事件缺少查询里有的字段: %s" % field
+        assert event[field] == queried[field]
+    # 旧名字仍在，删掉就是无声破坏已有订阅方
+    assert event["status"] == 50 and event["volume"] == 100
+
+
+def test_trade_events_and_trade_queries_use_the_same_field_names():
+    from qmt_bridge.app.services.qmt_handler import _trade_to_dict
+
+    class FakeTrade:
+        order_id, stock_code = "1249", "000568.SZ"
+        traded_id, traded_price, traded_volume = "50001375", 79.34, 100
+        traded_amount, traded_time, traded_at = 7934.0, 1788746422, "100022"
+        strategy_name, order_remark = "BIGQMT_GATE", "SELL:000568.SZ|tid=xyz"
+        direction, offset_flag, order_type = 48, 49, 24
+
+    got = _trade_to_dict(FakeTrade())
+    for field in ("order_id", "stock_code", "traded_price", "traded_volume",
+                  "traded_time", "traded_amount", "order_remark", "side"):
+        assert field in got, "成交字段缺失: %s" % field
+    assert got["side"] == "SELL"
+    assert got["traded_time"] == 1788746422

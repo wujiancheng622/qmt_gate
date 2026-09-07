@@ -172,6 +172,31 @@ def _order_to_dict(order) -> Dict:
     }
 
 
+def _trade_to_dict(trade) -> Dict:
+    """成交对象 -> 可 JSON 序列化的字典。
+
+    与 `_order_to_dict` 同理：`query_trades()` 和 TRADE_REPORT 事件共用一份，
+    免得同一笔成交在两条路径上字段不一样。
+    """
+
+    return {
+        "order_id": str(trade.order_id),
+        "stock_code": trade.stock_code,
+        "traded_id": str(getattr(trade, "traded_id", "") or ""),
+        "traded_price": trade.traded_price,
+        "traded_volume": trade.traded_volume,
+        # 不能直接取 traded_time —— 查询路径上它恒为 0，见 _trade_timestamp
+        "traded_time": _trade_timestamp(trade),
+        "traded_amount": getattr(trade, "traded_amount", None),
+        "strategy_name": getattr(trade, "strategy_name", ""),
+        "order_remark": getattr(trade, "order_remark", ""),
+        # direction 恒为 48，判买卖请用 side
+        "direction": getattr(trade, "direction", None),
+        "side": _side_of(trade),
+        "offset_flag": getattr(trade, "offset_flag", None),
+    }
+
+
 # 各周期一个交易日大约多少根，用来把 count 折算成需要下载的天数。
 _BARS_PER_TRADING_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
 
@@ -802,24 +827,7 @@ class QMTService(XtQuantTraderCallback):
         trades = self.trader.query_stock_trades(self.account)
         if trades is None:
             raise RuntimeError("QMT trade query unavailable")
-        return [
-            {
-                "order_id": str(t.order_id),
-                "stock_code": t.stock_code,
-                "traded_price": t.traded_price,
-                "traded_volume": t.traded_volume,
-                # 不能直接取 t.traded_time —— 查询路径上它恒为 0，见 _trade_timestamp
-                "traded_time": _trade_timestamp(t),
-                "traded_amount": t.traded_amount,
-                "strategy_name": t.strategy_name,
-                "order_remark": t.order_remark,
-                # 同上：direction 恒为 48，判买卖请用 side
-                "direction": t.direction,
-                "side": _side_of(t),
-                "offset_flag": t.offset_flag
-            }
-            for t in trades
-        ]
+        return [_trade_to_dict(t) for t in trades]
 
     # --- 扩展能力 ---
     def get_financial_data(self, stock_code: str):
@@ -1055,24 +1063,24 @@ class QMTService(XtQuantTraderCallback):
         self._roll_dedup_day()
         self._pushed_order_ids.add(order_id)
 
+        # 与 GET /orders 用同一个序列化函数。以前这里手写了一份精简字段，
+        # 于是同一笔委托在两条路径上字段名不同（事件里叫 status/volume，查询里叫
+        # order_status/order_volume），调用方得为一件事写两套映射 —— 接第一个
+        # 真实调用方（policy）时就是在这里卡住的。
+        data = _order_to_dict(order)
+        # 旧字段名保留为别名：外部已有订阅方可能在读它们，删掉就是无声地破坏。
+        data["status"] = data["order_status"]
+        data["volume"] = data["order_volume"]
         event = {
             "type": "ORDER_UPDATE",
             "timestamp": time.time(),
-            "data": {
-                "order_id": order_id,
-                "status": order.order_status,
-                "stock_code": order.stock_code,
-                "volume": order.order_volume,
-                "strategy_name": getattr(order, "strategy_name", ""),
-                "order_remark": getattr(order, "order_remark", "")
-            }
+            "data": data,
         }
         self.events.publish(event)
 
     def on_stock_trade(self, trade):
         """成交回报回调。"""
 
-        order_id = str(trade.order_id)
         trade_key = _trade_key(trade)
         self._roll_dedup_day()
         self._pushed_trade_keys.add(trade_key)
@@ -1080,15 +1088,8 @@ class QMTService(XtQuantTraderCallback):
         event = {
             "type": "TRADE_REPORT",
             "timestamp": time.time(),
-            "data": {
-                "order_id": order_id,
-                "stock_code": trade.stock_code,
-                "traded_price": trade.traded_price,
-                "traded_volume": trade.traded_volume,
-                # 回调这条路径上 traded_time 本身是好的，但仍走同一个函数，
-                # 保证 WS 事件和 GET /trades 的时间口径不会分叉
-                "traded_time": _trade_timestamp(trade)
-            }
+            # 与 GET /trades 用同一个序列化函数，字段不会分叉
+            "data": _trade_to_dict(trade),
         }
         self.events.publish(event)
 
