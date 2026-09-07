@@ -733,13 +733,16 @@ class QMTService(XtQuantTraderCallback):
         return xtdata.get_stock_list_in_sector(sector_name)
 
     def get_instrument_detail(self, stock_code: str):
-        """获取证券基础信息。"""
+        """获取证券基础信息，查不到返回 None。
+
+        查不到**不是**服务故障。这里原来抛的是含 "unavailable" 的 RuntimeError，
+        被路由层映射成 503，于是 SDK 的 5xx 重试逻辑会把同一个不存在的代码重试
+        三遍 —— 每一遍都白占桥的主线程，而结果永远不会变。路由层现在把 None
+        翻成 404。
+        """
 
         xtdata = _bridge.xtdata
-        data = xtdata.get_instrument_detail(stock_code)
-        if not data:
-            raise RuntimeError(f"QMT instrument query unavailable for {stock_code}")
-        return data
+        return xtdata.get_instrument_detail(stock_code) or None
 
     def get_trading_calendar(
         self,

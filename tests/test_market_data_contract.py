@@ -121,13 +121,27 @@ def test_download_endpoint_does_not_require_query_result(monkeypatch):
     [
         ("get_market_data", "get_market_data_ex"),
         ("get_divid_factors", "get_divid_factors"),
-        ("get_instrument_detail", "get_instrument_detail"),
     ],
 )
 def test_none_is_not_a_successful_empty_response(monkeypatch, method, patched):
+    """行情/分红回 None 意味着这一路取数坏了，不能当成「没有数据」放过去。"""
+
     monkeypatch.setattr(_bridge.xtdata, patched, lambda *a, **k: None, raising=False)
     with pytest.raises(RuntimeError, match="unavailable"):
         getattr(service(), method)("510300.SH")
+
+
+def test_an_unknown_instrument_is_not_a_service_failure(monkeypatch):
+    """合约详情是上面那条的例外：查不到是「这个代码不存在」，不是服务坏了。
+
+    这里原本也抛含 "unavailable" 的 RuntimeError，被路由层映射成 503，于是
+    SDK 的 5xx 重试会把同一个不存在的代码重试三遍 —— 每遍都白占桥的主线程，
+    而结果永远不会变。现在返回 None，路由层翻成 404。
+    """
+
+    monkeypatch.setattr(_bridge.xtdata, "get_instrument_detail",
+                        lambda *a, **k: None, raising=False)
+    assert service().get_instrument_detail("999999.SZ") is None
 
 
 def test_historical_dates_accept_both_backends(monkeypatch):

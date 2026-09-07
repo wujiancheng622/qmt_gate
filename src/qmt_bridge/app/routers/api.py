@@ -197,9 +197,14 @@ async def get_sector_stocks(sector_name: str):
 
 @router.get("/instrument")
 async def get_instrument_info(stock_code: str):
-    """获取证券基础资料/合约详情。"""
+    """获取证券基础资料/合约详情。查无此证券返回 404。"""
 
-    return await _call_api(qmt_service.get_instrument_detail, stock_code)
+    data = await _call_api(qmt_service.get_instrument_detail, stock_code)
+    if not data:
+        # 404 而不是 503：代码不存在是请求的问题，不是服务故障。报 5xx 会让
+        # 带重试的客户端把同一个坏代码重试好几遍，每遍都白占桥的主线程。
+        raise HTTPException(status_code=404, detail=f"Instrument not found: {stock_code}")
+    return data
 
 
 @router.get("/trading_calendar")

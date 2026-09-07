@@ -626,3 +626,36 @@ def test_query_order_and_query_orders_return_the_same_shape():
     got = _order_to_dict(FakeOrder())
     assert set(got) == set(_order_at(54)), "字段集合必须与路由返回的一致"
     assert got["side"] == "BUY"
+
+
+# ------------------------------------------------------------ 查无此证券
+
+
+def test_an_unknown_instrument_is_404_not_503(monkeypatch):
+    """代码不存在是请求的问题，不是服务故障。
+
+    报 5xx 会让带重试的客户端把同一个坏代码重试好几遍（SDK 默认重试 3 次），
+    每一遍都白占桥的主线程，而结果永远不会变。
+    """
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.qmt_service, "get_instrument_detail", lambda code: None)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.get_instrument_info("999999.SZ"))
+    assert excinfo.value.status_code == 404
+    assert "999999.SZ" in excinfo.value.detail
+
+
+def test_a_known_instrument_is_returned(monkeypatch):
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    detail = {"InstrumentName": "沪深300ETF华泰柏瑞", "ExchangeID": "SH"}
+    monkeypatch.setattr(api.qmt_service, "get_instrument_detail", lambda code: detail)
+
+    assert asyncio.run(api.get_instrument_info("510300.SH")) == detail
