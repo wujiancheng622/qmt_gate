@@ -396,3 +396,112 @@ def test_short_bracketed_numbers_are_not_mistaken_for_a_code():
 
     # 4 位以下的数字不算码，避免把 [1][x] 这种误判
     assert _parse_counter_error(7, "[COUNTER] [12][nope]") == (7, "")
+
+
+# ------------------------------------------------------------ 心跳掉线
+
+
+class _Recorder:
+    def __init__(self):
+        self.published = []
+
+    def publish(self, event):
+        self.published.append(event)
+
+
+class _RunNTimes:
+    """替代 threading.Event：让心跳循环正好跑 n 轮就停。"""
+
+    def __init__(self, n):
+        self.left = n
+
+    def wait(self, _timeout):
+        if self.left <= 0:
+            return True          # True = 被 set 了，循环退出
+        self.left -= 1
+        return False
+
+    def set(self):
+        self.left = 0
+
+
+def _heartbeat_service(connected, ping_result, rounds):
+    service = object.__new__(QMTService)
+    service.events = _Recorder()
+    service.connected = connected
+    service._heartbeat_stop = _RunNTimes(rounds)
+    service._poll_asset = lambda: None
+    service.ping = lambda: ping_result
+    service._reconnects = []
+    service._start_reconnect = lambda: service._reconnects.append(True)
+    return service
+
+
+def test_a_lost_bridge_flips_connected_and_announces_it(monkeypatch):
+    """桥掉了必须让 /health 说实话，并往事件流里推一条 ERROR。
+
+    大 QMT 侧的策略被停掉时没有任何回调通知，`connect()` 也照样返回 0 ——
+    不主动探的话，服务会一直对外声称自己是连着的。
+    """
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(qmt_handler.settings, "HEALTH_CHECK_INTERVAL", 5)
+    service = _heartbeat_service(connected=True, ping_result=False, rounds=1)
+
+    service._heartbeat_loop()
+
+    assert service.connected is False
+    assert [e["type"] for e in service.events.published] == ["ERROR"]
+    assert service._reconnects, "掉线后必须起重连"
+
+
+def test_a_still_disconnected_bridge_does_not_re_announce(monkeypatch):
+    """重连期间不要每个心跳周期都刷同样的 ERROR。"""
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(qmt_handler.settings, "HEALTH_CHECK_INTERVAL", 5)
+    service = _heartbeat_service(connected=False, ping_result=False, rounds=3)
+
+    service._heartbeat_loop()
+
+    assert service.events.published == [], "重复告警会把事件流刷满"
+    assert not service._reconnects
+
+
+def test_a_healthy_bridge_keeps_polling_assets(monkeypatch):
+    """连着的时候每一轮心跳都要顺带查一次资金，ASSET_UPDATE 靠它推。"""
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(qmt_handler.settings, "HEALTH_CHECK_INTERVAL", 5)
+    service = _heartbeat_service(connected=True, ping_result=True, rounds=3)
+    polls = []
+    service._poll_asset = lambda: polls.append(True)
+
+    service._heartbeat_loop()
+
+    assert len(polls) == 3
+    assert service.connected is True
+    assert service.events.published == []
+
+
+def test_the_heartbeat_interval_has_a_floor(monkeypatch):
+    """配置写成 0 或负数时不能变成忙等。"""
+
+    from qmt_bridge.app.services import qmt_handler
+
+    monkeypatch.setattr(qmt_handler.settings, "HEALTH_CHECK_INTERVAL", 0)
+    service = _heartbeat_service(connected=True, ping_result=True, rounds=1)
+    waited = []
+
+    class RecordingStop(_RunNTimes):
+        def wait(self, timeout):
+            waited.append(timeout)
+            return super().wait(timeout)
+
+    service._heartbeat_stop = RecordingStop(1)
+    service._heartbeat_loop()
+
+    assert waited and min(waited) >= 5, "心跳间隔下限是 5 秒，实际 %s" % waited
