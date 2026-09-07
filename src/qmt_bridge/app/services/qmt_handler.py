@@ -141,6 +141,37 @@ def _side_of(record) -> str:
     return "UNKNOWN"
 
 
+# 委托状态的分组。数字含义见 docs/api/reference.md 的枚举附录。
+TERMINAL_ORDER_STATUS = frozenset({53, 54, 56, 57})    # 部撤/已撤/已成/废单
+CANCELLED_ORDER_STATUS = frozenset({53, 54})           # 部撤/已撤 —— 撤成功了
+CANCELLING_ORDER_STATUS = frozenset({51, 52})          # 已报待撤/部成待撤 —— 还在撤
+
+
+def _order_to_dict(order) -> Dict:
+    """委托对象 -> 可 JSON 序列化的字典。
+
+    单独抽出来是为了让 `query_orders()` 和 `query_order()` 共用同一套字段 ——
+    两处各写一遍的话，加字段时漏掉一处就会让两个接口的返回悄悄不一样。
+    """
+
+    return {
+        "order_id": str(order.order_id),
+        "stock_code": order.stock_code,
+        "order_status": order.order_status,
+        "order_volume": order.order_volume,
+        "price": order.price,
+        "traded_volume": order.traded_volume,
+        "strategy_name": order.strategy_name,
+        "order_remark": order.order_remark,
+        # direction 在股票账户上恒为 48，判买卖请用 side，见 _side_of
+        "direction": order.direction,
+        "side": _side_of(order),
+        "offset_flag": order.offset_flag,
+        "order_type": order.order_type,
+        "order_time": order.order_time,
+    }
+
+
 def _warn_if_not_settled(order_id, stock_code: str) -> None:
     """下单返回了 passorder 的本地序号而不是柜台合同编号时，喊一声。
 
@@ -703,25 +734,20 @@ class QMTService(XtQuantTraderCallback):
         orders = self.trader.query_stock_orders(self.account, cancelable_only)
         if orders is None:
             raise RuntimeError("QMT order query unavailable")
-        return [
-            {
-                "order_id": str(o.order_id),
-                "stock_code": o.stock_code,
-                "order_status": o.order_status,
-                "order_volume": o.order_volume,
-                "price": o.price,
-                "traded_volume": o.traded_volume,
-                "strategy_name": o.strategy_name,
-                "order_remark": o.order_remark,
-                # direction 在股票账户上恒为 48，判买卖请用 side，见 _side_of
-                "direction": o.direction,
-                "side": _side_of(o),
-                "offset_flag": o.offset_flag,
-                "order_type": o.order_type,
-                "order_time": o.order_time
-            }
-            for o in orders
-        ]
+        return [_order_to_dict(o) for o in orders]
+
+    def query_order(self, order_id: str):
+        """查单笔委托，查不到返回 None。
+
+        底层没有单笔查询，是拉全量再筛 —— 成本和 `query_orders()` 一样
+        （实测约 120ms），所以别拿它在循环里逐笔查。
+        """
+
+        if not self.connected:
+            raise RuntimeError("QMT not connected")
+        wanted = str(order_id).strip()
+        order = self.trader.query_stock_order(self.account, wanted)
+        return _order_to_dict(order) if order is not None else None
 
     def query_trades(self):
         """查询成交列表，并整理成可 JSON 序列化的结构。"""

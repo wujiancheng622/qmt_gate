@@ -186,7 +186,20 @@ class QMTClient:
         return OrderResponse(**data)
 
     async def cancel_order(self, order_id: str) -> Dict:
-        """撤销指定订单。"""
+        """撤销指定订单，返回**回查确认过**的结果。
+
+        `order_id` 原样传，不要转 int —— 港股通的合同编号形如 'xt1090521403'。
+
+        返回里的 `status` 是根据委托真实状态判定的，不是撤单指令的受理结果：
+
+            cancelled       已撤/部撤，撤掉了（绝大多数情况）
+            pending_cancel  柜台还在处理，稍后再查
+            not_cancelled   委托已成交或废单，**没撤掉**
+            unknown         回查失败，只能看 result_code
+
+        撤不掉的情况（已成交、编号不存在）服务端回 404，这里抛 RuntimeError。
+        另外注意：撤一个不存在的编号，底层要 3 秒多才返回。
+        """
 
         status, data = await self._request_json_with_retry("DELETE", f"/orders/{order_id}")
         if status != 200:

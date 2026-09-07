@@ -505,3 +505,124 @@ def test_the_heartbeat_interval_has_a_floor(monkeypatch):
     service._heartbeat_loop()
 
     assert waited and min(waited) >= 5, "心跳间隔下限是 5 秒，实际 %s" % waited
+
+
+# ------------------------------------------------------------ 撤单确认
+
+
+def _cancel_router(monkeypatch, cancel_result, order_after):
+    """把路由的两次下游调用换成假的：撤单结果 + 回查结果。"""
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: cancel_result)
+
+    def fake_query(oid):
+        if isinstance(order_after, Exception):
+            raise order_after
+        return order_after
+
+    monkeypatch.setattr(api.qmt_service, "query_order", fake_query)
+    return api
+
+
+def _order_at(status):
+    return {"order_id": "1409", "stock_code": "510300.SH", "order_status": status,
+            "order_volume": 100, "price": 4.2, "traded_volume": 0,
+            "strategy_name": "BIGQMT_GATE", "order_remark": "", "direction": 48,
+            "side": "BUY", "offset_flag": 48, "order_type": 23, "order_time": 0}
+
+
+@pytest.mark.parametrize("status,expected", [
+    (54, "cancelled"),        # 已撤
+    (53, "cancelled"),        # 部撤
+    (51, "pending_cancel"),   # 已报待撤
+    (52, "pending_cancel"),   # 部成待撤
+    (56, "not_cancelled"),    # 已成 —— 撤单指令回了 0，但单其实成交了
+    (57, "not_cancelled"),    # 废单
+])
+def test_cancel_status_comes_from_the_order_not_the_return_code(
+        monkeypatch, status, expected):
+    """撤单的 status 必须来自委托真实状态。
+
+    `result_code=0` 只说明指令被受理：对一笔**已经撤掉**的委托再撤一次同样回 0，
+    而委托在撤单发出的同一瞬间成交时也可能回 0。光看返回值，「撤掉了」和「没撤
+    掉但指令收下了」长得一模一样。
+    """
+
+    import asyncio
+
+    api = _cancel_router(monkeypatch, cancel_result=0, order_after=_order_at(status))
+    res = asyncio.run(api.cancel_order("1409"))
+
+    assert res["status"] == expected
+    assert res["order_status"] == status
+    assert res["result_code"] == 0
+
+
+def test_a_pending_cancel_is_not_reported_as_confirmed(monkeypatch):
+    """柜台还在撤的时候不能说「确认了」—— 调用方需要知道该再查一次。"""
+
+    import asyncio
+
+    api = _cancel_router(monkeypatch, cancel_result=0, order_after=_order_at(51))
+    res = asyncio.run(api.cancel_order("1409"))
+    assert res["confirmed"] is False
+
+
+def test_a_failed_confirmation_query_does_not_fail_the_cancel(monkeypatch):
+    """回查挂了不该把一次已经成功的撤单变成错误，如实说不确定就行。"""
+
+    import asyncio
+
+    api = _cancel_router(monkeypatch, cancel_result=0,
+                         order_after=RuntimeError("QMT order query unavailable"))
+    res = asyncio.run(api.cancel_order("1409"))
+    assert res["status"] == "unknown"
+    assert res["confirmed"] is False
+    assert res["result_code"] == 0
+
+
+def test_an_order_that_vanished_is_unknown_not_cancelled(monkeypatch):
+    import asyncio
+
+    api = _cancel_router(monkeypatch, cancel_result=0, order_after=None)
+    res = asyncio.run(api.cancel_order("1409"))
+    assert res["status"] == "unknown"
+    assert res["order_status"] is None
+
+
+@pytest.mark.parametrize("cancel_result", [-1, None])
+def test_an_uncancellable_order_is_404_and_skips_the_confirmation(
+        monkeypatch, cancel_result):
+    """底层回 -1（已成交 / 编号不存在）时直接 404，不必再查一次。"""
+
+    import asyncio
+
+    queried = []
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: cancel_result)
+    monkeypatch.setattr(api.qmt_service, "query_order",
+                        lambda oid: queried.append(oid))
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("999999"))
+    assert excinfo.value.status_code == 404
+    assert queried == [], "撤都没撤成，不该再花一次查询"
+
+
+def test_query_order_and_query_orders_return_the_same_shape():
+    """两个接口共用 _order_to_dict，字段不能分叉。"""
+
+    from qmt_bridge.app.services.qmt_handler import _order_to_dict
+
+    class FakeOrder:
+        order_id, stock_code, order_status = "1409", "510300.SH", 54
+        order_volume, price, traded_volume = 100, 4.2, 0
+        strategy_name, order_remark = "BIGQMT_GATE", "sig"
+        direction, offset_flag, order_type, order_time = 48, 48, 23, 1788747000
+
+    got = _order_to_dict(FakeOrder())
+    assert set(got) == set(_order_at(54)), "字段集合必须与路由返回的一致"
+    assert got["side"] == "BUY"

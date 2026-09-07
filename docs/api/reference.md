@@ -51,15 +51,33 @@ print(res.order_id)
 - **DELETE** `/orders/{order_id}` - 使用RESTful DELETE方法
 - **SDK 方法**: `client.cancel_order(order_id: str)`
 - **Path Param**: `order_id` - 委托单号（字符串）
-- **返回**: 成功时返回 `{"status": "cancelled", "order_id": "xxx", "result_code": 0}`
-- **错误**: 422 如果 `order_id` 为空；404 如果订单不存在或无法撤销
+- **错误**: 422 如果 `order_id` 为空；404 如果订单不存在或无法撤销（含已成交）
+
+**返回**:
+```json
+{"status": "cancelled", "order_id": "1409", "result_code": 0,
+ "order_status": 54, "confirmed": true, "order": { ... }}
+```
+
+| `status` | 含义 | `confirmed` |
+|:---|:---|:---|
+| `cancelled` | 已撤/部撤，**撤掉了** | true |
+| `pending_cancel` | 柜台还在处理，需再查 | false |
+| `not_cancelled` | 委托已成交或废单，**没撤掉** | true |
+| `unknown` | 回查失败，只能看 `result_code` | false |
+
+> `status` 取自**委托的真实状态**，不是撤单指令的受理结果。服务端在撤单后会回查
+> 一次委托（约 +120ms，实测撤单总耗时 404ms）—— 因为 `result_code=0` 只说明指令
+> 被 QMT 受理：对一笔已经撤掉的委托再撤一次同样回 0，委托在撤单发出的同一瞬间
+> 成交时也可能回 0。光看 `result_code`，「撤掉了」和「没撤掉但指令收下了」长得
+> 一模一样。
+>
+> 撤不掉的情况（已成交、编号不存在）底层直接回 -1，服务端报 404，不会多花那次
+> 查询。**注意撤一个不存在的编号，底层要 3 秒多才返回。**
 
 > `order_id` **不保证是数字**，请当字符串原样回传，不要转 int。A 股的合同编号是
 > `892` 这样的数字，港股通回来的是 `xt1090521403`。
 
-> ⚠️ **撤单的返回值只表示指令已提交，不代表撤单成功。** 实测对同一笔已撤委托
-> 连撤两次，两次都返回 `result_code=0`，且第二次不会推 `CANCEL_ERROR`。撤单的
-> 真实结果要看 `ORDER_UPDATE` 事件（状态变 54 已撤）或回查 `/orders`。
 
 ### 查询委托 (Query Orders)
 - **GET** `/orders`

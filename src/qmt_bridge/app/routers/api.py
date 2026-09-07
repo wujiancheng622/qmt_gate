@@ -23,7 +23,11 @@ from pydantic import BaseModel
 
 from ..core.config import settings
 from ..schemas.models import OrderRequest, OrderResponse
-from ..services.qmt_handler import qmt_service
+from ..services.qmt_handler import (
+    CANCELLED_ORDER_STATUS,
+    CANCELLING_ORDER_STATUS,
+    qmt_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -271,12 +275,50 @@ async def get_trading_dates(market: str, start_time: str, end_time: str):
 
 @router.delete("/orders/{order_id}")
 async def cancel_order(order_id: str):
-    """按订单号撤单。"""
+    """按订单号撤单，并回查确认委托真的到了终态。
+
+    为什么要多查一次（约 +120ms）：`result_code=0` 只说明撤单指令被 QMT 受理，
+    并不等于柜台撤掉了。实测对一笔**已经撤掉**的委托再撤一次，同样回 0，而且
+    不会推 CANCEL_ERROR —— 光看返回值分不出「我撤掉的」和「本来就撤了」。
+    更要紧的是竞态：委托在撤单发出的同一瞬间成交，返回值也可能是 0。
+
+    好在撤单是同步的：实测撤完立刻回查就已经是终态 54，不用等。所以这里直接
+    查一次，用**委托的真实状态**来回答，而不是拿指令受理结果去推断。
+
+    `status` 的取值：
+      - `cancelled`      已撤 / 部撤，撤单成功（绝大多数情况）
+      - `pending_cancel` 已报待撤 / 部成待撤，柜台还在处理
+      - `not_cancelled`  委托已成交或废单，**没有撤掉**
+      - `unknown`        回查失败，只能以 result_code 为准
+    """
 
     res = await _call_api(qmt_service.cancel_order, order_id)
     if res is None or res < 0:
+        # 撤不掉的情况（已成交、编号不存在）底层就回 -1，这里直接 404。
         raise HTTPException(status_code=404, detail=f"Order {order_id} not found or cannot be cancelled")
-    return {"status": "cancelled", "order_id": order_id, "result_code": res}
+
+    order = None
+    try:
+        order = await _call_api(qmt_service.query_order, order_id)
+    except HTTPException:
+        # 回查失败不该把一次已经成功的撤单变成错误 —— 如实说不确定即可。
+        logger.warning("cancel confirmation query failed for order %s", order_id)
+
+    if order is None:
+        return {"status": "unknown", "order_id": order_id, "result_code": res,
+                "order_status": None, "confirmed": False}
+
+    order_status = order["order_status"]
+    if order_status in CANCELLED_ORDER_STATUS:
+        status = "cancelled"
+    elif order_status in CANCELLING_ORDER_STATUS:
+        status = "pending_cancel"
+    else:
+        status = "not_cancelled"
+    return {"status": status, "order_id": order_id, "result_code": res,
+            "order_status": order_status,
+            "confirmed": status in ("cancelled", "not_cancelled"),
+            "order": order}
 
 
 @router.get("/orders")

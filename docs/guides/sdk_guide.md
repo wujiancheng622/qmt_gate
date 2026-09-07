@@ -121,7 +121,9 @@ for order in orders_resp.get("orders", []):
 trades_resp = await client.get_trades()
 
 # 撤单：order_id 原样回传，不要转 int（港股的形如 'xt1090521403'）
-await client.cancel_order(result.order_id)
+res = await client.cancel_order(result.order_id)
+if res["status"] != "cancelled":
+    logger.warning("撤单没撤掉: %s (order_status=%s)", res["status"], res["order_status"])
 ```
 
 **安全提示**：服务端必须设置 `TRADING_ENABLED=True` 才能执行下单，否则返回 403。
@@ -143,6 +145,11 @@ result = await client.submit_order(order)
 if str(result.order_id).startswith("xt"):
     logger.error("委托未被柜台受理: %s", result.order_id)
 ```
+
+4. **撤单看 `status`，不要看 `result_code`**。服务端已经替你回查确认过了，
+   `status` 是委托的真实状态（`cancelled` / `pending_cancel` / `not_cancelled` /
+   `unknown`）。`result_code=0` 只表示指令被受理 —— 对已撤的委托再撤一次同样回 0。
+   撤不掉的情况（已成交、编号不存在）会抛 `RuntimeError`（服务端 404）。
 
 ### 3.4 板块与合约
 
