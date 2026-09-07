@@ -201,6 +201,85 @@ def _trade_to_dict(trade) -> Dict:
 # 各周期一个交易日大约多少根，用来把 count 折算成需要下载的天数。
 _BARS_PER_TRADING_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
 
+# 桥真正认得的周期。实测确认：2d 每两个交易日一根、1w 对齐周末、1mon 对齐月末，
+# 都是真聚合，不是兜底。
+SUPPORTED_PERIODS = frozenset(_BARS_PER_TRADING_DAY) | {"1d", "2d", "1w", "1mon"}
+
+
+def _validate_period(period: str) -> str:
+    """认不出来的周期必须报错，不能放行。
+
+    实测 `7m` / `1s` / `abc` / 空串**全都静默退化成日线**（相邻两根间隔
+    1440 分钟）。回测里把 5m 写成 7m，拿到的是日线数据，而根数、时间戳递增、
+    OHLC 自洽全部通过 —— 分辨率错了却没有任何迹象。宁可报错。
+    """
+
+    name = str(period or "").strip()
+    if name not in SUPPORTED_PERIODS:
+        raise ValueError(
+            f"unsupported period {period!r}; expected one of "
+            f"{sorted(SUPPORTED_PERIODS)}"
+        )
+    return name
+
+
+def _query_start_for(period: str, count: int, start_time: str) -> str:
+    """按 count 取分钟线时的查询起点。
+
+    **不给 start_time 的话，分钟线只能取到今天。** 实测 512720.SH：
+    `1m count=500` 回 241 根（今天全部），`1m count=-1` 也是 241 根，
+    而带上 `start_time=20260901` 就能回 1205 根跨五个交易日。日线不受影响
+    （`count=-1` 正常回全量 1712 根、一直到 2019 年上市日）。
+
+    也就是同一个 count 在日线和分钟线上语义不同，调用方要 500 根分钟线只能
+    拿到今天的那几根，且**看不出被截断了**。这里给分钟线补一个够用的起点，
+    让 count 真正生效。
+
+    只在「分钟周期 + 有正的 count + 调用方没给 start_time」时介入；
+    其余情况一律原样，免得把日线的全量查询夹窄。
+    """
+
+    if start_time or count is None or count <= 0:
+        return start_time
+    if period not in _BARS_PER_TRADING_DAY:
+        return start_time
+    return _download_start_for(period, count, "")
+
+
+def _warn_if_placeholder_bars(stock: str, rows: list) -> None:
+    """`fill_data` 会在标的还不存在的日子上编出 K 线来，这里把它说出来。
+
+    实测 512720.SH（上市日 20190816）：
+      - 区间完全在上市前（1990 年）-> 9 根 O=H=L=C=**今天的收盘价**、量 0
+      - 区间跨过上市日（20190801-）-> 11 根 O=H=L=C=**0.0**、量 0
+
+    价格为 0 的那种最危险：策略在上面算收益率会除零、或看到 -100% 再 +∞，
+    均线全废，而根数、时间单调、OHLC 自洽这些检查**全部通过**。
+
+    不改数据 —— 直接删行会让依赖行数对齐的调用方错位。只是让它可见，
+    并在文档里写明：取历史区间做回测请传 `fill_data=False`（实测能挡掉伪造，
+    且不会丢真实数据：有效区间两种都是 117 根）。
+    """
+
+    placeholder = 0
+    for row in rows:
+        if row.get("volume") or row.get("amount"):
+            break
+        o, h, l, c = (row.get("open"), row.get("high"),
+                      row.get("low"), row.get("close"))
+        if o == h == l == c:
+            placeholder += 1
+        else:
+            break
+    if placeholder:
+        zero = rows[0].get("close") == 0
+        logger.warning(
+            "%s: leading %d bar(s) are fill_data placeholders (%s, zero volume) "
+            "-- the instrument had no data yet; pass fill_data=false for "
+            "historical ranges",
+            stock, placeholder, "price 0" if zero else "flat price",
+        )
+
 
 def _fetch_count_for(count: int) -> int:
     """向桥请求的根数 —— 比调用方要的多一根。
@@ -622,6 +701,8 @@ class QMTService(XtQuantTraderCallback):
 
         xtdata = _bridge.xtdata
 
+        period = _validate_period(period)
+
         # 分钟级别数据需要先下载历史数据
         if period in ["1m", "5m"] and not download:
             logger.info("%s data needs history; auto-enabling download for %s", period, stock_code)
@@ -653,7 +734,8 @@ class QMTService(XtQuantTraderCallback):
             field_list=_BAR_FIELDS,
             stock_list=[stock_code],
             period=period,
-            start_time=start_time if start_time else "",
+            # 分钟线光给 count 只取得到今天，见 _query_start_for
+            start_time=_query_start_for(period, count, start_time or ""),
             end_time=end_time if end_time else "",
             # 多要一根盖过分钟线切换的空窗，见 _fetch_count_for
             count=_fetch_count_for(count),
@@ -955,15 +1037,28 @@ class QMTService(XtQuantTraderCallback):
         过的标的才查得到，没下载过的会返回空列表（实测连查三次都是空，不是重试
         能解决的）。首次对一批新标的取分钟线时传 `download=True` 预热一次，之后
         常规轮询就不用带了。
+
+        **只给 count 的分钟线原本只能取到今天**（`1m count=500` 实测回 241 根，
+        就是当天全部）。这里会替调用方折算一个起点，让 count 真正生效，
+        见 `_query_start_for`。日线不受影响。
+
+        **`fill_data=True`（默认）会在标的还不存在的日子上编出 K 线**：跨上市日
+        的区间里，上市前那几天是 O=H=L=C=0、量 0。取历史区间做回测请传
+        `fill_data=False`。见 `_warn_if_placeholder_bars`。
         """
 
         xtdata = _bridge.xtdata
+
+        period = _validate_period(period)
 
         if not field_list:
             field_list = ["time", "open", "high", "low", "close", "volume", "amount"]
 
         if not stock_list:
             return {}
+
+        # 分钟线光给 count 取不到今天以外的数据，替调用方补一个起点。
+        query_start = _query_start_for(period, count, start_time)
 
         # 默认不逐只预下载：大 QMT 的下载要占用策略主线程，一次批量查询里对每只
         # 标的各发一次下载会把主线程按住很久（实测单只 1m 要 5~13 秒）。终端已经
@@ -989,7 +1084,7 @@ class QMTService(XtQuantTraderCallback):
             field_list=field_list,
             stock_list=stock_list,
             period=period,
-            start_time=start_time,
+            start_time=query_start,
             end_time=end_time,
             # 同上，多要一根盖过分钟线切换的空窗
             count=_fetch_count_for(count),
@@ -1022,6 +1117,7 @@ class QMTService(XtQuantTraderCallback):
                 if bar:
                     rows.append(bar)
             result[stock] = rows[-count:] if count > 0 else rows
+            _warn_if_placeholder_bars(stock, result[stock])
 
         # 空结果要留痕。策略每个 tick 批量取分钟线，某只票没预热就是一直空表，
         # 而空表和「这只票今天没交易」长得一样 —— 不出声的话排查时无从下手。

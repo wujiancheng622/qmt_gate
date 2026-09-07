@@ -89,3 +89,154 @@ def test_an_unknown_period_falls_back_to_the_full_range():
 
     assert _download_start_for("1h", 3, "") == "20200101"
     assert _download_start_for("1d", 3, "") == "20200101"
+
+
+# ---------------------------------------------------------------- 周期校验
+
+
+def test_an_unrecognised_period_is_rejected_not_silently_daily():
+    """认不出来的周期必须报错。
+
+    实测 `7m` / `1s` / `abc` / 空串**全都静默退化成日线**（相邻两根间隔
+    1440 分钟）。回测里把 5m 写成 7m，拿到的是日线，而根数、时间戳递增、
+    OHLC 自洽全部通过 —— 分辨率错了却没有任何迹象。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _validate_period
+
+    for bad in ("7m", "1s", "abc", "", "  ", "1D", "day", None):
+        with pytest.raises(ValueError):
+            _validate_period(bad)
+
+
+def test_every_period_the_bridge_really_supports_is_allowed():
+    """2d / 1w / 1mon 是真聚合，别把它们一起挡掉。
+
+    实测：2d 每两个交易日一根，1w 对齐周末，1mon 对齐月末。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _validate_period
+
+    for good in ("1m", "5m", "15m", "30m", "60m", "1d", "2d", "1w", "1mon"):
+        assert _validate_period(good) == good
+
+
+# ------------------------------------------------- 分钟线 count 取不到历史
+
+
+def test_a_count_only_minute_query_gets_a_start_time():
+    """只给 count 的分钟线原本只取得到今天。
+
+    实测 512720.SH：`1m count=500` 回 241 根（当天全部），`count=-1` 也是
+    241 根；带上 `start_time=20260901` 才回 1205 根跨五个交易日。也就是同一个
+    count 在日线和分钟线上语义不同，而调用方**看不出被截断了**。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _query_start_for
+
+    start = _query_start_for("1m", 500, "")
+    assert start, "分钟线 + count 必须补出一个起点"
+    assert len(start) == 8 and start.isdigit(), start
+
+    # 500 根 1m ≈ 3 个交易日，起点要够早
+    from datetime import datetime
+    span = (datetime.now() - datetime.strptime(start, "%Y%m%d")).days
+    assert span >= 3, f"起点只往回 {span} 天，取不满 500 根"
+
+
+def test_the_caller_start_time_always_wins():
+    """调用方显式给了起点就听它的，不能被覆盖。"""
+
+    from qmt_bridge.app.services.qmt_handler import _query_start_for
+
+    assert _query_start_for("1m", 500, "20250101") == "20250101"
+    assert _query_start_for("1d", 500, "20250101") == "20250101"
+
+
+def test_daily_queries_are_left_alone():
+    """日线 count=-1 本来就能回全量（实测 1712 根、一直到 2019 年上市日）。
+
+    给它补一个起点只会把历史夹窄 —— 所以非分钟周期一律不动。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _query_start_for
+
+    for period in ("1d", "2d", "1w", "1mon"):
+        assert _query_start_for(period, 500, "") == ""
+        assert _query_start_for(period, -1, "") == ""
+
+
+def test_a_full_history_minute_query_is_left_alone():
+    """count<=0 是「要全量」，不折算起点 —— 分钟线的全量会是几十万根。"""
+
+    from qmt_bridge.app.services.qmt_handler import _query_start_for
+
+    assert _query_start_for("1m", -1, "") == ""
+    assert _query_start_for("1m", 0, "") == ""
+
+
+# ------------------------------------------------------- fill_data 伪造 K 线
+
+
+def test_placeholder_bars_are_reported(caplog):
+    """`fill_data` 在标的还不存在的日子上编出来的 K 线必须留痕。
+
+    实测 512720.SH（上市日 20190816）：
+      - 区间完全在上市前 -> O=H=L=C=当天收盘价、量 0
+      - 区间跨过上市日   -> O=H=L=C=0.0、量 0，共 11 根
+
+    价格为 0 的那种最危险：算收益率会除零、或看到 -100% 再 +∞，而根数、
+    时间单调、OHLC 自洽这些检查全部通过。
+    """
+
+    import logging
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_placeholder_bars
+
+    rows = [
+        {"time": 1, "open": 0.0, "high": 0.0, "low": 0.0, "close": 0.0,
+         "volume": 0.0, "amount": 0.0},
+        {"time": 2, "open": 0.0, "high": 0.0, "low": 0.0, "close": 0.0,
+         "volume": 0.0, "amount": 0.0},
+        {"time": 3, "open": 0.876, "high": 0.9, "low": 0.87, "close": 0.892,
+         "volume": 391518.0, "amount": 38550783.0},
+    ]
+    with caplog.at_level(logging.WARNING):
+        _warn_if_placeholder_bars("512720.SH", rows)
+    assert "512720.SH" in caplog.text
+    assert "2 bar(s)" in caplog.text
+    assert "price 0" in caplog.text
+
+
+def test_real_bars_do_not_trigger_the_placeholder_warning(caplog):
+    """有量的真实 K 线不能被当成伪造 —— 误报会让这条警告很快被忽略。"""
+
+    import logging
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_placeholder_bars
+
+    rows = [
+        {"time": 1, "open": 1.0, "high": 1.1, "low": 0.9, "close": 1.05,
+         "volume": 100.0, "amount": 105.0},
+        {"time": 2, "open": 1.05, "high": 1.2, "low": 1.0, "close": 1.15,
+         "volume": 200.0, "amount": 230.0},
+    ]
+    with caplog.at_level(logging.WARNING):
+        _warn_if_placeholder_bars("512720.SH", rows)
+    assert "placeholder" not in caplog.text
+
+
+def test_a_flat_but_traded_bar_is_not_a_placeholder(caplog):
+    """一字板：O=H=L=C 但有成交量 —— 是真 K 线，不能报成伪造。"""
+
+    import logging
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_placeholder_bars
+
+    rows = [
+        {"time": 1, "open": 9.9, "high": 9.9, "low": 9.9, "close": 9.9,
+         "volume": 50000.0, "amount": 495000.0},
+    ]
+    with caplog.at_level(logging.WARNING):
+        _warn_if_placeholder_bars("512720.SH", rows)
+    assert "placeholder" not in caplog.text
