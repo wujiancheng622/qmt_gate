@@ -292,6 +292,11 @@ async def cancel_order(order_id: str):
     好在撤单是同步的：实测撤完立刻回查就已经是终态 54，不用等。所以这里直接
     查一次，用**委托的真实状态**来回答，而不是拿指令受理结果去推断。
 
+    撤不掉时的区分（这条比 `status` 更要紧）：
+      - 404  委托不存在，或连它的状态都读不到
+      - 409  委托存在但没撤掉。`detail.still_working` 为真表示**它还挂在盘上**，
+             千万不要当成"单没了"去重发 —— 收盘集合竞价那三分钟就是这样。
+
     `status` 的取值：
       - `cancelled`      已撤 / 部撤，撤单成功（绝大多数情况）
       - `pending_cancel` 已报待撤 / 部成待撤，柜台还在处理
@@ -304,8 +309,51 @@ async def cancel_order(order_id: str):
 
     res = await _call_api(qmt_service.cancel_order, order_id)
     if res is None or res < 0:
-        # 撤不掉的情况（已成交、编号不存在）底层就回 -1，这里直接 404。
-        raise HTTPException(status_code=404, detail=f"Order {order_id} not found or cannot be cancelled")
+        # 底层回 -1 有三种完全不同的原因，原来一律报成
+        # "not found or cannot be cancelled"，把最危险的那种混了进去：
+        # **委托还活着，只是柜台此刻不受理撤单**。
+        #
+        # 实测 2026-09-07：收盘集合竞价 14:57-15:00 期间，所有撤单一律回 -1，
+        # 而委托全都还是 50(已报)；更糟的是那三分钟里下的单**收盘后依然撤不掉**，
+        # 同时 `cancelable_only=true` 还一直把它们列为可撤（QMT 自己两个接口
+        # 互相矛盾，桥这层改不了）。
+        #
+        # 把「还挂着」报成「查无此单」，调用方会当委托已经没了而重发一笔，
+        # 于是两笔单同时在盘上 —— 和 order_remark 撞键是同一种事故。
+        # 所以这里多查一次（约 +120ms，只在失败路径上花），如实说明。
+        probe = None
+        probe_failed = False
+        try:
+            probe = await _call_api(qmt_service.query_order, order_id)
+        except HTTPException:
+            probe_failed = True
+            logger.warning("cancel failure probe query failed for order %s", order_id)
+
+        if probe_failed:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Order {order_id} could not be cancelled and its state could not be read",
+            )
+        if probe is None:
+            raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+
+        probe_status = probe["order_status"]
+        still_working = probe_status not in TERMINAL_ORDER_STATUS
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    f"Cancel of order {order_id} was refused while the order is still "
+                    f"working -- it is NOT gone, do not re-place it"
+                    if still_working else
+                    f"Order {order_id} is already in a terminal state, nothing to cancel"
+                ),
+                "order_id": str(order_id),
+                "order_status": probe_status,
+                "still_working": still_working,
+                "order": probe,
+            },
+        )
 
     order = None
     try:

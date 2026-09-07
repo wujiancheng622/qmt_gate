@@ -598,23 +598,91 @@ def test_an_order_that_vanished_is_unknown_not_cancelled(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel_result", [-1, None])
-def test_an_uncancellable_order_is_404_and_skips_the_confirmation(
-        monkeypatch, cancel_result):
-    """底层回 -1（已成交 / 编号不存在）时直接 404，不必再查一次。"""
+def test_a_cancel_failure_on_a_missing_order_is_404(monkeypatch, cancel_result):
+    """底层回 -1 且确实查无此单 —— 这才是 404。"""
 
     import asyncio
 
-    queried = []
     from qmt_bridge.app.routers import api
 
     monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: cancel_result)
-    monkeypatch.setattr(api.qmt_service, "query_order",
-                        lambda oid: queried.append(oid))
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: None)
 
     with pytest.raises(HTTPException) as excinfo:
         asyncio.run(api.cancel_order("999999"))
     assert excinfo.value.status_code == 404
-    assert queried == [], "撤都没撤成，不该再花一次查询"
+    assert "not found" in str(excinfo.value.detail)
+
+
+@pytest.mark.parametrize("status", [48, 49, 50, 55, 51, 52])
+def test_a_refused_cancel_on_a_live_order_says_it_is_still_working(monkeypatch, status):
+    """撤单被拒但委托还挂着 —— 必须是 409 且明说 still_working。
+
+    这条来自 2026-09-07 收盘集合竞价的实测：14:57-15:00 内每一次撤单都回 -1，
+    而委托全都还是 50(已报)，`cancelable_only=true` 也照旧把它们列为可撤。
+    那三分钟里下的单收盘后依然撤不掉。
+
+    原来这一律报成 "not found or cannot be cancelled"。调用方读成"单没了"就会
+    重发一笔，而原来那笔还在盘上 —— 两笔单同时挂着，和 order_remark 撞键
+    是同一种事故。
+    """
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    order = _order_at(status)
+    monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: -1)
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: order)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("3376"))
+
+    assert excinfo.value.status_code == 409
+    detail = excinfo.value.detail
+    assert detail["still_working"] is True
+    assert detail["order_status"] == status
+    assert "do not re-place" in detail["message"]
+    assert detail["order"] == order
+
+
+@pytest.mark.parametrize("status", [53, 54, 56, 57])
+def test_a_refused_cancel_on_a_finished_order_says_so(monkeypatch, status):
+    """委托已经到终态 —— 也是 409，但 still_working 为假，重发是安全的。"""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: -1)
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: _order_at(status))
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("220"))
+
+    assert excinfo.value.status_code == 409
+    assert excinfo.value.detail["still_working"] is False
+    assert excinfo.value.detail["order_status"] == status
+
+
+def test_a_cancel_failure_whose_probe_also_fails_admits_it(monkeypatch):
+    """回查也失败时不能假称"查无此单" —— 那可能是在给一笔还活着的委托开死亡证明。"""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    def boom(oid):
+        raise RuntimeError("QMT not connected")
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", lambda oid: -1)
+    monkeypatch.setattr(api.qmt_service, "query_order", boom)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("3376"))
+
+    assert excinfo.value.status_code == 404
+    assert "could not be read" in str(excinfo.value.detail)
 
 
 def test_query_order_and_query_orders_return_the_same_shape():
