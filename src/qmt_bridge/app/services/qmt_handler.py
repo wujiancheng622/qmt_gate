@@ -145,6 +145,7 @@ def _side_of(record) -> str:
 TERMINAL_ORDER_STATUS = frozenset({53, 54, 56, 57})    # 部撤/已撤/已成/废单
 CANCELLED_ORDER_STATUS = frozenset({53, 54})           # 部撤/已撤 —— 撤成功了
 CANCELLING_ORDER_STATUS = frozenset({51, 52})          # 已报待撤/部成待撤 —— 还在撤
+WORKING_ORDER_STATUS = frozenset({48, 49, 50, 55})     # 未报/待报/已报/部成 —— 还挂着
 
 
 def _order_to_dict(order) -> Dict:

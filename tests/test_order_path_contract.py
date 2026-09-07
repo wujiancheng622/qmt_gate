@@ -538,8 +538,13 @@ def _order_at(status):
     (53, "cancelled"),        # 部撤
     (51, "pending_cancel"),   # 已报待撤
     (52, "pending_cancel"),   # 部成待撤
+    (48, "pending_cancel"),   # 未报 —— 还没到柜台，撤单结果未定
+    (49, "pending_cancel"),   # 待报
+    (50, "pending_cancel"),   # 已报 —— 单还挂着
+    (55, "pending_cancel"),   # 部成 —— 成交了一部分，剩下的还在盘上
     (56, "not_cancelled"),    # 已成 —— 撤单指令回了 0，但单其实成交了
     (57, "not_cancelled"),    # 废单
+    (255, "unknown"),         # 未知 —— 归不了类就别假装确定
 ])
 def test_cancel_status_comes_from_the_order_not_the_return_code(
         monkeypatch, status, expected):
@@ -659,3 +664,60 @@ def test_a_known_instrument_is_returned(monkeypatch):
     monkeypatch.setattr(api.qmt_service, "get_instrument_detail", lambda code: detail)
 
     assert asyncio.run(api.get_instrument_info("510300.SH")) == detail
+
+
+def test_partially_filled_order_is_never_reported_as_a_finished_cancel(monkeypatch):
+    """55(部成) 撤单后必须是 pending_cancel，且 confirmed 为假。
+
+    55 的意思是「成交了一部分，剩下的还挂在盘上继续成交」。原来它落进 else，
+    被报成 not_cancelled + confirmed=true，即「确定没撤掉、事情已了结」——
+    调用方据此重发一笔，原来那笔却还在吃单，于是重复下单。
+
+    这条分支**在模拟账号上做不出来**：实测成交是二值的，30,000 股吃掉 13 倍于
+    卖一的量照样全成，100,000 股吃掉 3 倍于五档总深度的量也全成，到 1,000,000
+    股才整单不成 —— 从来没有部成。所以只有这里守得住。
+    """
+
+    import asyncio
+
+    order = _order_at(55)
+    order["traded_volume"] = 300      # 委托 100 手里成了 3 手，剩下的还挂着
+    order["order_volume"] = 1000
+    api = _cancel_router(monkeypatch, cancel_result=0, order_after=order)
+    res = asyncio.run(api.cancel_order("1409"))
+
+    assert res["status"] == "pending_cancel"
+    assert res["confirmed"] is False, "还挂着的委托不能算「已确认」"
+    assert res["order_status"] == 55
+    # 已经成交的部分要如实带出去，调用方得知道有多少已经成了
+    assert res["order"]["traded_volume"] == 300
+
+
+def test_working_statuses_do_not_claim_the_cancel_definitively_failed(monkeypatch):
+    """48/49/50/55 都还活着，一律 confirmed=False。
+
+    `confirmed=True` 是在说「这个结论是查证过的、别再查了」。对一笔还挂在盘上
+    的委托说这句话，等于把一个未完成的过程报成了终局。
+    """
+
+    import asyncio
+
+    for status in (48, 49, 50, 55):
+        api = _cancel_router(monkeypatch, cancel_result=0,
+                             order_after=_order_at(status))
+        res = asyncio.run(api.cancel_order("1409"))
+        assert res["confirmed"] is False, f"status={status} 不该被确认"
+        assert res["status"] == "pending_cancel", f"status={status}"
+
+
+def test_terminal_non_cancelled_statuses_are_confirmed(monkeypatch):
+    """56/57 到终态且不是撤掉的 —— 这时候说「确定没撤掉」是对的。"""
+
+    import asyncio
+
+    for status in (56, 57):
+        api = _cancel_router(monkeypatch, cancel_result=0,
+                             order_after=_order_at(status))
+        res = asyncio.run(api.cancel_order("1409"))
+        assert res["status"] == "not_cancelled", f"status={status}"
+        assert res["confirmed"] is True, f"status={status}"

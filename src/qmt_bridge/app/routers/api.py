@@ -26,6 +26,8 @@ from ..schemas.models import OrderRequest, OrderResponse
 from ..services.qmt_handler import (
     CANCELLED_ORDER_STATUS,
     CANCELLING_ORDER_STATUS,
+    TERMINAL_ORDER_STATUS,
+    WORKING_ORDER_STATUS,
     qmt_service,
 )
 
@@ -294,7 +296,10 @@ async def cancel_order(order_id: str):
       - `cancelled`      已撤 / 部撤，撤单成功（绝大多数情况）
       - `pending_cancel` 已报待撤 / 部成待撤，柜台还在处理
       - `not_cancelled`  委托已成交或废单，**没有撤掉**
-      - `unknown`        回查失败，只能以 result_code 为准
+      - `unknown`        回查失败或状态无法归类，只能以 result_code 为准
+
+    注意 `pending_cancel` 也包含委托仍然在挂的情形（未报/待报/已报/**部成**）：
+    撤单指令收下了、委托还活着，结果就还没定，必须再查一次。
     """
 
     res = await _call_api(qmt_service.cancel_order, order_id)
@@ -316,10 +321,21 @@ async def cancel_order(order_id: str):
     order_status = order["order_status"]
     if order_status in CANCELLED_ORDER_STATUS:
         status = "cancelled"
-    elif order_status in CANCELLING_ORDER_STATUS:
+    elif order_status in TERMINAL_ORDER_STATUS:
+        # 56/57：到终态了而且不是被撤掉的，那就是真没撤掉。
+        status = "not_cancelled"
+    elif order_status in CANCELLING_ORDER_STATUS or order_status in WORKING_ORDER_STATUS:
+        # 委托还活着，撤单结果就还没定。
+        #
+        # 这里原先是个 else，于是 55(部成) 会被报成 not_cancelled 且
+        # confirmed=true —— 而 55 的意思是「成交了一部分，剩下的还挂在盘上继续
+        # 成交」。告诉调用方「确定没撤掉、事情已了结」，它照着重发一笔，就成了
+        # 重复下单，而原来那笔还在继续吃单。48/49/50 同理：单还在，结论就还早。
+        # 模拟账号做不出 55（成交是全成/零成交二值的），所以这条只能靠单测守。
         status = "pending_cancel"
     else:
-        status = "not_cancelled"
+        # 255(未知) 之类：归不了类就说不知道，别假装确定。
+        status = "unknown"
     return {"status": status, "order_id": order_id, "result_code": res,
             "order_status": order_status,
             "confirmed": status in ("cancelled", "not_cancelled"),
