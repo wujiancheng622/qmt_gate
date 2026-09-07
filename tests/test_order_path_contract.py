@@ -355,3 +355,44 @@ def test_backfilled_trades_carry_a_real_timestamp():
     service._sync_missed_orders()
 
     assert service.events.published[0]["data"]["traded_time"] > 0
+
+
+# ------------------------------------------------------------ 柜台错误码
+
+
+def test_the_real_counter_code_is_dug_out_of_the_message():
+    """桥给的 error_id 恒为 2147483647，真码埋在文本里。
+
+    调用方要按错误码分支处理（可用数量不足 -> 跳过；资金不足 -> 告警），
+    拿到的却永远是同一个 INT_MAX，什么也分不出来。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _parse_counter_error
+
+    msg = ("[COUNTER] [251005][证券可用数量不足]\r"
+           "[p_stock_code=000568,p_occur_amount=1000,p_enable_amount=100]")
+    assert _parse_counter_error(2147483647, msg) == (251005, "证券可用数量不足")
+
+    msg2 = ("[COUNTER] [120158][校验委托申报单位,数量单位失败]\r"
+            "[stock_bs=1,p_entrust_amount=50.00,buy_unit=100]")
+    assert _parse_counter_error(2147483647, msg2) == (
+        120158, "校验委托申报单位,数量单位失败")
+
+
+def test_an_unparseable_message_keeps_the_original_id():
+    """认不出来就别猜 —— 保留原值，不要编一个码出来。"""
+
+    from qmt_bridge.app.services.qmt_handler import _parse_counter_error
+
+    assert _parse_counter_error(42, "bridge unreachable") == (42, "")
+    assert _parse_counter_error(42, "") == (42, "")
+    assert _parse_counter_error(42, None) == (42, "")
+
+
+def test_short_bracketed_numbers_are_not_mistaken_for_a_code():
+    """[COUNTER] 之类的方括号内容不能被当成错误码。"""
+
+    from qmt_bridge.app.services.qmt_handler import _parse_counter_error
+
+    # 4 位以下的数字不算码，避免把 [1][x] 这种误判
+    assert _parse_counter_error(7, "[COUNTER] [12][nope]") == (7, "")

@@ -57,6 +57,10 @@ print(res.order_id)
 > `order_id` **不保证是数字**，请当字符串原样回传，不要转 int。A 股的合同编号是
 > `892` 这样的数字，港股通回来的是 `xt1090521403`。
 
+> ⚠️ **撤单的返回值只表示指令已提交，不代表撤单成功。** 实测对同一笔已撤委托
+> 连撤两次，两次都返回 `result_code=0`，且第二次不会推 `CANCEL_ERROR`。撤单的
+> 真实结果要看 `ORDER_UPDATE` 事件（状态变 54 已撤）或回查 `/orders`。
+
 ### 查询委托 (Query Orders)
 - **GET** `/orders`
 - **SDK 方法**: `client.get_orders(cancelable_only: bool)`
@@ -102,14 +106,29 @@ print(res.order_id)
 - `cash`: 可用资金
 - `market_value`: 持仓市值
 
-> **不要假设 `total_asset == cash + market_value`。** 实测两者稳定相差一万余元
-> （2026-09-07 为 11,545.46，且随行情变动）。`market_value` 与 `/positions` 各项
-> 市值之和精确相等，差额来自 QMT 自己的总资产口径。要做资金校验请以
-> `cash + market_value` 为准，或直接用 `total_asset`，但不要两者互推。
+> **不要假设 `total_asset == cash + market_value`。** 两者是不同口径：
+> `total_asset` 直接取自 QMT 的 `m_dBalance`（终端权威总资产），`market_value` 是
+> 从持仓明细算出来的。实测差额在观察窗口内**恒定**（2026-09-07 上午为 14,233.79，
+> 五次连续读数完全一致），且 `total_asset` 与 `market_value` 同步变动 —— 说明是
+> QMT 内部估值口径的固定加项（该账户持有两只债券 ETF 和一只可转债，应计利息是
+> 最可能的来源），不是缺数据。
+>
+> 两个值各自都可信：要总资产用 `total_asset`，要持仓市值用 `market_value`
+> （它与 `/positions` 一致）。**不要互相推算。**
 
 ### 查询持仓 (Query Positions)
 - **GET** `/positions`
 - **SDK 方法**: `client.get_positions()`
+
+**响应字段**: `stock_code` `volume` `can_use_volume` `open_price` `market_value`
+
+> **`volume` 与 `can_use_volume` 不是一回事。** A 股 T+1：当日买入的股票当天不能
+> 卖，实测买回 100 股后 `volume=100` 而 `can_use_volume=0`。下卖单前请按
+> `can_use_volume` 判断，否则会收到柜台的 `251005 证券可用数量不足`。
+
+> `/assets` 的 `market_value` 与这里各项 `market_value` 之和在**同一时刻**是相等的，
+> 但两个接口是两次独立查询，盘中会有几十元级别的漂移（实测差值在 0 到 66 元之间
+> 随机跳动）。要精确对账请以单次 `/positions` 的返回为准，不要跨接口相减。
 
 ---
 
@@ -126,8 +145,24 @@ print(res.order_id)
   - `dividend_type`: "front" (前复权), "back" (后复权), "none" (不复权)
   - `download`: bool (可选，默认False，分钟级自动启用)
   - `fill_data`: bool（默认 True；真实未填充行情显式传 False）
-- **响应**: `stock_code`, `bars`, `dividend_type`, `fill_data`。Bar 新增 `preClose`、`suspendFlag`；缺失成交量/成交额不会补成 0。
-- **注意**: 
+- **响应**: `stock_code`, `bars`, `dividend_type`, `fill_data`
+
+**Bar 的 11 个字段**（字段名以下表为准，注意 `open_interest` 是下划线，其余保持
+xtdata 的驼峰写法）：
+
+| 字段 | 类型 | 说明 |
+|:---|:---|:---|
+| `time` | int | 毫秒时间戳（不是 YYYYMMDD） |
+| `open` `high` `low` `close` | float | 开高低收 |
+| `volume` `amount` | float | 成交量 / 成交额 |
+| `preClose` | float | 昨收 |
+| `suspendFlag` | int | 停牌标记 |
+| `settle` | float\|null | 结算价，股票/ETF 恒为 `null` |
+| `open_interest` | int | 持仓量，非期货品种为 0 |
+
+- **注意**:
+  - 盘中返回的最后一根日线**就是当日的未完成 K 线**（实测 09:55 取到 20260907 的
+    bar，close 是当时的最新价），不需要等收盘
   - 首次请求分钟K线时会自动下载历史数据，可能需要1-3秒
   - 建议先调用 `POST /data/download` 预下载数据
 
@@ -289,9 +324,28 @@ print(res.order_id)
 ## 5. WebSocket Events
 
 - **URL**: `ws://<VM_IP>:8001/api/v1/ws/events`
-- **Events**:
-  - `ORDER_UPDATE`: Order status changes (Submitted -> Filled/Cancelled)
-  - `TRADE_REPORT`: Trade execution details
+- 每个连接有独立的事件缓冲，多个客户端各自收到**全部**事件（实测两个客户端
+  8 条事件逐条一致）。消费太慢时丢弃该连接自己最老的事件，不影响别人。
+
+| 事件 | 触发时机 | data 关键字段 |
+|:---|:---|:---|
+| `ORDER_UPDATE` | 委托状态变化 | `order_id` `status` `stock_code` `volume` `order_remark` |
+| `TRADE_REPORT` | 成交回报 | `order_id` `traded_price` `traded_volume` `traded_time` |
+| `ORDER_ERROR` | 柜台拒单 | `order_id` `error_id` `error_text` `error_msg` |
+| `CANCEL_ERROR` | 撤单被拒 | 同上，另有 `order_sysid` |
+| `ERROR` | 桥不可达等服务级异常 | `message` |
+| `INFO` | 重连成功等提示 | `message` |
+| `ASSET_UPDATE` | 资金变动（心跳轮询，非实时） | `cash` `market_value` `total_asset` |
+
+**时序**：下单后 `ORDER_UPDATE`(50 已报) **早于 HTTP 响应到达**。按 `order_id`
+关联事件的代码要能处理「事件比 `submit_order()` 的返回值先到」。
+
+**错误码**：`error_id` 是柜台真实错误码（`251005` 证券可用数量不足、
+`120158` 校验委托申报单位失败 等），`error_text` 是简短描述，`error_msg` 是含
+参数明细的原文。底层桥给的 `error_id` 恒为 `2147483647`，服务端已从原文中解析
+出真码 —— 解析不出来时才保留原值。
+
+**拒单也会推 `ORDER_UPDATE`**：状态是 57（废单），紧跟一条 `ORDER_ERROR`。
 
 ---
 

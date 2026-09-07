@@ -475,6 +475,12 @@ class QMTClient:
                                 logger.warning("WebSocket error message received")
                                 break
                     logger.info("WebSocket connection closed")
+                # 正常关闭也要退避。原来只有 except 分支 sleep，而「连上了、服务端
+                # 立刻把连接关掉」这条路径不抛异常 —— 服务正在优雅关闭、或 WS
+                # 端点自己出错时就是这样，while 会紧密空转重连，把 CPU 和服务端
+                # 一起打满。
+                if self.running:
+                    await asyncio.sleep(max(1.0, self.retry_delay))
             except Exception as e:
                 # 长连接失败后不要立即狂重连，给服务端和网络一个短暂恢复窗口。
                 logger.warning("WebSocket connection failed: %s", e)

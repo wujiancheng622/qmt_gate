@@ -221,7 +221,7 @@ class BigQmtBackend:
             result[stock] = rows
         return result
 
-    def get_tick_data(self, stock_code, count=100):
+    def get_tick_data(self, stock_code):
         tick = xtdata.get_full_tick([stock_code])
         if not tick:
             return {}

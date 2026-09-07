@@ -228,3 +228,65 @@ def test_asset_poll_survives_a_failing_query():
 
     service.get_assets = boom
     service._poll_asset()  # 不抛就算过
+
+
+# ------------------------------------------------- WebSocket 重连退避
+
+
+def test_a_server_that_closes_immediately_does_not_spin():
+    """服务端接受连接后立刻关闭时，重连必须退避。
+
+    原实现只在 except 分支 sleep。「连上了、服务端立刻关掉」这条路径不抛异常，
+    while 循环会紧密空转 —— 服务优雅关闭期间、或 WS 端点自身出错时就是这样，
+    客户端会把 CPU 和正在重启的服务端一起打满。
+    """
+
+    import time as _time
+    from unittest.mock import patch
+
+    client = QMTClient(QMTClientConfig(retry_delay=0.05))
+    attempts = []
+
+    class ImmediatelyClosingWS:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration          # 连上就没有消息，直接结束
+
+    class FakeSession:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def ws_connect(self, *a, **k):
+            attempts.append(_time.monotonic())
+            if len(attempts) >= 3:
+                client.running = False        # 收够样本就停
+            outer = self
+
+            class Ctx:
+                async def __aenter__(self):
+                    return ImmediatelyClosingWS()
+
+                async def __aexit__(self, *a):
+                    return False
+
+            return Ctx()
+
+    async def scenario():
+        with patch("qmt_bridge.sdk.aiohttp.ClientSession", FakeSession):
+            await client.listen_events()
+
+    started = _time.monotonic()
+    run(scenario())
+    elapsed = _time.monotonic() - started
+
+    assert len(attempts) == 3
+    # 三次尝试之间必须有退避；无退避的话这里会是接近 0 的瞬时值。
+    assert elapsed >= 0.05 * 2, "重连没有退避，elapsed=%.4fs" % elapsed

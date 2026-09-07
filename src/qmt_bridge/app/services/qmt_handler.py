@@ -23,6 +23,7 @@
 
 import logging
 import math
+import re
 import threading
 import time
 from datetime import datetime
@@ -82,6 +83,36 @@ def _trade_timestamp(trade) -> int:
         return int(datetime.combine(today, clock, tzinfo=_CN_TZ).timestamp())
     except (ValueError, OverflowError, OSError):
         return 0
+
+
+_COUNTER_ERROR_RE = re.compile(r"\[(\d{4,})\]\[([^\]]*)\]")
+
+
+def _parse_counter_error(error_id, error_msg: str):
+    """把柜台错误码从消息文本里挖出来。
+
+    桥回来的 `error_id` **恒为 2147483647**（INT_MAX，即"没有码"），真正的错误码
+    埋在 `error_msg` 里：
+
+        [COUNTER] [251005][证券可用数量不足]\\r[p_stock_code=000568,...]
+                   ^^^^^^  ^^^^^^^^^^^^^^^^
+
+    调用方想按错误码分支（比如「可用数量不足就跳过，资金不足就告警」）时，拿到
+    的永远是同一个 2147483647，什么也分不出来。这里解析出 (251005, '证券可用
+    数量不足')；解析不出来就原样返回，不猜。
+
+    Returns:
+        (error_id, error_text) —— error_text 是简短描述，完整原文仍在 error_msg。
+    """
+
+    text = str(error_msg or "")
+    match = _COUNTER_ERROR_RE.search(text)
+    if not match:
+        return error_id, ""
+    try:
+        return int(match.group(1)), match.group(2).strip()
+    except (TypeError, ValueError):
+        return error_id, match.group(2).strip()
 
 
 def _side_of(record) -> str:
@@ -562,8 +593,13 @@ class QMTService(XtQuantTraderCallback):
         return {"stock_code": stock_code, "dividend_type": dividend_type,
                 "fill_data": fill_data, "bars": result}
 
-    def get_tick_data(self, stock_code: str, count: int = 100):
-        """获取最新 Tick。"""
+    def get_tick_data(self, stock_code: str):
+        """获取最新 Tick（**只有一条**，不是序列）。
+
+        原来的签名带一个 `count=100`，但从来没被用到 —— `get_full_tick()` 返回的
+        就是每只票当前的那一个快照。参数留着只会让人以为能取到 100 条历史 tick，
+        路由层和 SDK 也都没传过它，删掉。要 tick 序列请用分钟线。
+        """
 
         xtdata = _bridge.xtdata
         tick = xtdata.get_full_tick([stock_code])
@@ -988,17 +1024,22 @@ class QMTService(XtQuantTraderCallback):
         QMT 拒绝委托时触发，例如余额不足、代码无效、超出涨跌停等。
         """
 
+        raw_msg = getattr(order_error, "error_msg", "")
+        error_id, error_text = _parse_counter_error(
+            getattr(order_error, "error_id", 0), raw_msg)
         logger.warning("Order error: order_id=%s, error_id=%s, error_msg=%s",
-                       getattr(order_error, "order_id", ""),
-                       getattr(order_error, "error_id", ""),
-                       getattr(order_error, "error_msg", ""))
+                       getattr(order_error, "order_id", ""), error_id, raw_msg)
         event = {
             "type": "ORDER_ERROR",
             "timestamp": time.time(),
             "data": {
                 "order_id": str(getattr(order_error, "order_id", "")),
-                "error_id": getattr(order_error, "error_id", 0),
-                "error_msg": getattr(order_error, "error_msg", ""),
+                # 柜台真实错误码；桥给的原值恒为 2147483647，见 _parse_counter_error
+                "error_id": error_id,
+                # 简短描述，如「证券可用数量不足」；解析不出来时是空串
+                "error_text": error_text,
+                # 柜台原文，含参数明细，排查时有用
+                "error_msg": raw_msg,
                 "strategy_name": getattr(order_error, "strategy_name", ""),
                 "order_remark": getattr(order_error, "order_remark", "")
             }
@@ -1011,18 +1052,20 @@ class QMTService(XtQuantTraderCallback):
         QMT 拒绝撤单时触发，例如订单已成交、订单不存在等。
         """
 
+        raw_msg = getattr(cancel_error, "error_msg", "")
+        error_id, error_text = _parse_counter_error(
+            getattr(cancel_error, "error_id", 0), raw_msg)
         logger.warning("Cancel error: order_id=%s, error_id=%s, error_msg=%s",
-                       getattr(cancel_error, "order_id", ""),
-                       getattr(cancel_error, "error_id", ""),
-                       getattr(cancel_error, "error_msg", ""))
+                       getattr(cancel_error, "order_id", ""), error_id, raw_msg)
         event = {
             "type": "CANCEL_ERROR",
             "timestamp": time.time(),
             "data": {
                 "order_id": str(getattr(cancel_error, "order_id", "")),
                 "order_sysid": getattr(cancel_error, "order_sysid", ""),
-                "error_id": getattr(cancel_error, "error_id", 0),
-                "error_msg": getattr(cancel_error, "error_msg", "")
+                "error_id": error_id,
+                "error_text": error_text,
+                "error_msg": raw_msg
             }
         }
         self.events.publish(event)
