@@ -112,9 +112,18 @@ policy 侧现在 `place_order` / `cancel_order` **明确拒绝**港股并打 ERR
 有搞挂用户 QMT 策略的风险，只做了单元级覆盖。
 qmt_gate 停掉的情况测过（policy 侧健康探测正常发现并重连）。
 
-**10. policy 没有测试文件**
+**10. policy 的测试才刚起步**
 
-`D:\src\policy\tests\` 是空的。迁移全靠实测脚本验证。
+`tests/test_gateway_contract.py` 有 16 项，覆盖真出过事的地方：幂等键唯一性、
+DataFrame 重建与上海时区索引、epoch→HHMMSS、港股拒绝、SMTP 建连的超时与
+`local_hostname`、凭据不得进源码。引擎、策略、monitor 仍然没有测试。
+
+跑法（要带 PYTHONPATH，理由见 policy 的 `docs/QMT_GATE_MIGRATION.md`）：
+
+```
+set PYTHONPATH=D:/src/policy
+.venv/Scripts/python.exe -m pytest tests/ -q
+```
 
 **11. 回测数据源方案未定**
 
@@ -193,6 +202,8 @@ Add Symbol 加的标的**不会自动拉起策略线程**。前端自己有提�
 | **发现不了 qmt_gate 挂掉** | 没有任何东西把 `connected` 置回 False，于是静默降级：策略照跑、心跳照打、每次取数返回 `{}` | `6222fad` |
 | **一次探测失败就拆连接 + 日志说不出原因** | 38 笔拆单压住桥的 RPC 队列 → 10 秒探测超时 → 拆掉一个好好的连接。日志写的是 `health check failed: `（空的，`TimeoutError` 的 `str()` 是空串） | `9776b14` |
 | **每封邮件白付一次失败的反向 DNS** | `smtplib` 构造时调 `socket.getfqdn()`，这台机器上是注定超时的反向查询（842~1272ms），占发信总耗时四分之三。五个发信点还都没设超时——而成交通知是在事件线程里同步发的，挂住就堵住后面所有事件。收敛到 `open_smtp()`，一封信 1500ms → 790ms | `6cfab54` |
+| **邮箱授权码硬编码在源码里** | `email_notifier.py` 在版本库中，授权码作为 `os.getenv` 默认值随每次推送走。两个远程都私有（Gitee 403 / GitHub private），未泄露。搬进 `.env` —— 注意 `os.getenv` 在本项目读不到 `.env`，pydantic-settings 不写回 `os.environ` | `37cc80d` |
+| **order tag 在 36² 处回绕** | 同一秒内第 1 个和第 1297 个 tag 相同，而它正是防幂等键相撞的东西。改成毫秒时钟 + 不回绕计数器 | `ade710a` |
 
 ### 那次 trader 泄漏的二级破坏：策略账本被改错
 
