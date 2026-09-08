@@ -379,6 +379,73 @@ trade/order 事件，**两条 SQL 都只按 symbol 和 ts 过滤，不看 accoun
 忘了关），四个进程里三个是同一条 `uv run` 的父子孙链。杀掉即可。
 前端从头到尾就是好的。
 
+### policy：30 个 xtquant 接口的验证状况
+
+迁移前 policy 从 xtquant 用到 **30 个接口**。逐个的状态：
+
+| 类别 | 接口 | 状态 |
+|---|---|:---:|
+| `xtdata` | `get_market_data_ex` | ✅🧪 |
+| | `download_history_data` | ✅ |
+| | `subscribe_quote` / `subscribe_quote2` | ✅ |
+| | `data_dir` | ⬜ 只回测用，现已无对应 |
+| `xtconstant` | `FIX_PRICE` `MARKET_PEER_PRICE_FIRST` | ✅ |
+| | `STOCK_BUY` `STOCK_SELL` | ✅ |
+| `XtQuantTrader` | `order_stock_async` | ✅🧪 |
+| | `cancel_order_stock_async` | ✅ |
+| | `query_stock_asset` `query_stock_orders` `query_stock_positions` `query_stock_trades` | ✅ |
+| | `connect` `start` `stop` `subscribe` `register_callback` | ✅ |
+| 回调 | `on_stock_order` `on_stock_trade` | ✅🧪 |
+| | `on_stock_asset` `on_order_error` `on_cancel_error` `on_disconnected` | ✅ |
+| | `on_market_data_publish` | ✅ |
+| | `on_order_stock_async_response` `on_cancel_order_stock_async_response` | ✅ |
+| monitor | `get_instrument_detail` | ✅ |
+
+**读法很重要**：✅ 是**实盘打过真单**，不是有单测。30 个里带 🧪（有单测护栏）的
+只有 3 个，而且都是部分覆盖 —— `tests/test_gateway_contract.py` 那 16 项测的是
+**真出过事的地方**，不是接口清单，其中还有 2 项跟 xtquant 无关（SMTP 建连、
+凭据不进源码）。
+
+**所以接口层的现状是：验过，但没有护栏。** 谁重构一下就可能悄悄改坏，而下一次
+知道是开盘之后。
+
+### policy 的策略层：只跑过一条分支 ⚠️
+
+`decision_logs` **全表只有 2 条记录**：
+
+```
+2026-09-08 11:20:30  002001.SZ  BUY  900 @26.61  reason=open_probe  filled
+2026-09-08 11:20:32  600036.SH  BUY  600 @41.02  reason=open_probe  filled
+```
+
+`trade_events` 里另外 6 笔（512720 / 002372 / 510300）是验证脚本打的，不是策略。
+
+| 决策路径 | 干什么 | 状态 |
+|---|---|:---:|
+| `_maybe_open_probe` | 首笔试仓 | ✅ 2 次 |
+| `_maybe_manage_buy_task` / `_execute_buy_for_task` | **网格加仓** | ⬜ |
+| `_maybe_sell` | **止盈 / 止损 / 减仓** | ⬜ |
+| `_is_brake_triggered` | 刹车 | ⬜ |
+| `_calc_allowed_position_cap` / `_calc_sell_qty_to_pct` | 仓位上限 / 减仓比例 | ⬜ |
+| `_is_tail_window` / `_is_close_window` | 尾盘 / 收盘窗口 | ⬜ |
+| `_roll_trading_day` | 跨交易日滚动 | ⬜ |
+| `_apply_front_adjustment` | 前复权 | ⬜ |
+
+引擎、策略、monitor **都没有测试文件**。
+
+**这不是理论风险**：2026-09-08 那次事件重复，正是把「加仓和止盈从没跑过」的
+状态悄悄改坏了 —— `has_completed_building=True`、`grid_state=4`、持仓被累加到
+252,000 股。等真触发止盈，它会去卖 25 万股不存在的股票。**没有任何一条断言会
+拦住它**，是人去查库才发现的。见 [策略账本被改错](#那次-trader-泄漏的二级破坏策略账本被改错)。
+
+### policy 的启动方式有个坑
+
+单实例锁只在 `service/policy_supervisor.ps1`（Windows 服务那条路）里。
+**用 `run_main_service.bat` 直接起没有任何保护** —— 双击两次就是两个引擎，
+每一单下两遍。查的时候注意：venv 的 `python.exe` 会派生一个系统 Python 子进程，
+所以**正常状态就是两个进程**（父子关系、同一时刻创建）。判断依据是心跳：
+`uptime` 单调递增且每 30 秒只有一条 = 一个引擎。
+
 ### 收盘后的其余查询
 
 assets 104ms / positions 91ms / orders 126ms / trades 87ms / instrument 2ms /
@@ -425,7 +492,8 @@ tick 98ms / health 2ms —— 全部可用，policy 自己的 `get_market_data` 
 
 | 工具 | 数量 | 说明 |
 |---|---|---|
-| `pytest tests/` | 132 项 | 15 事件流 + 15 行情 + 21 行情窗口 + 64 下单链路 + 17 生产契约 |
+| qmt_gate `pytest tests/` | **138 项** | 15 事件流 + 15 行情 + 21 行情窗口 + 64 下单链路 + 23 生产契约 |
+| policy `pytest tests/` | **16 项** | 只覆盖 gateway 里真出过事的地方，要带 `PYTHONPATH=D:/src/policy` |
 | `scripts/bigqmt_prototype.py` | 19 项 | 直接打桥，不经 qmt_gate |
 
 **每次同步上游 `xtquant_big_convert` 后都应跑这两个。**
@@ -438,7 +506,48 @@ tick 98ms / health 2ms —— 全部可用，policy 自己的 `get_market_data` 
 
 ## 下次开盘要做的
 
-1. **卖 512720.SH 75,400 股**复位（[遗留-13](#遗留的账户配置状态)）
-2. 决定 [P0-1 拆单](#p0--会造成资金仓位后果) 怎么修
-3. 想测部分成交的话，从 10 万~100 万股之间二分找门槛 —— 但每探一次可能留隔夜仓位
-4. 港股要验的话需要切实盘账号
+按要紧程度排。**第 1 条不做完，第 2 条会污染账本。**
+
+### 1. 先把三笔仓位平掉（收尾，不是测试）
+
+**动手前先在监控页点 Stop**，策略认为自己持有这些仓位。
+
+| 标的 | 当前 | 目标 |
+|---|---|---|
+| `002001.SZ` | 900 股 | 0 |
+| `600036.SH` | 600 股 | 0 |
+| `510300.SH` | 200 股 | 100 |
+
+### 2. 策略层的卖出侧 —— **剩余测试工作的大头**
+
+见 [策略层只跑过一条分支](#policy-的策略层只跑过一条分支-)。这些分支一条都没跑过，
+而第一次跑就是真金白银。建议**主动造条件**，别等它自然触发：
+
+| 要验的 | 怎么造条件 | 为什么要紧 |
+|---|---|---|
+| **网格加仓** `_maybe_manage_buy_task` | 挑一只在建仓区间内的标的，让价格跌进下一档 | 试仓之后策略就靠它建仓；它不动 = 只买了首笔就再也不加 |
+| **止盈** `_maybe_sell` | 把标的的止盈线临时调到现价之下 | 这条路要卖出真实持仓，是唯一会主动减仓的分支 |
+| **止损** `_maybe_sell` | 同上，把止损线调到现价之上 | 同上，且触发时通常伴随行情剧烈波动 |
+| **减仓到目标比例** `_calc_sell_qty_to_pct` | 配一个部分止盈规则 | 算错就是卖多或卖少，柜台不会拦 |
+| **刹车** `_is_brake_triggered` | 按刹车条件构造行情 | 它是最后一道拦截，从没验证过真的会拦 |
+| **尾盘 / 收盘窗口** `_is_tail_window` / `_is_close_window` | 14:50 后观察 | 收盘前三分钟撤单全拒（见收盘窗口一节），策略在这个窗口的行为没人看过 |
+| **跨交易日** `_roll_trading_day` | 隔夜后看首个 tick | 状态滚动错会让当日计数从昨天接着算 |
+| **前复权** `_apply_front_adjustment` | 找一只近期除权的标的 | 不复权会让阈值在除权日跳变，误触发止盈止损 |
+
+**每验一条，先看 `decision_logs` 有没有落记录**，再看柜台。策略「以为自己做了」
+和「真的做了」是两件事 —— 这正是 09-08 那次账本被改错没被发现的原因。
+
+### 3. 给接口层补单测（不需要开盘）
+
+30 个接口里只有 3 个有单测护栏，见 [验证状况](#policy30-个-xtquant-接口的验证状况)。
+优先补**改动代价最低、出错后果最重**的：`cancel_order` 的四种状态判定、
+`query_*` 四条查询的字段名契约、`on_stock_asset` / `on_order_error` 的 payload 形状。
+
+### 4. 其余
+
+- 决定 [P0-1 拆单](#p0--会造成资金仓位后果) 怎么修 —— **等用户决策**
+- 想测部分成交的话，从 10 万~100 万股之间二分找门槛（每探一次可能留隔夜仓位）
+- 港股要验的话需要切实盘账号，且要先解决 qmt_gate 的单账户结构
+- 回测：分钟线断了（`import xtquant` 失败）、日线**从来没实现过**
+  （`_load_daily_data` 是个 `NotImplementedError` 桩，迁移前就在）。
+  **数据本身没问题** —— qmt_gate 日线实测 1713 根，从上市日到今天

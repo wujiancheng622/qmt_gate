@@ -18,7 +18,7 @@ qmt_gate 内部。下游 `D:\src\policy` 的 engine 和策略一行没改。
 |---|---|
 | **`docs/verification-log.md`** | **权威记录**。未解决问题（分 P0/P1/P2）、已解决问题 + 提交号、每个场景标「线上验过 / 只有单测 / 做不到 / 没测」的覆盖清单 |
 | `docs/api/reference.md` | 桥与 MiniQMT 的**语义差异**（不是 bug，是接口本身就不一样）。取历史数据的三条规矩在这里 |
-| `../policy/HANDOFF.md` | 下游那半边 |
+| `../policy/HANDOFF.md` | 下游那半边 —— **剩余测试工作的大头在那边的策略层**，接口层验过但没护栏 |
 | `../xtquant_big_convert/HANDOFF.md` | 桥本身，以及上游有哪些更新值得同步 |
 
 **新发现的问题请追加到 `docs/verification-log.md`**，不要再另起一份。这份
