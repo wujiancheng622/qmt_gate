@@ -1,5 +1,10 @@
 # QMT 数据桥接服务
 
+> **接手请先读 [`HANDOFF.md`](HANDOFF.md)。**
+> 下面这张架构图已经不准：`xtquant`（MiniQMT）在 2026-09-18 后不可用，
+> 后端早已换成经 Redis RPC 调大 QMT 里的 `xtquant_big_convert` 桥接策略。
+> **对外的 HTTP / SDK 契约没变**，所以其余章节仍然适用。
+
 纯粹的**数据桥接服务**，把只能在 Windows/QMT 环境调用的 `xtquant` 能力，包装成标准 HTTP / WebSocket 服务，并额外提供 Python SDK。
 
 ```
