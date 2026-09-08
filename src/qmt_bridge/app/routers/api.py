@@ -408,42 +408,11 @@ async def get_trades():
 
 # --- 扩展信息类接口 ---
 
-@router.get("/financial")
-async def get_financial_data(stock_code: str):
-    """获取财务报表数据。"""
-
-    return await _call_api(qmt_service.get_financial_data, stock_code)
-
-
 @router.get("/dividends")
 async def get_dividends(stock_code: str):
     """获取分红送转因子。"""
 
     return await _call_api(qmt_service.get_divid_factors, stock_code)
-
-
-class WholeQuoteRequest(BaseModel):
-    """全市场行情订阅请求体。"""
-
-    market_list: list[str]
-
-
-@router.post("/subscribe/whole_quote")
-async def subscribe_whole_quote(request: WholeQuoteRequest):
-    """订阅全市场行情 —— **已废弃**。
-
-    大 QMT 后端上这是一个空操作：本服务没有消费全推行情的通道，订阅出来的数据
-    没有接收方。仍返回 200 是为了不破坏既有 SDK 契约，`deprecated` 字段用来让
-    调用方能看出这一点。详见 `qmt_service.subscribe_whole_quote()` 的说明。
-    """
-
-    await _call_api(qmt_service.subscribe_whole_quote, request.market_list)
-    return {
-        "status": "subscribed",
-        "markets": request.market_list,
-        "deprecated": True,
-        "detail": "no-op on the Big QMT backend: this service has no whole-quote consumer",
-    }
 
 
 class BatchMarketDataRequest(BaseModel):

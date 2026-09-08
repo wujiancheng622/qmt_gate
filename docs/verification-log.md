@@ -132,10 +132,13 @@ set PYTHONPATH=D:/src/policy
 
 **12. 桥上确实拿不到的（能力边界，不是实现问题）**
 
-- `/financial` 返回 Series 且字段全 None
-- `/sectors` 枚举不到真实板块表，只有 13 个写死的兜底名
-- `/subscribe/whole_quote` 本服务没有全推行情的消费通道，已标记废弃
+- `/sectors` 枚举不到终端的真实板块表，只有 13 个写死的常用板块名，用户自建的
+  板块永远不会出现。**但这 13 个名字是可用的** —— 喂给 `/sector_stocks` 回的是
+  真数据（实测「沪深A股」5218 只）。所以准确说法是「已知板块查得到，板块清单
+  发现不了」，接口保留
 - `get_market_data()` 恒返回空表，行情一律走 `get_market_data_ex()`
+- ~~`/financial`~~、~~`/subscribe/whole_quote`~~ **已于 2026-09-08 删除**，
+  见 [已解决](#qmt_gate)
 
 ### 遗留的账户/配置状态
 

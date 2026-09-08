@@ -268,22 +268,9 @@ class QMTBridgeTest(unittest.TestCase):
                 str(e),
             )
 
-    def test_10_financial_and_dividends(self):
-        """Test Financial Data and Dividend Factors"""
+    def test_10_dividends(self):
+        """Test Dividend Factors"""
         stock_code = "600000.SH"
-        try:
-            resp_fin = requests.get(
-                f"{BASE_URL}{API_PREFIX}/financial",
-                params={"stock_code": stock_code},
-            )
-            self.assertEqual(resp_fin.status_code, 200)
-            self.log_result(
-                "Financial",
-                "PASS",
-                resp_fin.elapsed.total_seconds(),
-            )
-        except Exception as e:
-            self.log_result("Financial", "FAIL", 0, str(e))
         try:
             resp_div = requests.get(
                 f"{BASE_URL}{API_PREFIX}/dividends",
@@ -297,41 +284,6 @@ class QMTBridgeTest(unittest.TestCase):
             )
         except Exception as e:
             self.log_result("Dividends", "FAIL", 0, str(e))
-
-    def test_11_subscribe_whole_quote(self):
-        """Test Whole Quote Subscription"""
-        payload = {"market_list": ["SH", "SZ"]}
-        start_time = time.time()
-        try:
-            resp = requests.post(
-                f"{BASE_URL}{API_PREFIX}/subscribe/whole_quote",
-                json=payload,
-            )
-            duration = time.time() - start_time
-            if resp.status_code == 422:
-                self.log_result(
-                    "Subscribe_Whole_Quote",
-                    "SKIP",
-                    duration,
-                    "Subscription not enabled or incorrect payload schema (422)",
-                )
-                return
-            self.assertEqual(resp.status_code, 200)
-            data = resp.json()
-            self.assertEqual(data.get("status"), "subscribed")
-            self.log_result(
-                "Subscribe_Whole_Quote",
-                "PASS",
-                duration,
-                f"Markets: {payload['market_list']}",
-            )
-        except Exception as e:
-            self.log_result(
-                "Subscribe_Whole_Quote",
-                "FAIL",
-                time.time() - start_time,
-                str(e),
-            )
 
 if __name__ == "__main__":
     unittest.main()

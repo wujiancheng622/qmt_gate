@@ -951,45 +951,6 @@ class QMTService(XtQuantTraderCallback):
         return [_trade_to_dict(t) for t in trades]
 
     # --- 扩展能力 ---
-    def get_financial_data(self, stock_code: str):
-        """获取财务数据。
-
-        MiniQMT 回的是 `{stock: {table: DataFrame}}`。**大 QMT 上这个能力实际
-        不可用** —— 实测回来的是一个 Series，53 个字段全是 None。这里如实返回
-        空结果，不去编造结构。
-
-        判空用 `len()` 而不是 `not raw`：Series 的真值判断会抛
-        「truth value is ambiguous」。
-        """
-
-        xtdata = _bridge.xtdata
-        raw = xtdata.get_financial_data([stock_code])
-        if raw is None or not len(raw):
-            return {}
-
-        result = {}
-        for stock, tables in raw.items():
-            # 大 QMT 的 Series 里 value 不是表，没法按 {table: DataFrame} 解。
-            if not hasattr(tables, "items"):
-                logger.warning(
-                    "financial data unavailable on this terminal for %s "
-                    "(got %s, expected {table: DataFrame})",
-                    stock_code, type(raw).__name__,
-                )
-                return {}
-            stock_data = {}
-            for table_name, df in tables.items():
-                if df is None or (hasattr(df, "empty") and df.empty):
-                    stock_data[table_name] = {"columns": [], "rows": [], "count": 0}
-                else:
-                    stock_data[table_name] = {
-                        "columns": list(df.columns),
-                        "rows": df.values.tolist(),
-                        "count": len(df),
-                    }
-            result[stock] = stock_data
-        return result
-
     def get_divid_factors(self, stock_code: str):
         """获取分红送转因子。
 
@@ -1031,32 +992,6 @@ class QMTService(XtQuantTraderCallback):
             "index": [_as_yyyymmdd(k) for k in index],
             "count": len(rows),
         }
-
-    def subscribe_whole_quote(self, market_list: List[str]):
-        """订阅全市场行情 —— **已废弃，在大 QMT 上不做任何事**。
-
-        MiniQMT 时代它的实际价值是副作用：订阅会预热终端本地缓存，后续
-        `get_market_data` 读得更快。大 QMT 上这个副作用没有了，它建立的是一条
-        **推送订阅**，而推送要送到 `callback`：
-
-        - qmt_gate 从来没有消费全推行情的通道（WebSocket 只推订单和成交），
-          所以没有 callback 可给，数据推出来也没人收；
-        - 订阅要靠客户端进程持续发心跳维持，服务端 30 秒没收到就回收；
-        - 桥返回的 `sub_id` 是退订凭证，而这个接口的签名没有地方安放它。
-
-        真去订阅只会换来一个没有消费者的订阅、一个后台心跳线程和一个泄漏的
-        `sub_id`。所以这里**不再向下调用**，只记一条日志，让"什么都没发生"这件事
-        在日志里看得见，而不是伪装成一次成功的订阅。
-
-        接口本身保留、仍返回 200，是为了不破坏 SDK 契约 —— 和 `/financial`、
-        `/sectors` 一样属于「大 QMT 上的能力边界」。
-        """
-
-        logger.warning(
-            "subscribe_whole_quote is a no-op on the Big QMT bridge "
-            "(no push consumer in this service); ignoring markets=%s",
-            market_list,
-        )
 
     def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True, download: bool = False):
         """获取批量行情，并转换成按股票分组的 JSON 结构。

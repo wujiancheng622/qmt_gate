@@ -112,7 +112,7 @@ curl http://127.0.0.1:8001/api/v1/assets
 | 行情 | `/tick`、`/market_data` | 1m/5m/1d 周期、复权类型 |
 | 交易 | `/orders` → `DELETE /orders/{id}` → `/trades` | 深度价外测试单 + 撤单 |
 | 板块 | `/sectors`、`/sector_stocks`、`/instrument` | 中文板块名 URL 编码 |
-| 扩展 | `/financial`、`/dividends`、`/calendar` | 不支持的接口优雅降级 |
+| 扩展 | `/dividends`、`/calendar` | 不支持的接口优雅降级 |
 | WebSocket | `/ws/events` | ORDER_UPDATE、TRADE_REPORT 推送 |
 
 ### 3.3 性能标准

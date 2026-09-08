@@ -394,15 +394,6 @@ class QMTClient:
             raise RuntimeError("QMT historical calendar unavailable")
         return data["calendar"]
 
-    async def get_financial_data(self, stock_code: str) -> Dict:
-        """获取单只证券的财务数据。"""
-
-        params = {"stock_code": stock_code}
-        status, data = await self._request_json_with_retry("GET", "/financial", params=params)
-        if status != 200:
-            raise RuntimeError(f"get_financial_data failed: {data}")
-        return data
-
     async def get_dividends(self, stock_code: str) -> Dict:
         """获取分红送转因子。"""
 
@@ -410,18 +401,6 @@ class QMTClient:
         status, data = await self._request_json_with_retry("GET", "/dividends", params=params)
         if status != 200:
             raise RuntimeError(f"get_dividends failed: {data}")
-        return data
-
-    async def subscribe_whole_quote(self, market_list: list) -> Dict:
-        """订阅全市场行情。"""
-
-        status, data = await self._request_json_with_retry(
-            "POST",
-            "/subscribe/whole_quote",
-            json={"market_list": market_list},
-        )
-        if status != 200:
-            raise RuntimeError(f"subscribe_whole_quote failed: {data}")
         return data
 
     async def download_history_data(self, stock_code: str, period: str = "1d", start_time: str = "", end_time: str = "") -> Dict:

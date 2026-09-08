@@ -178,9 +178,6 @@ print(f"涨停价: {instrument.get('UpStopPrice')}")
 ### 3.5 扩展数据
 
 ```python
-# 财务数据
-financial = await client.get_financial("600000.SH")
-
 # 分红送转
 dividends = await client.get_dividends("600000.SH")
 ```

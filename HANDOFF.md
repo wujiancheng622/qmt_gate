@@ -79,8 +79,10 @@ HANDOFF 只是入口。
 - 部分成交（status 55/53）在模拟账号上**做不出来**，四次探测都是全成或零成交。
   只有单测覆盖
 - 真实断线（桥进程挂掉）没测过，有搞挂用户 QMT 策略的风险
-- 桥上确实拿不到的：`/financial` 字段全 None、`/sectors` 只有 13 个写死兜底名、
-  `get_market_data()` 恒空表（行情一律走 `get_market_data_ex()`）
+- 桥上确实拿不到的：`/sectors` 只能给 13 个写死的常用板块名，枚举不到终端的
+  真实板块表（**但 `/sector_stocks` 是真数据**，用这些名字查得到，沪深A股 5218 只）；
+  `get_market_data()` 恒空表，行情一律走 `get_market_data_ex()`。
+  `/financial` 和 `/subscribe/whole_quote` 已于 2026-09-08 删除，见下
 
 ## 怎么跑起来
 

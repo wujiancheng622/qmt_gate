@@ -327,11 +327,6 @@ xtdata 的驼峰写法）：
 
 ## 3. 扩展行情数据 (Extended Data)
 
-### 财务数据 (Financial Reports)
-- **GET** `/financial`
-- **Query Params**: `stock_code`
-- Returns financial report data (Balance, Income, CashFlow tables)
-
 ### 分红送转因子 (Dividend Factors)
 - **GET** `/dividends`
 - **Query Params**: `stock_code`
@@ -374,24 +369,6 @@ xtdata 的驼峰写法）：
   }
   ```
 - **Note**: 使用正确的DataFrame索引方式，确保返回非空数据
-
-### Full Market Subscription
-- **POST** `/subscribe/whole_quote`
-- **Body**: 
-  ```json
-  {
-    "market_list": ["SH", "SZ"]
-  }
-  ```
-- **参数说明**:
-  - `market_list` (必须): 市场代码列表，例如 `["SH", "SZ", "SHF"]`
-- **示例**:
-  ```bash
-  curl -X POST http://127.0.0.1:8001/api/v1/subscribe/whole_quote \
-    -H "Content-Type: application/json" \
-    -d '{"market_list": ["SH", "SZ"]}'
-  ```
-- Subscribes to full market tick stream (requires special permission/license). If body schema mismatch, server returns `422 Unprocessable Entity`.
 
 ---
 
