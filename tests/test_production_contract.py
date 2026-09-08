@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 
+import threading
+
 import pytest
 from fastapi import HTTPException
 from bigqmt_signal_trader import xtquant_compat as xtconstant
@@ -267,3 +269,114 @@ def test_a_present_client_config_is_silent(monkeypatch, caplog):
         qmt_handler._warn_if_no_client_config()
 
     assert caplog.text == ""
+
+
+# --------------------------------------------- 重连不能漏 trader
+
+
+def _reconnect_once(monkeypatch, ping_behaviour, connect_behaviour=None):
+    """跑一轮 _reconnect_loop，返回 (创建的 trader 列表, 被 stop 的集合)。
+
+    `connect_behaviour` 用来让 `connect()` 抛异常 —— 那才是生产上真正走到的
+    路径（异常从 connect 里出来，落在最外层 except，而不是 ping 的内层兜底）。
+    """
+
+    from qmt_bridge.app.services import qmt_handler
+
+    created = []
+    stopped = []
+
+    class FakeTrader:
+        def __init__(self, path, session_id):
+            self.session_id = session_id
+            created.append(self)
+            self.client = self
+
+        def register_callback(self, cb):
+            pass
+
+        def start(self):
+            pass
+
+        def connect(self):
+            if connect_behaviour is not None:
+                connect_behaviour()
+
+        def subscribe(self, account):
+            pass
+
+        def stop(self):
+            stopped.append(self)
+
+        def call(self, method, *a, **k):
+            return ping_behaviour()
+
+    monkeypatch.setattr(qmt_handler, "XtQuantTrader", FakeTrader)
+
+    svc = qmt_handler.QMTService.__new__(qmt_handler.QMTService)
+    svc.mini_qmt_path = "x"
+    svc.account = object()
+    svc.session_id = 0
+    svc.connected = False
+    svc.trader = FakeTrader("x", -1)
+    svc.events = type("H", (), {"publish": staticmethod(lambda e: None)})()
+    svc._reconnect_stop = threading.Event()
+    svc._pushed_order_ids = set()
+    svc._pushed_trade_keys = set()
+    svc._roll_dedup_day = lambda: None
+    svc._sync_missed_orders = lambda: None
+
+    # 一次失败就停，够看清那一轮有没有清理
+    calls = {"n": 0}
+    real_wait = svc._reconnect_stop.wait
+
+    def wait(timeout=None):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            svc._reconnect_stop.set()
+        return real_wait(0)
+
+    svc._reconnect_stop.wait = wait
+    svc._reconnect_loop()
+    # 去掉构造 svc 时那个占位 trader
+    return created[1:], stopped
+
+
+def test_a_failed_reconnect_does_not_leak_its_trader(monkeypatch):
+    """ping 抛异常时，那一轮新建的 trader 必须被停掉。
+
+    原来只有「ping 返回假」那条分支停 trader，而桥死掉时 ping 抛的是异常
+    (`redis rpc timeout`)，走的正是不停的那条。每次尝试漏一个：回调还注册着，
+    Redis 消费线程还活着。
+
+    实测 2026-09-08：桥断 42 分钟、530 次重连里 278 次走异常分支，泄漏 278 个
+    trader。桥恢复后每条委托/成交事件被推 **279 遍**（278 + 1），下游 policy 的
+    事件队列瞬间 1100+，真实成交几分钟写不进库；进程 308 线程、551 条 Redis 连接。
+    """
+
+    def boom():
+        raise RuntimeError("redis rpc timeout: ping account_id=8880656477")
+
+    # 异常从 connect() 出来，落在最外层 except —— 生产上就是这条
+    created, stopped = _reconnect_once(
+        monkeypatch, lambda: {"pong": True}, connect_behaviour=boom)
+    assert created, "这一轮应该建了 trader"
+    assert set(created) == set(stopped), (
+        f"{len(created)} 个 trader 里只停了 {len(stopped)} 个 —— 剩下的会一直消费事件"
+    )
+
+
+def test_a_reconnect_whose_ping_says_no_does_not_leak_either(monkeypatch):
+    """ping 正常返回但答「没活」—— 同样不能留下 trader。"""
+
+    created, stopped = _reconnect_once(monkeypatch, lambda: {"pong": False})
+    assert created
+    assert set(created) == set(stopped)
+
+
+def test_a_successful_reconnect_keeps_the_trader_it_adopted(monkeypatch):
+    """接管成功的那个**不能**被停 —— 停了就等于刚连上又断开。"""
+
+    created, stopped = _reconnect_once(monkeypatch, lambda: {"pong": True})
+    assert len(created) == 1
+    assert stopped == [] or created[0] not in stopped, "接管的 trader 被误停了"

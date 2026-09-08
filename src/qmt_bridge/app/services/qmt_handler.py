@@ -1365,6 +1365,9 @@ class QMTService(XtQuantTraderCallback):
             if self._reconnect_stop.is_set():
                 break
 
+            # 这一轮新建的 trader。接管成功后置回 None，`finally` 据此判断要不要
+            # 把它停掉 —— 见循环末尾。
+            new_trader = None
             try:
                 # 每次重连需要创建新的 trader 实例
                 # 因为旧连接的 trader 对象可能已经处于无效状态
@@ -1400,15 +1403,32 @@ class QMTService(XtQuantTraderCallback):
 
                     # 补充查询断连期间的委托和成交
                     self._sync_missed_orders()
+                    # 已经接管，别在 finally 里把它停掉
+                    new_trader = None
                     break
                 else:
                     logger.warning("Reconnect attempt %d failed: bridge did not answer ping", attempt)
+            except Exception as e:
+                logger.warning("Reconnect attempt %d failed with exception: %s", attempt, e)
+            finally:
+                # **没接管的 trader 必须停掉。**
+                #
+                # 原来只有 `else` 分支停，`except` 分支不停 —— 而桥死掉时 ping 抛的
+                # 正是异常（`redis rpc timeout`），走的就是不停的那条。每次尝试于是
+                # 漏下一个 trader：它的回调还注册在 self 上，它的 Redis 消费线程还活着。
+                #
+                # 实测 2026-09-08：桥断了 42 分钟，530 次重连里 278 次走 except，
+                # 泄漏 278 个 trader。桥恢复后**每一条委托/成交事件都被推 279 遍**
+                # （278 个泄漏的 + 1 个在用的），把下游 policy 的事件队列瞬间灌到
+                # 1100+ 条，真正的成交记录排在后面几分钟都写不进库。进程当时
+                # 308 个线程、551 条 Redis 连接。
+                #
+                # `finally` 而不是在两个分支里各写一遍：新增分支时不会再漏掉。
+                if new_trader is not None:
                     try:
                         new_trader.stop()
                     except Exception:
                         pass
-            except Exception as e:
-                logger.warning("Reconnect attempt %d failed with exception: %s", attempt, e)
 
     def _sync_missed_orders(self):
         """重连后补充查询当日委托和成交。
