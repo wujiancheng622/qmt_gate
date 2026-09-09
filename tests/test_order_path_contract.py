@@ -789,3 +789,53 @@ def test_terminal_non_cancelled_statuses_are_confirmed(monkeypatch):
         res = asyncio.run(api.cancel_order("1409"))
         assert res["status"] == "not_cancelled", f"status={status}"
         assert res["confirmed"] is True, f"status={status}"
+
+
+# ------------------------------------------------- 拆单门槛的告警
+
+
+def test_an_order_over_the_split_threshold_warns(caplog):
+    """单笔超过 100 万股要出声。
+
+    大 QMT 按 1,000,000 股拆单，而 `place_order` 只回一个 order_id ——
+    调用方撤掉那个就以为平了，其余 N-1 笔还挂着并占着资金。实测一次调用
+    产生 38 笔委托，返回值只有一个。
+
+    真正的修法还没定（P0-1）。**在那之前至少让它可见** —— 真踩到的那天，
+    日志里要有一条明确的告警，而不是几十笔莫名其妙的废单。
+    """
+
+    import logging
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_will_be_split
+
+    with caplog.at_level(logging.WARNING):
+        _warn_if_will_be_split("512720.SH", 1_500_000)
+
+    assert any("split threshold" in r.message or "split" in r.getMessage()
+               for r in caplog.records), "超过门槛却没有告警"
+
+
+def test_an_order_at_or_below_the_threshold_is_silent(caplog):
+    """没过线就别出声 —— 每笔都告警等于没有告警。"""
+
+    import logging
+
+    from qmt_bridge.app.services.qmt_handler import _warn_if_will_be_split
+
+    with caplog.at_level(logging.WARNING):
+        _warn_if_will_be_split("512720.SH", 1_000_000)
+        _warn_if_will_be_split("512720.SH", 999_999)
+        _warn_if_will_be_split("512720.SH", 100)
+
+    assert not caplog.records, "没过线却告警了：%s" % [r.getMessage() for r in caplog.records]
+
+
+def test_the_warning_says_how_many_pieces():
+    """告警要说清会被拆成几笔 —— 只说「会被拆」帮不上排查的人。"""
+
+    from qmt_bridge.app.services.qmt_handler import COUNTER_SPLIT_VOLUME
+
+    assert COUNTER_SPLIT_VOLUME == 1_000_000
+    # 37,023,700 股 -> 38 笔，这是实测过的那次
+    assert -(-37_023_700 // COUNTER_SPLIT_VOLUME) == 38

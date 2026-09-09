@@ -182,6 +182,39 @@ def _warn_if_no_client_config() -> None:
     )
 
 
+# 大 QMT 按这个数量拆单：超过它，柜台会把一笔委托切成多笔。
+COUNTER_SPLIT_VOLUME = 1_000_000
+
+
+def _warn_if_will_be_split(stock_code: str, volume: int) -> None:
+    """单笔超过拆单门槛时出声。
+
+    大 QMT 按 **1,000,000 股**一笔拆单。实测一次调用产生 **38 笔委托**
+    （37,023,700 股 = 37×100万 + 1×23,700），30 笔废单 + 8 笔挂单冻结 814 万现金，
+    而 `place_order` 的返回值**只有一个** order_id —— 调用方撤掉自己拿到的那个
+    就以为平了，其余 N-1 笔还挂着并占着资金。
+
+    真正的修法（回查 `order_remark` 归并、或直接拒绝）还没定，见
+    `docs/verification-log.md` 的 P0-1。**在那之前至少让它可见**：
+    真踩到的那天，日志里会有一条明确的告警，而不是几十笔莫名其妙的废单。
+
+    2026-09-09 实测边界：单笔 20 万元时临界单价是 0.20 元，而全市场 A 股最低
+    0.770、ETF 最低 0.337 —— 小资金账户碰不到。但 policy 是按
+    `预算 × 25%` 起步再网格加仓的，预算配大了就会过线。
+    """
+
+    if volume <= COUNTER_SPLIT_VOLUME:
+        return
+    pieces = -(-volume // COUNTER_SPLIT_VOLUME)          # 向上取整
+    logger.warning(
+        "%s: order volume %d exceeds the counter's split threshold %d -- "
+        "it will be split into about %d orders, and only ONE order_id comes "
+        "back. The rest are invisible to the caller: cancelling the returned "
+        "id does NOT flatten the position. See P0-1 in docs/verification-log.md",
+        stock_code, volume, COUNTER_SPLIT_VOLUME, pieces,
+    )
+
+
 def _order_to_dict(order) -> Dict:
     """委托对象 -> 可 JSON 序列化的字典。
 
@@ -693,6 +726,8 @@ class QMTService(XtQuantTraderCallback):
             if float(order.price) > 0
             else xtconstant.MARKET_PEER_PRICE_FIRST
         )
+        _warn_if_will_be_split(order.stock_code, int(order.volume))
+
         order_id = self.trader.order_stock(
             self.account,
             order.stock_code,
