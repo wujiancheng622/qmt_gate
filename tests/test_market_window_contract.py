@@ -240,3 +240,108 @@ def test_a_flat_but_traded_bar_is_not_a_placeholder(caplog):
     with caplog.at_level(logging.WARNING):
         _warn_if_placeholder_bars("512720.SH", rows)
     assert "placeholder" not in caplog.text
+
+
+# ------------------------------------------------- 空结果不是服务故障
+
+
+def test_an_empty_market_data_result_is_not_a_service_error(monkeypatch):
+    """查不到数据要回空表，不能抛「unavailable」。
+
+    抛的话 `_call_api` 会把它映射成 **503**，而 SDK 对 5xx 重试 `max_retries`
+    次 —— 一个空区间要白占桥的 QMT 主线程三遍，最后还是失败。实测 2026-09-09：
+    日期格式写错（`start_time=not-a-date`）和日期区间倒置都会落到这条。
+
+    批量那条路（`get_market_data_ex`）对同样的情况一直是回空表 + 打告警。
+    这里守住两边一致。
+    """
+
+    import qmt_bridge.app.services.qmt_handler as h
+
+    class _FakeXtdata:
+        def get_market_data_ex(self, **kwargs):
+            return {}                      # 查不到任何数据
+
+        def download_history_data(self, *a, **kw):
+            return None
+
+    svc = h.QMTService.__new__(h.QMTService)
+    monkeypatch.setattr(h._bridge, "xtdata", _FakeXtdata(), raising=False)
+
+    out = svc.get_market_data("512720.SH", count=5, period="1d")
+
+    assert isinstance(out, dict), "空结果也要回正常结构"
+    assert out["bars"] == [], f"期望空 bars，拿到 {out.get('bars')!r}"
+    assert out["stock_code"] == "512720.SH"
+
+
+def test_a_missing_frame_for_the_symbol_is_also_empty_not_an_error(monkeypatch):
+    """桥回了字典但里面没有这只票 —— 同样是空表，不是 503。"""
+
+    import qmt_bridge.app.services.qmt_handler as h
+
+    class _FakeXtdata:
+        def get_market_data_ex(self, **kwargs):
+            return {"600036.SH": []}       # 有应答，但没有要的那只
+
+        def download_history_data(self, *a, **kw):
+            return None
+
+    svc = h.QMTService.__new__(h.QMTService)
+    monkeypatch.setattr(h._bridge, "xtdata", _FakeXtdata(), raising=False)
+
+    out = svc.get_market_data("512720.SH", count=5, period="1d")
+    assert out["bars"] == []
+
+
+def test_a_bridge_that_answers_nothing_at_all_is_still_an_error(monkeypatch):
+    """区分开：桥回 None 是真故障，仍然要抛 —— 别把这条也一起放行了。"""
+
+    import pytest as _pytest
+
+    import qmt_bridge.app.services.qmt_handler as h
+
+    class _FakeXtdata:
+        def get_market_data_ex(self, **kwargs):
+            return None
+
+        def download_history_data(self, *a, **kw):
+            return None
+
+    svc = h.QMTService.__new__(h.QMTService)
+    monkeypatch.setattr(h._bridge, "xtdata", _FakeXtdata(), raising=False)
+
+    with _pytest.raises(RuntimeError):
+        svc.get_market_data("512720.SH", count=5, period="1d")
+
+
+# ------------------------------------------------- 日期格式是调用方的错
+
+
+@pytest.mark.parametrize("bad", [
+    "not-a-date", "2026-09-01", "20260901093000123", "2026090", "abcdefgh",
+    "20261301",          # 13 月
+    "20260932",          # 32 号
+])
+def test_a_malformed_date_is_rejected_before_it_reaches_the_bridge(bad):
+    """日期写错要 422，不能让它一路打到桥上。
+
+    实测 2026-09-09：`start_time=not-a-date` 会让桥的 `get_market_data_ex()`
+    整个回 None，路由层于是报 **503**，而 SDK 对 5xx 重试 `max_retries` 次 ——
+    一个永远不可能成功的请求白占桥的 QMT 主线程三遍。
+    """
+
+    from qmt_bridge.app.services.qmt_handler import _validate_time_str
+
+    with pytest.raises(ValueError):
+        _validate_time_str("start_time", bad)
+
+
+@pytest.mark.parametrize("good", ["", None, "20260901", "20260901093000", "  20260901  "])
+def test_the_formats_xtdata_actually_accepts_are_left_alone(good):
+    """空串 / YYYYMMDD / YYYYMMDDHHMMSS 都要放行，别把正常调用一起挡了。"""
+
+    from qmt_bridge.app.services.qmt_handler import _validate_time_str
+
+    out = _validate_time_str("start_time", good)
+    assert out == (str(good).strip() if good else "")

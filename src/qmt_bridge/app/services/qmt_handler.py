@@ -257,6 +257,33 @@ def _validate_period(period: str) -> str:
     return name
 
 
+def _validate_time_str(name: str, value) -> str:
+    """`start_time` / `end_time` 必须是 xtdata 认得的格式，否则当场报错。
+
+    认三种：空串（不限）、`YYYYMMDD`、`YYYYMMDDHHMMSS`。
+
+    实测 2026-09-09：格式写错（`start_time=not-a-date`）会让桥的
+    `get_market_data_ex()` **整个回 None**，落到「桥没应答」那条分支上，
+    于是路由层报 **503** —— 而 SDK 对 5xx 重试 `max_retries` 次，一个永远不可能
+    成功的请求要白占桥的 QMT 主线程三遍。
+
+    日期格式是调用方能自己看出来的错，该是 4xx。抛 `ValueError`，
+    `_call_api` 会把它映射成 422。
+    """
+
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return ""
+    if not text.isdigit() or len(text) not in (8, 14):
+        raise ValueError(
+            f"{name} must be empty, 'YYYYMMDD' or 'YYYYMMDDHHMMSS'; got {value!r}"
+        )
+    month, day = int(text[4:6]), int(text[6:8])
+    if not (1 <= month <= 12) or not (1 <= day <= 31):
+        raise ValueError(f"{name} is not a real date: {value!r}")
+    return text
+
+
 def _query_start_for(period: str, count: int, start_time: str) -> str:
     """按 count 取分钟线时的查询起点。
 
@@ -737,6 +764,8 @@ class QMTService(XtQuantTraderCallback):
         xtdata = _bridge.xtdata
 
         period = _validate_period(period)
+        start_time = _validate_time_str("start_time", start_time)
+        end_time = _validate_time_str("end_time", end_time)
 
         # 分钟级别数据需要先下载历史数据
         if period in ["1m", "5m"] and not download:
@@ -779,11 +808,28 @@ class QMTService(XtQuantTraderCallback):
         )
 
         if data is None:
+            # 桥完全没应答，这才是服务故障。
             raise RuntimeError("QMT market data unavailable")
 
         frame = data.get(stock_code)
         if frame is None or not len(frame):
-            raise RuntimeError(f"QMT market data unavailable for {stock_code}")
+            # **查不到数据不是服务故障。**
+            #
+            # 这里原来抛的是含 "unavailable" 的 RuntimeError，被 `_call_api` 映射
+            # 成 **503**，而 SDK 对 5xx 会重试 `max_retries` 次 —— 于是一个空区间
+            # 要白占桥的 QMT 主线程三遍，最后还是失败。实测 2026-09-09：日期格式
+            # 写错（`start_time=not-a-date`）、日期区间倒置，都会落到这条。
+            #
+            # 而 `get_market_data_ex()`（批量那条路）对同样的情况是**回空表 + 打
+            # 告警**。同一件事两个端点两种行为，调用方要写两套处理。这里对齐到
+            # 批量那边：空结果就是空结果，200 + 空 bars。
+            logger.warning(
+                "%s %s data empty (start=%r end=%r count=%s) -- returning an "
+                "empty bar list; check the code and the date range",
+                stock_code, period, start_time, end_time, count,
+            )
+            return {"stock_code": stock_code, "dividend_type": dividend_type,
+                    "fill_data": fill_data, "bars": []}
 
         # 终端不一定给全所要的字段（例如 ETF 没有 settle），缺列时给 None 而不是
         # 补 0 —— 「没有这个数」和「这个数是 0」在行情里是两回事。
@@ -1020,6 +1066,8 @@ class QMTService(XtQuantTraderCallback):
         xtdata = _bridge.xtdata
 
         period = _validate_period(period)
+        start_time = _validate_time_str("start_time", start_time)
+        end_time = _validate_time_str("end_time", end_time)
 
         if not field_list:
             field_list = ["time", "open", "high", "low", "close", "volume", "amount"]
