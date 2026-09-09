@@ -716,51 +716,30 @@ ETF 的 bid1/ask1 直接是 0.0。
 ### policy 的监控前后端
 
 `start_backend.bat`（uvicorn，8765）+ `start_frontend.bat`（vite，5173）。
-2026-09-07 傍晚端到端验过：
+
+**2026-09-09 全接口扫描：39/39 全过。** 23 个端点，四块：只读 15 · 证券名/板块解析 8 ·
+参数校验 10 · 写接口校验层 6（**只测校验，不动真配置** —— 两只标的正在跑）。
 
 | 检查 | 结果 |
-|---|:---:|
-| 前端页面 http://localhost:5173 | ✅ HTTP 200 |
-| 前端经 vite 代理打后端（页面真正走的路径） | ✅ |
-| `/api/health` `/api/runtime-status` `/api/symbols` `/api/decisions` `/api/system-events` `/api/order-flows` `/api/logs/errors` | ✅ |
-| `/api/orders` `/api/trades` `/api/snapshots` `/api/position-trend` | ✅ 需带 `symbol` 参数，否则 422 |
-| **证券名称解析走 qmt_gate**（迁移改过的那条） | ✅ TCL科技 / 京东方Ａ / 纳斯达克ETF华夏 / 计算机ETF国泰 |
-| 不存在的代码 | ✅ `name: null, supported: false`，靠 `1440c9e` 的 404 |
+|---|---|
+| 15 个只读端点 | ✅ 全 200，p50 12-28ms |
+| **证券名解析走 qmt_gate**（今天改的那条） | ✅ 新和成 / 招商银行 / 计算机ETF国泰，`source=qmt_gate` |
+| 不存在的代码 | ✅ `name: null, supported: false`，不是 5xx |
+| **板块识别** | ✅ SZ_MAIN / SH_MAIN / STAR(688) / CHINEXT(300) 四种全对 |
+| 参数校验 | ✅ 缺参 422、`limit` 传字符串 422、日期非法不崩 |
+| 写接口 | ✅ 空 body / 空 symbol / 负预算 / 类型错 全挡在 422；不存在的标的 start/delete 回 404 |
+| `/api/positions/realtime` | ✅ 实时盈亏与策略账本一致（1900 股浮盈 243.01；2500 股浮盈 117.00） |
+| `/api/fx/rate` | ✅ HKD→CNY 0.8558（新浪源，缓存 1 小时） |
+
+> 第一轮 37/39，两条「失败」是**我漏传必填参数** ——
+> `/api/positions/realtime` 要 `symbols`，`/api/fx/rate` 要 `from` + `to`。
+> 补上就是 200。不是缺陷。
 
 **曾经起不来的原因不是迁移**：8765 被另一个项目 `D:/src/update/etf` 的
-`python -m http.server` 占了六天（临时起来翻 `.cache/lean_doc_exports` 文档，
-忘了关），四个进程里三个是同一条 `uv run` 的父子孙链。杀掉即可。
-前端从头到尾就是好的。
+`python -m http.server` 占了六天（临时起来翻文档，忘了关），四个进程里三个是同一条
+`uv run` 的父子孙链。杀掉即可。前端从头到尾就是好的。
 
-### policy：30 个 xtquant 接口的验证状况
-
-迁移前 policy 从 xtquant 用到 **30 个接口**。逐个的状态：
-
-| 类别 | 接口 | 状态 |
-|---|---|:---:|
-| `xtdata` | `get_market_data_ex` | ✅🧪 |
-| | `download_history_data` | ✅ |
-| | `subscribe_quote` / `subscribe_quote2` | ✅ |
-| | `data_dir` | ⬜ 只回测用，现已无对应 |
-| `xtconstant` | `FIX_PRICE` `MARKET_PEER_PRICE_FIRST` | ✅ |
-| | `STOCK_BUY` `STOCK_SELL` | ✅ |
-| `XtQuantTrader` | `order_stock_async` | ✅🧪 |
-| | `cancel_order_stock_async` | ✅ |
-| | `query_stock_asset` `query_stock_orders` `query_stock_positions` `query_stock_trades` | ✅ |
-| | `connect` `start` `stop` `subscribe` `register_callback` | ✅ |
-| 回调 | `on_stock_order` `on_stock_trade` | ✅🧪 |
-| | `on_stock_asset` `on_order_error` `on_cancel_error` `on_disconnected` | ✅ |
-| | `on_market_data_publish` | ✅ |
-| | `on_order_stock_async_response` `on_cancel_order_stock_async_response` | ✅ |
-| monitor | `get_instrument_detail` | ✅ |
-
-**读法很重要**：✅ 是**实盘打过真单**，不是有单测。30 个里带 🧪（有单测护栏）的
-只有 3 个，而且都是部分覆盖 —— `tests/test_gateway_contract.py` 那 16 项测的是
-**真出过事的地方**，不是接口清单，其中还有 2 项跟 xtquant 无关（SMTP 建连、
-凭据不进源码）。
-
-**所以接口层的现状是：验过，但没有护栏。** 谁重构一下就可能悄悄改坏，而下一次
-知道是开盘之后。
+**这一层仍然没有自动化测试** —— 上面是一次性脚本跑的，没入库。
 
 ### policy 的策略层：覆盖情况（2026-09-09 下午更新）
 
