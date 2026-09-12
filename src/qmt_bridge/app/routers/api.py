@@ -487,11 +487,27 @@ async def websocket_endpoint(websocket: WebSocket):
     """
 
     await websocket.accept()
-    subscriber = qmt_service.events.subscribe()
-    try:
+    hub = qmt_service.events
+    subscriber = hub.subscribe()
+
+    async def forward_events():
         while True:
             event = await subscriber.get()
             await websocket.send_json(event)
+
+    async def wait_for_disconnect():
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+
+    # Receiving must stay active even when there are no events, or when sending
+    # is blocked by a slow peer. Neither branch needs a polling timer.
+    tasks = [asyncio.create_task(wait_for_disconnect()), asyncio.create_task(forward_events())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
     except Exception:
@@ -500,4 +516,7 @@ async def websocket_endpoint(websocket: WebSocket):
         # 而回调线程还会一直往里投递。
         logger.info("WebSocket connection closed", exc_info=logger.isEnabledFor(logging.DEBUG))
     finally:
-        qmt_service.events.unsubscribe(subscriber)
+        hub.unsubscribe(subscriber)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

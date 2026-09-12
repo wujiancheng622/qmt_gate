@@ -227,16 +227,16 @@ def _order_to_dict(order) -> Dict:
         "stock_code": order.stock_code,
         "order_status": order.order_status,
         "order_volume": order.order_volume,
-        "price": order.price,
-        "traded_volume": order.traded_volume,
-        "strategy_name": order.strategy_name,
-        "order_remark": order.order_remark,
+        "price": getattr(order, "price", None),
+        "traded_volume": getattr(order, "traded_volume", None),
+        "strategy_name": getattr(order, "strategy_name", ""),
+        "order_remark": getattr(order, "order_remark", ""),
         # direction 在股票账户上恒为 48，判买卖请用 side，见 _side_of
-        "direction": order.direction,
+        "direction": getattr(order, "direction", None),
         "side": _side_of(order),
-        "offset_flag": order.offset_flag,
-        "order_type": order.order_type,
-        "order_time": order.order_time,
+        "offset_flag": getattr(order, "offset_flag", None),
+        "order_type": getattr(order, "order_type", None),
+        "order_time": getattr(order, "order_time", None),
     }
 
 
@@ -567,7 +567,9 @@ class QMTService(XtQuantTraderCallback):
         # 会把「今天的 515」误判成「昨天推过的 515」，重连补推时被静默跳过。
         # `_dedup_day` 记录集合当前属于哪一天，换日时整体清空。
         self._pushed_order_ids: Set[str] = set()
+        self._pushed_order_states: Dict[str, Dict] = {}
         self._pushed_trade_keys: Set[str] = set()
+        self._push_lock = threading.RLock()
         self._dedup_day: str = _today()
 
         self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
@@ -1193,16 +1195,64 @@ class QMTService(XtQuantTraderCallback):
         把今天的同号委托挡在补推之外。
         """
 
-        today = _today()
-        if today != self._dedup_day:
-            logger.info(
-                "Trading day rolled %s -> %s; clearing push dedup sets (%d orders, %d trades)",
-                self._dedup_day, today,
-                len(self._pushed_order_ids), len(self._pushed_trade_keys),
-            )
-            self._pushed_order_ids.clear()
-            self._pushed_trade_keys.clear()
-            self._dedup_day = today
+        # Older in-memory instances and isolated adapters may predate these fields.
+        if not hasattr(self, "_push_lock"):
+            self._push_lock = threading.RLock()
+        with self._push_lock:
+            if not hasattr(self, "_pushed_order_states"):
+                self._pushed_order_states = {}
+            today = _today()
+            if today != self._dedup_day:
+                logger.info(
+                    "Trading day rolled %s -> %s; clearing push dedup sets (%d orders, %d trades)",
+                    self._dedup_day, today,
+                    len(self._pushed_order_ids), len(self._pushed_trade_keys),
+                )
+                self._pushed_order_ids.clear()
+                self._pushed_order_states.clear()
+                self._pushed_trade_keys.clear()
+                self._dedup_day = today
+
+    def _publish_order(self, order, *, replay: bool = False) -> bool:
+        """Publish a complete order; replay only new snapshots, not stale states."""
+        data = _order_to_dict(order)
+        data["status"] = data["order_status"]
+        data["volume"] = data["order_volume"]
+        self._roll_dedup_day()
+        with self._push_lock:
+            order_id = data["order_id"]
+            # The ID set is retained for compatibility and day/reset bookkeeping.
+            previous = (self._pushed_order_states.get(order_id)
+                        if order_id in self._pushed_order_ids else None)
+            if replay and previous is not None:
+                if previous == data:
+                    return False
+                # A query may race a newer live callback. Never replay a working
+                # snapshot over a terminal one or reduce known executed volume.
+                if (previous["order_status"] in TERMINAL_ORDER_STATUS
+                        and data["order_status"] not in TERMINAL_ORDER_STATUS):
+                    return False
+                before_volume = previous.get("traded_volume")
+                after_volume = data.get("traded_volume")
+                if (before_volume is not None and after_volume is not None
+                        and after_volume < before_volume):
+                    return False
+            self.events.publish({"type": "ORDER_UPDATE", "timestamp": time.time(), "data": data})
+            self._pushed_order_ids.add(order_id)
+            self._pushed_order_states[order_id] = dict(data)
+            return True
+
+    def _publish_trade(self, trade, *, replay: bool = False) -> bool:
+        """Use the same full trade contract for callbacks and reconnect queries."""
+        data = _trade_to_dict(trade)
+        key = _trade_key(trade)
+        self._roll_dedup_day()
+        with self._push_lock:
+            if replay and key in self._pushed_trade_keys:
+                return False
+            self.events.publish({"type": "TRADE_REPORT", "timestamp": time.time(), "data": data})
+            self._pushed_trade_keys.add(key)
+            return True
 
     def on_stock_order(self, order):
         """订单状态更新回调。
@@ -1211,40 +1261,13 @@ class QMTService(XtQuantTraderCallback):
         再由 WebSocket 端去消费，避免回调线程和异步发送逻辑直接耦合。
         """
 
-        order_id = str(order.order_id)
-        # 记录已推送的 order_id，用于重连后去重
-        self._roll_dedup_day()
-        self._pushed_order_ids.add(order_id)
-
-        # 与 GET /orders 用同一个序列化函数。以前这里手写了一份精简字段，
-        # 于是同一笔委托在两条路径上字段名不同（事件里叫 status/volume，查询里叫
-        # order_status/order_volume），调用方得为一件事写两套映射 —— 接第一个
-        # 真实调用方（policy）时就是在这里卡住的。
-        data = _order_to_dict(order)
-        # 旧字段名保留为别名：外部已有订阅方可能在读它们，删掉就是无声地破坏。
-        data["status"] = data["order_status"]
-        data["volume"] = data["order_volume"]
-        event = {
-            "type": "ORDER_UPDATE",
-            "timestamp": time.time(),
-            "data": data,
-        }
-        self.events.publish(event)
+        # Live callbacks are never suppressed by replay deduplication.
+        self._publish_order(order)
 
     def on_stock_trade(self, trade):
         """成交回报回调。"""
 
-        trade_key = _trade_key(trade)
-        self._roll_dedup_day()
-        self._pushed_trade_keys.add(trade_key)
-
-        event = {
-            "type": "TRADE_REPORT",
-            "timestamp": time.time(),
-            # 与 GET /trades 用同一个序列化函数，字段不会分叉
-            "data": _trade_to_dict(trade),
-        }
-        self.events.publish(event)
+        self._publish_trade(trade)
 
     def on_stock_asset(self, asset):
         """资金变动回调。
@@ -1448,7 +1471,7 @@ class QMTService(XtQuantTraderCallback):
                     except Exception:
                         pass
 
-    def _sync_missed_orders(self):
+    def _sync_missed_orders(self) -> bool:
         """重连后补充查询当日委托和成交。
 
         QMT 断连期间发生的委托状态变化和成交不会通过回调补发，
@@ -1459,55 +1482,25 @@ class QMTService(XtQuantTraderCallback):
         try:
             # 断连可能跨夜，补推前先按日切一次去重集合
             self._roll_dedup_day()
-            # 查询全量委托，筛选出之前没推送过的
+            # Query both snapshots before changing replay bookkeeping. None means
+            # unavailable, not an authoritative empty order/trade history.
             orders = self.trader.query_stock_orders(self.account, False)
-            new_order_count = 0
-            for o in (orders or []):
-                order_id = str(o.order_id)
-                if order_id not in self._pushed_order_ids:
-                    new_order_count += 1
-                    # 补推的也要记账，否则下一次重连会把同一批再推一遍
-                    self._pushed_order_ids.add(order_id)
-                    event = {
-                        "type": "ORDER_UPDATE",
-                        "timestamp": time.time(),
-                        "data": {
-                            "order_id": order_id,
-                            "status": o.order_status,
-                            "stock_code": o.stock_code,
-                            "volume": o.order_volume,
-                            "strategy_name": getattr(o, "strategy_name", ""),
-                            "order_remark": getattr(o, "order_remark", "")
-                        }
-                    }
-                    self.events.publish(event)
-
-            # 查询全量成交，筛选出之前没推送过的
+            if orders is None:
+                raise RuntimeError("QMT order query unavailable during reconnect backfill")
             trades = self.trader.query_stock_trades(self.account)
-            new_trade_count = 0
-            for t in (trades or []):
-                order_id = str(t.order_id)
-                trade_key = _trade_key(t)
-                if trade_key not in self._pushed_trade_keys:
-                    new_trade_count += 1
-                    self._pushed_trade_keys.add(trade_key)
-                    event = {
-                        "type": "TRADE_REPORT",
-                        "timestamp": time.time(),
-                        "data": {
-                            "order_id": order_id,
-                            "stock_code": t.stock_code,
-                            "traded_price": t.traded_price,
-                            "traded_volume": t.traded_volume,
-                            "traded_time": _trade_timestamp(t)
-                        }
-                    }
-                    self.events.publish(event)
+            if trades is None:
+                raise RuntimeError("QMT trade query unavailable during reconnect backfill")
+            new_order_count = sum(self._publish_order(order, replay=True) for order in orders)
+            new_trade_count = sum(self._publish_trade(trade, replay=True) for trade in trades)
 
             logger.info("Synced missed data after reconnect: %d new orders, %d new trades",
                         new_order_count, new_trade_count)
+            return True
         except Exception as e:
             logger.error("Failed to sync missed orders/trades after reconnect: %s", e)
+            self.events.publish({"type": "ERROR", "timestamp": time.time(),
+                                 "data": {"message": f"Reconnect backfill incomplete: {e}"}})
+            return False
 
 
 # 全局单例实例，供整个 FastAPI 服务共享。

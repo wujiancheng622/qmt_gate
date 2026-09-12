@@ -360,3 +360,7 @@ verify_*.sh
 
 # BigQMT 桥接客户端配置（含资金账号，勿提交）
 bigqmt_signal_trader_client_config.py
+
+# Local verification evidence can contain account IDs and complete trade records.
+/docs/test-evidence/*
+!/docs/test-evidence/README.md
