@@ -39,11 +39,13 @@ server = [
     # 大 QMT 桥接层。2026-09-18 起 MiniQMT 的 xtquant 停用，服务端改经它的
     # Redis RPC 调用运行在大 QMT 内置 Python 里的桥接策略。
     #
-    # 指向自己的 fork 而不是 PyPI：这个库需要按本项目的需要打补丁，补丁提交在
-    # qmt-gate 分支上，上游更新经 `git fetch upstream` 合入。如果哪天不再需要
-    # 自有补丁，换成 "xtquant-big-convert>=0.3.24" 即可。
-    "xtquant-big-convert @ git+https://github.com/wucangfeng5-cpu/xtquant_big_convert.git@qmt-gate",
-    "redis>=5.0.0",
+    # Pin the upstream bridge by immutable commit. The qmt-gate fork currently
+    # contains no runtime-code delta; pinning the source commit keeps the QMT
+    # client and server deployment reproducible.
+    "xtquant-big-convert @ git+https://github.com/litaolemo/xtquant_big_convert.git@1a4647181b69c185b4b1a5430d37640d205e29d1",
+    # Redis 8 changes retry behavior; RPUSH-based RPC is not intrinsically
+    # idempotent, so keep the supported client range below 8.
+    "redis==5.2.1",
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
     "python-multipart>=0.0.6",

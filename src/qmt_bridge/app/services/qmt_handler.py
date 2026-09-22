@@ -21,6 +21,7 @@
 - 断线不会触发 `on_disconnected()`，靠后台心跳发现
 """
 
+import json
 import logging
 import math
 import re
@@ -28,6 +29,8 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from importlib import metadata as importlib_metadata
+from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Set
 
@@ -50,6 +53,52 @@ logger = logging.getLogger(__name__)
 xtconstant = _bridge
 
 _CN_TZ = ZoneInfo("Asia/Shanghai")
+EXPECTED_BRIDGE_VERSION = "0.3.53"
+EXPECTED_BRIDGE_SOURCE_COMMIT = "1a4647181b69c185b4b1a5430d37640d205e29d1"
+EXPECTED_BRIDGE_MANIFEST_ID = "xtquant-big-convert:0.3.53:1a4647181b69c185b4b1a5430d37640d205e29d1"
+DEPLOYMENT_MANIFEST_NAME = "deployment_manifest.json"
+
+
+def _client_bridge_version() -> str:
+    """Return the version of the bridge code that is actually imported.
+
+    Prefer the module's version stamp over distribution metadata.  qmt_gate is
+    deliberately editable during development, and a stale ``.dist-info`` can
+    otherwise report 0.3.24 while Python is executing a candidate checkout.
+    The metadata fallback keeps this useful for older bridge packages that did
+    not expose ``__version__``.
+    """
+
+    try:
+        import bigqmt_signal_trader as bridge_package
+    except Exception:
+        bridge_package = None
+    value = str(getattr(bridge_package, "__version__", "") or "").strip()
+    if value:
+        return value
+    try:
+        return str(importlib_metadata.version("xtquant-big-convert"))
+    except importlib_metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _client_redis_version() -> str:
+    """Return the external redis-py version without importing QMT's copy."""
+
+    try:
+        import redis
+
+        return str(getattr(redis, "__version__", "") or "unknown")
+    except Exception:
+        return "unknown"
+
+
+def _redis_version_allowed(version: str) -> bool:
+    try:
+        major = int(str(version).split(".", 1)[0])
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return 5 <= major < 8
 
 
 def _today() -> str:
@@ -550,6 +599,20 @@ class QMTService(XtQuantTraderCallback):
         # 没有订阅者时事件直接丢弃，不再无人消费地堆积。
         self.events = EventHub()
         self.connected = False  # 当前是否已完成 QMT 连接
+        # A live ping only proves that some bridge answers.  Trading is allowed
+        # only after the client and QMT-side bridge identity matches.
+        self.client_bridge_version = _client_bridge_version()
+        self.client_bridge_source_commit = EXPECTED_BRIDGE_SOURCE_COMMIT
+        self.client_manifest_id = EXPECTED_BRIDGE_MANIFEST_ID
+        self.client_redis_version = _client_redis_version()
+        self.server_bridge_version = None
+        self.server_bridge_source_commit = None
+        self.server_manifest_id = None
+        self.server_package_dir = None
+        self.server_rpc_revision = None
+        self.bridge_version_match = False
+        self.write_ready = False
+        self.write_block_reason = "bridge not connected"
         # 最近一次 ping 成功的时间。`connected` 由心跳维护，最长可能落后一个心跳
         # 周期，所以把时间戳一并暴露给 /health，让调用方自己判断新鲜度。
         self.last_ping_at: float = 0.0
@@ -597,20 +660,142 @@ class QMTService(XtQuantTraderCallback):
             self.last_ping_at = time.time()
         return alive
 
+    def _refresh_deployment_info(self, trader=None):
+        """Read and record the QMT-side bridge deployment stamp.
+
+        Connectivity and deployment identity are intentionally separate.  A
+        mismatched deployment may still be useful for read-only diagnosis, but
+        it must not be allowed to submit or cancel orders.  Older upstream
+        servers do not report a source SHA, so the same-host QMT package
+        manifest is used as a second identity source.
+        """
+
+        trader = trader or self.trader
+        self.server_bridge_version = None
+        self.server_bridge_source_commit = None
+        self.server_manifest_id = None
+        self.server_package_dir = None
+        self.server_rpc_revision = None
+        self.bridge_version_match = False
+        try:
+            info = trader.client.call("get_deployment_info") or {}
+        except Exception as exc:
+            logger.error("Could not read QMT bridge deployment info: %s", exc)
+            self._update_write_ready()
+            return {}
+
+        server_version = str(info.get("version") or "").strip()
+        self.server_bridge_version = server_version or None
+        self.server_package_dir = str(info.get("package_dir") or "").strip() or None
+        self.server_bridge_source_commit = str(info.get("source_commit") or "").strip() or None
+        self.server_manifest_id = str(info.get("manifest_id") or "").strip() or None
+        self.server_rpc_revision = str(info.get("rpc_revision") or "").strip() or None
+
+        # v0.3.53's upstream deployment endpoint reports the package path but
+        # not a source SHA.  The deployment step writes a small manifest next
+        # to that package; read it when the client and server share this host.
+        if self.server_package_dir and (
+            not self.server_bridge_source_commit or not self.server_manifest_id
+        ):
+            try:
+                manifest_path = Path(self.server_package_dir) / DEPLOYMENT_MANIFEST_NAME
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                self.server_bridge_source_commit = (
+                    str(manifest.get("source_commit") or "").strip() or None
+                )
+                self.server_manifest_id = (
+                    str(manifest.get("manifest_id") or "").strip() or None
+                )
+            except (OSError, ValueError, TypeError) as exc:
+                logger.error("Could not read QMT bridge deployment manifest: %s", exc)
+
+        self.bridge_version_match = bool(
+            server_version == EXPECTED_BRIDGE_VERSION
+            and self.client_bridge_version == EXPECTED_BRIDGE_VERSION
+            and self.server_bridge_source_commit == self.client_bridge_source_commit
+            and self.server_manifest_id == self.client_manifest_id
+        )
+        if self.bridge_version_match:
+            logger.info(
+                "QMT bridge identity matches: client=%s server=%s source_commit=%s manifest=%s rpc_revision=%s",
+                self.client_bridge_version,
+                self.server_bridge_version,
+                self.server_bridge_source_commit,
+                self.server_manifest_id,
+                self.server_rpc_revision or "unknown",
+            )
+        else:
+            logger.error(
+                "QMT bridge identity mismatch: client=%s server=%s client_commit=%s server_commit=%s "
+                "client_manifest=%s server_manifest=%s rpc_revision=%s",
+                self.client_bridge_version,
+                self.server_bridge_version or "unknown",
+                self.client_bridge_source_commit,
+                self.server_bridge_source_commit or "unknown",
+                self.client_manifest_id,
+                self.server_manifest_id or "unknown",
+                self.server_rpc_revision or "unknown",
+            )
+        self._update_write_ready()
+        return info
+
+    def _update_write_ready(self) -> bool:
+        reasons = []
+        if not getattr(self, "connected", False):
+            reasons.append("bridge not connected")
+        if not getattr(self, "bridge_version_match", False):
+            reasons.append("client/server bridge identity mismatch")
+        redis_version = getattr(self, "client_redis_version", "unknown")
+        if not _redis_version_allowed(redis_version):
+            reasons.append(f"unsupported external redis-py version={redis_version}")
+        if not bool(getattr(settings, "TRADING_ENABLED", False)):
+            reasons.append("TRADING_ENABLED=False")
+        self.write_ready = not reasons
+        self.write_block_reason = "; ".join(reasons)
+        return self.write_ready
+
+    def _assert_write_ready(self) -> None:
+        """Fail closed for every order/cancel operation."""
+
+        if getattr(self, "write_ready", False):
+            return
+        raise RuntimeError(
+            "QMT bridge write path is not ready: "
+            f"{getattr(self, 'write_block_reason', 'unknown reason')}"
+        )
+
+    # Backward-compatible internal name used by the first candidate tests.
+    def _assert_bridge_version_match(self) -> None:
+        self._assert_write_ready()
+
     def start(self):
         """启动 QMT 服务并尝试建立连接。"""
 
         logger.info("Starting QMT Service (account=%s)", _mask_account(self.account_id))
         _warn_if_no_client_config()
-        self.trader.register_callback(self)
-        self.trader.start()
-        self.trader.connect()
-        # 订阅账户，后续订单/成交回调才会经 Redis 事件流推回来。
-        self.trader.subscribe(self.account)
+        try:
+            self.trader.register_callback(self)
+            self.trader.start()
+            self.trader.connect()
+            # 订阅账户，后续订单/成交回调才会经 Redis 事件流推回来。
+            self.trader.subscribe(self.account)
 
-        # 用 ping 而不是 connect() 的返回值来判定连通。
-        self.connected = self.ping()
+            # 用 ping 而不是 connect() 的返回值来判定连通。
+            self.connected = self.ping()
+        except Exception as exc:
+            # Newer bridge versions can surface connect() failures directly.
+            # Keep HTTP alive and let the normal reconnect loop recover instead
+            # of letting FastAPI lifespan return with no reconnect worker.
+            logger.error("Initial QMT bridge connection failed: %s", exc)
+            self.connected = False
+            self._update_write_ready()
+            try:
+                self.trader.stop()
+            except Exception:
+                logger.debug("Failed to stop partially-started QMT trader", exc_info=True)
+
         if self.connected:
+            self._refresh_deployment_info()
             logger.info("QMT bridge connected")
         else:
             logger.error("QMT bridge did not answer ping; starting reconnect loop")
@@ -694,6 +879,8 @@ class QMTService(XtQuantTraderCallback):
                 # 心跳周期都刷一条同样的日志。
                 logger.error("QMT bridge heartbeat lost; marking disconnected")
                 self.connected = False
+                self.bridge_version_match = False
+                self._update_write_ready()
                 self.events.publish(
                     {
                         "type": "ERROR",
@@ -711,6 +898,8 @@ class QMTService(XtQuantTraderCallback):
         self._stop_reconnect()
         self.trader.stop()
         self.connected = False
+        self.bridge_version_match = False
+        self._update_write_ready()
 
     def submit_order(self, order: OrderRequest) -> int:
         """提交订单到 QMT。
@@ -720,6 +909,7 @@ class QMTService(XtQuantTraderCallback):
 
         if not self.connected:
             raise RuntimeError("QMT not connected")
+        self._assert_bridge_version_match()
 
         # 指定价格走限价；price=0 表示使用交易所对手方最优价。
         # 不使用裸数字，避免把 LATEST_PRICE(5) 误当成对手方最优价。
@@ -764,7 +954,14 @@ class QMTService(XtQuantTraderCallback):
 
         # 注意：query_stock_position(account, code) 只返回单只股票持仓，
         # query_stock_positions(account) 才返回全部持仓列表。
-        positions = self.trader.query_stock_positions(self.account)
+        try:
+            positions = self.trader.query_stock_positions(self.account)
+        except ValueError as exc:
+            # 0.3.40+ deliberately raises when a required POSITION field is
+            # missing.  That is a server-data integrity failure, not a client
+            # parameter error; normalize it to the unavailable family so the
+            # router returns HTTP 503 rather than HTTP 422.
+            raise RuntimeError(f"QMT position data unavailable: {exc}") from exc
         if positions is None:
             raise RuntimeError("QMT position query unavailable")
         if not positions:
@@ -998,6 +1195,7 @@ class QMTService(XtQuantTraderCallback):
         sys_id = str(order_id).strip()
         if not sys_id:
             raise ValueError("order_id must not be empty")
+        self._assert_bridge_version_match()
         return self.trader.cancel_order_stock(self.account, sys_id)
 
     def query_orders(self, cancelable_only: bool = False):
@@ -1359,6 +1557,8 @@ class QMTService(XtQuantTraderCallback):
 
         logger.warning("QMT Disconnected, starting auto-reconnect...")
         self.connected = False
+        self.bridge_version_match = False
+        self._update_write_ready()
         self.events.publish({"type": "ERROR", "data": {"message": "Disconnected, reconnecting..."}})
         self._start_reconnect()
 
@@ -1427,6 +1627,9 @@ class QMTService(XtQuantTraderCallback):
 
                 if alive:
                     new_trader.subscribe(self.account)
+                    # Keep the version gate synchronized with the trader that
+                    # is about to be adopted, not the failed old connection.
+                    self._refresh_deployment_info(new_trader)
                     # 替换旧 trader
                     try:
                         self.trader.stop()
@@ -1434,6 +1637,7 @@ class QMTService(XtQuantTraderCallback):
                         pass
                     self.trader = new_trader
                     self.connected = True
+                    self._update_write_ready()
                     logger.info("QMT reconnected successfully after %d attempts.", attempt)
 
                     # 通知 WebSocket 客户端已恢复

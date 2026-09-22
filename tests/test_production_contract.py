@@ -32,6 +32,8 @@ class FakeTrader:
 def make_service(*, connected: bool = True) -> QMTService:
     service = object.__new__(QMTService)
     service.connected = connected
+    service.write_ready = connected
+    service.write_block_reason = "" if connected else "QMT not connected"
     service.account = object()
     service.trader = FakeTrader()
     return service

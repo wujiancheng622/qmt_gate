@@ -110,6 +110,18 @@ async def health():
         "connected": qmt_service.connected,
         "last_ping_at": last_ping or None,
         "stale_seconds": round(time.time() - last_ping, 3) if last_ping else None,
+        "client_bridge_version": getattr(qmt_service, "client_bridge_version", None),
+        "client_bridge_source_commit": getattr(qmt_service, "client_bridge_source_commit", None),
+        "client_manifest_id": getattr(qmt_service, "client_manifest_id", None),
+        "client_redis_version": getattr(qmt_service, "client_redis_version", None),
+        "server_bridge_version": getattr(qmt_service, "server_bridge_version", None),
+        "server_bridge_source_commit": getattr(qmt_service, "server_bridge_source_commit", None),
+        "server_manifest_id": getattr(qmt_service, "server_manifest_id", None),
+        "server_package_dir": getattr(qmt_service, "server_package_dir", None),
+        "server_rpc_revision": getattr(qmt_service, "server_rpc_revision", None),
+        "bridge_version_match": getattr(qmt_service, "bridge_version_match", False),
+        "write_ready": getattr(qmt_service, "write_ready", False),
+        "write_block_reason": getattr(qmt_service, "write_block_reason", "unknown"),
     }
 
 

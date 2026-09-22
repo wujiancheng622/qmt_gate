@@ -191,6 +191,7 @@ def test_a_non_numeric_order_id_is_passed_through_to_the_counter():
 
     service = object.__new__(QMTService)
     service.connected = True
+    service.write_ready = True
     service.account = object()
     passed = []
 
