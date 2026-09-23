@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from qmt_bridge.app.routers import api
 from qmt_bridge.app.services import qmt_handler
@@ -94,6 +95,29 @@ def test_sdk_rejects_malformed_position_success(payload):
     client._request_json_with_retry = malformed
     with pytest.raises(RuntimeError, match="malformed positions response"):
         asyncio.run(client.get_positions())
+
+
+@pytest.mark.parametrize("error", [
+    RedisConnectionError("Connection closed by server"),
+    RuntimeError("redis rpc timeout"),
+])
+def test_transport_failure_is_503_and_marks_bridge_disconnected(monkeypatch, error):
+    disconnects = []
+    service = SimpleNamespace(
+        connected=True,
+        on_disconnected=lambda: disconnects.append(True),
+    )
+    monkeypatch.setattr(api, "qmt_service", service)
+
+    def unavailable():
+        raise error
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(api._call_api(unavailable))
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "QMT transport unavailable"
+    assert disconnects == [True]
 
 
 def test_version_mismatch_fails_closed_for_order_and_cancel():

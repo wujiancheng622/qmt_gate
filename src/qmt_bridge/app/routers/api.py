@@ -20,6 +20,8 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from ..core.config import settings
 from ..schemas.models import OrderRequest, OrderResponse
@@ -94,8 +96,18 @@ async def _call_api(fn, *args, **kwargs):
         raise
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="API request timeout")
+    except (RedisConnectionError, RedisTimeoutError, ConnectionError, TimeoutError) as e:
+        logger.warning("QMT transport unavailable: %s", e)
+        if qmt_service.connected:
+            qmt_service.on_disconnected()
+        raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
     except RuntimeError as e:
         msg = str(e)
+        if "redis rpc timeout" in msg.lower():
+            logger.warning("QMT RPC unavailable: %s", e)
+            if qmt_service.connected:
+                qmt_service.on_disconnected()
+            raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
         if "not connected" in msg.lower() or "unavailable" in msg.lower():
             raise HTTPException(status_code=503, detail=msg)
         logger.exception("RuntimeError in QMT call")
