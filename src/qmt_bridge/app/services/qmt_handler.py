@@ -964,20 +964,38 @@ class QMTService(XtQuantTraderCallback):
             raise RuntimeError(f"QMT position data unavailable: {exc}") from exc
         if positions is None:
             raise RuntimeError("QMT position query unavailable")
-        if not positions:
-            return []
+        if not isinstance(positions, (list, tuple)):
+            raise RuntimeError("QMT position data unavailable: response is not a list")
 
-        return [
-            {
-                "account_id": getattr(p, "account_id", self.account_id),
-                "stock_code": p.stock_code,
-                "volume": p.volume,
-                "can_use_volume": p.can_use_volume,
-                "open_price": p.open_price,
-                "market_value": p.market_value
-            }
-            for p in positions
-        ]
+        result = []
+        seen_codes = set()
+        try:
+            for p in positions:
+                code = str(p.stock_code or "").strip().upper()
+                quantity = int(p.volume)
+                sellable = int(p.can_use_volume)
+                open_price = float(p.open_price)
+                market_value = float(p.market_value)
+                if not code or code in seen_codes:
+                    raise ValueError("missing or duplicate stock_code")
+                if (quantity < 0 or sellable < 0 or sellable > quantity
+                        or float(p.volume) != quantity
+                        or float(p.can_use_volume) != sellable):
+                    raise ValueError("invalid position quantities")
+                if not math.isfinite(open_price) or not math.isfinite(market_value):
+                    raise ValueError("non-finite position price or value")
+                seen_codes.add(code)
+                result.append({
+                    "account_id": getattr(p, "account_id", self.account_id),
+                    "stock_code": code,
+                    "volume": quantity,
+                    "can_use_volume": sellable,
+                    "open_price": open_price,
+                    "market_value": market_value,
+                })
+        except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError(f"QMT position data unavailable: {exc}") from exc
+        return result
 
     def get_market_data(self, stock_code: str, count: int = 10, start_time: str = None, end_time: str = None, download: bool = False, period: str = "1d", dividend_type: str = "front", fill_data: bool = True):
         """获取单只证券行情，并整理为 JSON 友好的 bars 结构。

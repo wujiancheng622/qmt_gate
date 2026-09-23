@@ -85,6 +85,45 @@ def test_position_contract_error_is_503_not_422():
     assert "position data unavailable" in exc_info.value.detail
 
 
+@pytest.mark.parametrize("assets", [
+    SimpleNamespace(cash=100.0, market_value=200.0),
+    SimpleNamespace(cash=float("nan"), market_value=200.0, total_asset=300.0),
+])
+def test_missing_or_nonfinite_assets_are_503(monkeypatch, assets):
+    monkeypatch.setattr(api.qmt_service, "get_assets", lambda: assets)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(api.get_assets())
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize("positions", [
+    [SimpleNamespace(stock_code="510300.SH", volume=100,
+                     can_use_volume=0, open_price=4.6)],
+    [SimpleNamespace(stock_code="510300.SH", volume="bad",
+                     can_use_volume=0, open_price=4.6, market_value=460.0)],
+    [SimpleNamespace(stock_code="510300.SH", volume=100,
+                     can_use_volume=0, open_price=4.6, market_value=460.0)] * 2,
+])
+def test_malformed_or_conflicting_position_rows_are_503(positions):
+    service = _bare_service()
+    service.trader = SimpleNamespace(query_stock_positions=lambda _account: positions)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(api._call_api(service.get_positions))
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize("positions", [
+    [],
+    [SimpleNamespace(stock_code="510300.SH", volume=0,
+                     can_use_volume=0, open_price=0.0, market_value=0.0)],
+])
+def test_explicit_empty_or_complete_zero_position_is_valid(positions):
+    service = _bare_service()
+    service.trader = SimpleNamespace(query_stock_positions=lambda _account: positions)
+    result = asyncio.run(api._call_api(service.get_positions))
+    assert len(result) == len(positions)
+
+
 @pytest.mark.parametrize("payload", [None, {}, {"positions": None}, {"positions": {}}])
 def test_sdk_rejects_malformed_position_success(payload):
     client = QMTClient(QMTClientConfig())

@@ -15,6 +15,7 @@
 import asyncio
 import contextlib
 import logging
+import math
 from datetime import datetime
 from typing import Optional
 
@@ -161,9 +162,14 @@ async def get_assets():
     if assets is None:
         raise HTTPException(status_code=503, detail="QMT asset query unavailable")
 
-    cash = float(getattr(assets, "cash", 0.0) or 0.0)
-    market_value = float(getattr(assets, "market_value", 0.0) or 0.0)
-    total_asset = float(getattr(assets, "total_asset", cash + market_value) or (cash + market_value))
+    try:
+        cash = float(assets.cash)
+        market_value = float(assets.market_value)
+        total_asset = float(assets.total_asset)
+        if not all(math.isfinite(value) for value in (cash, market_value, total_asset)):
+            raise ValueError("non-finite account asset")
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=503, detail="QMT asset data unavailable") from exc
     return {"cash": cash, "market_value": market_value, "total_asset": total_asset}
 
 @router.get("/positions")
