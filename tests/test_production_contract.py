@@ -155,6 +155,62 @@ def test_sdk_calendar_and_order_remark_contract(monkeypatch: pytest.MonkeyPatch)
     assert calls[1][2]["json"]["order_remark"] == "strategy:20260729:signal"
 
 
+def test_remaining_sdk_write_and_download_wrappers(monkeypatch: pytest.MonkeyPatch):
+    """Pin public SDK request mappings without sending any order to the broker."""
+
+    client = QMTClient(QMTClientConfig())
+    calls: list[tuple[str, str, dict]] = []
+
+    async def fake_request(method: str, path: str, **kwargs):
+        calls.append((method, path, kwargs))
+        if path == "/data/download":
+            return 200, {"status": "download_initiated", "stock_code": "510300.SH"}
+        if method == "DELETE":
+            return 200, {"status": "cancelled", "order_status": 54}
+        return 200, {"order_id": "42"}
+
+    monkeypatch.setattr(client, "_request_json_with_retry", fake_request)
+
+    request = OrderRequest(
+        stock_code="510300.SH",
+        volume=100,
+        price=4.6,
+        strategy_id="sdk-contract-test",
+        order_remark="SDK_CONTRACT_TEST",
+        direction=Direction.BUY,
+    )
+    submitted = asyncio.run(client.submit_order(request))
+    cancelled = asyncio.run(client.cancel_order("xt1090521403"))
+    sold = asyncio.run(client.sell(
+        "510300.SH", 100, price=4.6, strategy_id="sdk-contract-test",
+        order_remark="SDK_CONTRACT_SELL",
+    ))
+    downloaded = asyncio.run(client.download_history_data(
+        "510300.SH", "1d", "20260918", "20260922",
+    ))
+    client.running = True
+    client.stop()
+
+    assert submitted.order_id == "42"
+    assert cancelled["status"] == "cancelled"
+    assert sold.order_id == "42"
+    assert downloaded["status"] == "download_initiated"
+    assert calls[0][0:2] == ("POST", "/orders")
+    assert calls[0][2]["json"] == request.model_dump(mode="json")
+    assert calls[1][0:2] == ("DELETE", "/orders/xt1090521403")
+    assert calls[2][0:2] == ("POST", "/orders")
+    assert calls[2][2]["json"]["direction"] == int(Direction.SELL)
+    assert calls[2][2]["json"]["order_remark"] == "SDK_CONTRACT_SELL"
+    assert calls[3][0:2] == ("POST", "/data/download")
+    assert calls[3][2]["params"] == {
+        "stock_code": "510300.SH",
+        "period": "1d",
+        "start_time": "20260918",
+        "end_time": "20260922",
+    }
+    assert client.running is False
+
+
 def test_sdk_does_not_retry_order_post(monkeypatch: pytest.MonkeyPatch):
     calls = 0
 

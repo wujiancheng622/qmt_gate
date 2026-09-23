@@ -686,6 +686,124 @@ def test_a_cancel_failure_whose_probe_also_fails_admits_it(monkeypatch):
     assert "could not be read" in str(excinfo.value.detail)
 
 
+@pytest.mark.parametrize("status", [53, 54])
+def test_cancel_rpc_error_on_an_already_cancelled_order_is_resolved_from_state(monkeypatch, status):
+    """A failed/repeated cancel RPC must not hide an already-confirmed cancellation."""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    def cancel_raises(_order_id):
+        raise RuntimeError("counter refuses a terminal order")
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", cancel_raises)
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: _order_at(status))
+
+    result = asyncio.run(api.cancel_order("1409"))
+
+    assert result["status"] == "cancelled"
+    assert result["order_id"] == "1409"
+    assert result["result_code"] is None  # no successful cancel return was received
+    assert result["order_status"] == status
+    assert result["confirmed"] is True
+
+
+@pytest.mark.parametrize("status,still_working", [
+    (48, True), (49, True), (50, True), (51, True), (52, True), (55, True),
+    (56, False), (57, False),
+])
+def test_cancel_rpc_error_reports_the_authoritative_non_cancelled_state(monkeypatch, status, still_working):
+    """A cancel error plus a successful order query must never claim the order vanished."""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    def cancel_raises(_order_id):
+        raise RuntimeError("counter cancel call failed")
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", cancel_raises)
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: _order_at(status))
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("1409"))
+
+    assert excinfo.value.status_code == 409
+    assert excinfo.value.detail["order_status"] == status
+    assert excinfo.value.detail["still_working"] is still_working
+    assert excinfo.value.detail["cancel_error"] == "Internal server error"
+
+
+@pytest.mark.parametrize("order_after", [RuntimeError("QMT not connected")])
+def test_cancel_rpc_error_without_an_authoritative_order_keeps_the_original_error(monkeypatch, order_after):
+    """A failed state read must not be turned into a confirmed cancellation or a false 404."""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    def cancel_raises(_order_id):
+        raise RuntimeError("counter cancel call failed")
+
+    def query_order(_order_id):
+        if isinstance(order_after, Exception):
+            raise order_after
+        return order_after
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", cancel_raises)
+    monkeypatch.setattr(api.qmt_service, "query_order", query_order)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("1409"))
+
+    assert excinfo.value.status_code == 500
+    assert excinfo.value.detail == "Internal server error"
+
+
+def test_cancel_rpc_error_for_a_confirmed_missing_order_returns_404(monkeypatch):
+    """A successfully completed lookup that finds no such order is a 404."""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    def cancel_raises(_order_id):
+        raise RuntimeError("counter refuses an unknown order")
+
+    monkeypatch.setattr(api.qmt_service, "cancel_order", cancel_raises)
+    monkeypatch.setattr(api.qmt_service, "query_order", lambda oid: None)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(api.cancel_order("999999999"))
+
+    assert excinfo.value.status_code == 404
+    assert "999999999" in str(excinfo.value.detail)
+    assert "not found" in str(excinfo.value.detail)
+
+
+def test_expected_write_gate_refusal_is_logged_as_warning(monkeypatch, caplog):
+    """A configured write lock is expected safety behavior, not an ERROR fault."""
+
+    import asyncio
+
+    from qmt_bridge.app.routers import api
+
+    monkeypatch.setattr(api.qmt_service, "connected", True)
+
+    def blocked_write():
+        raise RuntimeError("QMT bridge write path is not ready: TRADING_ENABLED=False")
+
+    with caplog.at_level("WARNING", logger="qmt_bridge.app.routers.api"):
+        with pytest.raises(HTTPException) as excinfo:
+            asyncio.run(api._call_api(blocked_write))
+
+    assert excinfo.value.status_code == 500
+    assert "TRADING_ENABLED=False" in excinfo.value.detail
+    assert any(record.levelname == "WARNING" for record in caplog.records)
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
+
+
 def test_query_order_and_query_orders_return_the_same_shape():
     """两个接口共用 _order_to_dict，字段不能分叉。"""
 

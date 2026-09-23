@@ -248,11 +248,10 @@ def test_a_server_that_closes_immediately_does_not_spin():
     attempts = []
 
     class ImmediatelyClosingWS:
-        def __aiter__(self):
-            return self
+        async def receive(self, timeout=None):
+            from aiohttp import WSMsgType
 
-        async def __anext__(self):
-            raise StopAsyncIteration          # 连上就没有消息，直接结束
+            return type("ClosedMessage", (), {"type": WSMsgType.CLOSED})()
 
     class FakeSession:
         def __init__(self, *a, **k):
@@ -290,6 +289,105 @@ def test_a_server_that_closes_immediately_does_not_spin():
     assert len(attempts) == 3
     # 三次尝试之间必须有退避；无退避的话这里会是接近 0 的瞬时值。
     assert elapsed >= 0.05 * 2, "重连没有退避，elapsed=%.4fs" % elapsed
+
+
+def test_stop_releases_an_idle_sdk_websocket_listener():
+    """An idle SDK listener must exit promptly after stop() without needing an event."""
+
+    from unittest.mock import patch
+
+    client = QMTClient(QMTClientConfig())
+
+    async def scenario():
+        receive_started = asyncio.Event()
+
+        class IdleWS:
+            async def receive(self, timeout=None):
+                receive_started.set()
+                await asyncio.sleep(timeout or 1.0)
+                raise TimeoutError
+
+        class FakeSession:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def ws_connect(self, *args, **kwargs):
+                class Context:
+                    async def __aenter__(self):
+                        return IdleWS()
+
+                    async def __aexit__(self, *args):
+                        return False
+
+                return Context()
+
+        with patch("qmt_bridge.sdk.aiohttp.ClientSession", FakeSession):
+            task = asyncio.create_task(client.listen_events())
+            await asyncio.wait_for(receive_started.wait(), timeout=1.0)
+            client.stop()
+            await asyncio.wait_for(task, timeout=1.5)
+
+    run(scenario())
+    assert client.running is False
+
+
+def test_python310_asyncio_timeout_keeps_idle_websocket_connected():
+    """Python 3.10's asyncio timeout must not tear down the event stream."""
+
+    from unittest.mock import patch
+
+    client = QMTClient(QMTClientConfig())
+
+    async def scenario():
+        class LegacyAsyncioTimeout(Exception):
+            pass
+
+        class IdleWS:
+            async def receive(self, timeout=None):
+                await asyncio.sleep(timeout or 1.0)
+                raise LegacyAsyncioTimeout()
+
+        class FakeSession:
+            connections = 0
+
+            def __init__(self, *args, **kwargs):
+                type(self).connections += 1
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def ws_connect(self, *args, **kwargs):
+                class Context:
+                    async def __aenter__(self):
+                        return IdleWS()
+
+                    async def __aexit__(self, *args):
+                        return False
+
+                return Context()
+
+        # Simulate Python 3.10, where asyncio.TimeoutError is a distinct class
+        # from the built-in TimeoutError used by newer Python versions.
+        with patch("qmt_bridge.sdk.aiohttp.ClientSession", FakeSession), patch(
+            "qmt_bridge.sdk.asyncio.TimeoutError", LegacyAsyncioTimeout
+        ):
+            task = asyncio.create_task(client.listen_events())
+            await asyncio.sleep(2.2)
+            connection_count = FakeSession.connections
+            client.stop()
+            await asyncio.wait_for(task, timeout=1.5)
+        return connection_count
+
+    assert run(scenario()) == 1
 
 
 # ------------------------------------------------- 事件与查询的字段一致性

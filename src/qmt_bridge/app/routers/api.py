@@ -116,6 +116,12 @@ async def _call_api(fn, *args, **kwargs):
             if qmt_service.connected:
                 qmt_service.on_disconnected()
             raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
+        if "write path is not ready" in msg.lower():
+            # This is an intentional fail-closed gate, not an unexpected
+            # server fault. Keep the 5xx signal for the cancel route's
+            # authoritative state probe, but avoid an ERROR traceback.
+            logger.warning("QMT write operation blocked by readiness gate: %s", msg)
+            raise HTTPException(status_code=500, detail=msg) from e
         if "not connected" in msg.lower() or "unavailable" in msg.lower():
             raise HTTPException(status_code=503, detail=msg)
         logger.exception("RuntimeError in QMT call")
@@ -332,7 +338,61 @@ async def cancel_order(order_id: str):
     撤单指令收下了、委托还活着，结果就还没定，必须再查一次。
     """
 
-    res = await _call_api(qmt_service.cancel_order, order_id)
+    try:
+        res = await _call_api(qmt_service.cancel_order, order_id)
+    except HTTPException as cancel_error:
+        # A timed-out or failed cancel RPC may still have reached the counter.
+        # Resolve the order from its authoritative current state before telling
+        # callers that the operation failed; this also makes repeating DELETE
+        # against an already-cancelled order idempotent when the counter raises.
+        if cancel_error.status_code < 500:
+            raise
+        try:
+            probe = await _call_api(qmt_service.query_order, order_id)
+        except HTTPException:
+            # Keep the original cancel failure; the nested exception is only
+            # from our attempt to determine the order's final state.
+            raise cancel_error  # noqa: TRY201
+        if probe is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Order {order_id} not found",
+            ) from cancel_error
+
+        probe_status = probe["order_status"]
+        if probe_status in CANCELLED_ORDER_STATUS:
+            return {
+                "status": "cancelled",
+                "order_id": str(order_id),
+                "result_code": None,
+                "order_status": probe_status,
+                "confirmed": True,
+                "order": probe,
+            }
+
+        if probe_status in TERMINAL_ORDER_STATUS:
+            still_working = False
+            message = f"Order {order_id} is already terminal and was not cancelled"
+        elif probe_status in WORKING_ORDER_STATUS or probe_status in CANCELLING_ORDER_STATUS:
+            still_working = True
+            message = (
+                f"Cancel of order {order_id} could not be confirmed while it is still working; "
+                "do not re-place it"
+            )
+        else:
+            raise cancel_error  # noqa: TRY201
+
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": message,
+                "order_id": str(order_id),
+                "order_status": probe_status,
+                "still_working": still_working,
+                "order": probe,
+                "cancel_error": cancel_error.detail,
+            },
+        )
     if res is None or res < 0:
         # 底层回 -1 有三种完全不同的原因，原来一律报成
         # "not found or cannot be cancelled"，把最危险的那种混了进去：

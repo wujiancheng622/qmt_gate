@@ -481,12 +481,31 @@ class QMTClient:
                 async with aiohttp.ClientSession(timeout=ws_timeout) as session:
                     async with session.ws_connect(self.ws_url, heartbeat=30) as ws:
                         logger.info("WebSocket Connected")
-                        async for msg in ws:
+                        # Bound idle reads so stop() is observed even when no
+                        # events arrive. An unbounded async-for waited forever
+                        # inside receive(), leaving the listener alive after
+                        # its owner had requested shutdown.
+                        while self.running:
+                            try:
+                                msg = await ws.receive(timeout=1.0)
+                            # Python 3.10's asyncio.TimeoutError is not the
+                            # built-in TimeoutError. aiohttp raises the former
+                            # for receive(timeout=...), so catch both to keep
+                            # older Policy runtimes from reconnecting on every
+                            # idle read.
+                            except (asyncio.TimeoutError, TimeoutError):
+                                continue
                             if msg.type == aiohttp.WSMsgType.TEXT:
                                 data = json.loads(msg.data)
                                 await self._handle_event(data)
                             elif msg.type == aiohttp.WSMsgType.ERROR:
                                 logger.warning("WebSocket error message received")
+                                break
+                            elif msg.type in (
+                                aiohttp.WSMsgType.CLOSE,
+                                aiohttp.WSMsgType.CLOSED,
+                                aiohttp.WSMsgType.CLOSING,
+                            ):
                                 break
                     logger.info("WebSocket connection closed")
                 # 正常关闭也要退避。原来只有 except 分支 sleep，而「连上了、服务端
