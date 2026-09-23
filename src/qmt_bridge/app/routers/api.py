@@ -20,8 +20,15 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
+
+try:
+    # The policy SDK test harness imports this route module without installing
+    # the server-only Redis dependency.  The deployed qmt_gate always has it.
+    from redis.exceptions import ConnectionError as RedisConnectionError
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+except ModuleNotFoundError:
+    RedisConnectionError = ConnectionError
+    RedisTimeoutError = TimeoutError
 
 from ..core.config import settings
 from ..schemas.models import OrderRequest, OrderResponse
