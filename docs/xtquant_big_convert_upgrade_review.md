@@ -1,13 +1,13 @@
 # xtquant_big_convert 升级背景与当前状态
 
+> 状态说明（2026-09-23）：下方第三方预审材料为执行前历史记录，不再作为当前运行状态或操作禁令。0.3.53 已部署并运行；当前放行和现场结果以 [`docs/test-evidence/xtquant-0.3.53-upgrade/APPROVAL.md`](./test-evidence/xtquant-0.3.53-upgrade/APPROVAL.md) 为准。源码所有权已对齐到用户 fork：`bigqmt-bridge` / `main` 指向固定 SHA `1a4647181b69c185b4b1a5430d37640d205e29d1`，旧 `qmt-gate` 分支保存在 `qmt-gate-legacy-0.3.24`；qmt_gate 客户端依赖也固定到该 fork SHA。QMT 端部署树仍是同一 SHA，无需因仓库 URL 变更重新覆盖。
+
 ## 文档用途
 
 本文档用于交给第三方模型审计升级可行性和实施方案。第三方模型只做分析、风险识别和
 验收方案设计，不应执行合并、安装、覆盖文件、重启服务或下单。
 
-当前实施进度（2026-09-22）：候选 0.3.53 已完成双端部署和只读验证，client/server 完整
-SHA 与 manifest 一致；`TRADING_ENABLED=False`、policy 停止、看门狗禁用，尚未进入模拟交易
-或跨日放行阶段。
+原始实施进度（2026-09-22）：候选 0.3.53 完成双端部署和只读验证，client/server 完整 SHA 与 manifest 一致。其后的模拟交易、Policy 运行、事件监听修复和收盘复核均见当前放行记录。
 
 ## 当前系统拓扑
 

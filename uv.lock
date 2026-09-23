@@ -1837,7 +1837,7 @@ requires-dist = [
     { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.23.0" },
     { name = "websockets", marker = "extra == 'server'", specifier = ">=11.0" },
-    { name = "xtquant-big-convert", marker = "extra == 'server'", git = "https://github.com/litaolemo/xtquant_big_convert.git?rev=1a4647181b69c185b4b1a5430d37640d205e29d1" },
+    { name = "xtquant-big-convert", marker = "extra == 'server'", git = "https://github.com/wucangfeng5-cpu/xtquant_big_convert.git?rev=1a4647181b69c185b4b1a5430d37640d205e29d1" },
 ]
 provides-extras = ["server", "dev"]
 
@@ -2274,7 +2274,7 @@ wheels = [
 [[package]]
 name = "xtquant-big-convert"
 version = "0.3.53"
-source = { git = "https://github.com/litaolemo/xtquant_big_convert.git?rev=1a4647181b69c185b4b1a5430d37640d205e29d1#1a4647181b69c185b4b1a5430d37640d205e29d1" }
+source = { git = "https://github.com/wucangfeng5-cpu/xtquant_big_convert.git?rev=1a4647181b69c185b4b1a5430d37640d205e29d1#1a4647181b69c185b4b1a5430d37640d205e29d1" }
 dependencies = [
     { name = "pyzmq" },
 ]

@@ -1,10 +1,10 @@
 # xtquant_big_convert 0.3.53 升级落地方案
 
-> 文档状态：待实施（NO-GO）  
+> 文档状态：已执行（2026-09-23）；历史方案，仅作实施范围与验收门槛参考，当前运行结论见 [`APPROVAL.md`](./test-evidence/xtquant-0.3.53-upgrade/APPROVAL.md)  
 > 编写日期：2026-09-22（Asia/Shanghai）  
 > 目标版本：`xtquant-big-convert v0.3.53`  
 > 目标提交：`1a4647181b69c185b4b1a5430d37640d205e29d1`  
-> 当前基线：client/server 均为 `0.3.24`，交易和看门狗处于暂停状态  
+> 计划编写时的基线：client/server 均为 `0.3.24`；执行后的状态请以放行记录为准  
 > 关联评审：[升级背景与当前状态](./xtquant_big_convert_upgrade_review.md)
 
 ## 1. 文档目的和执行边界
@@ -788,4 +788,3 @@ Rollback package:
 
 只要存在未关闭的P0、未运行的关键交易/跨日测试或无法解释的账本差异，最终决定必须为
 `NO-GO`。
-
