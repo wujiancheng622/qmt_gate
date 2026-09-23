@@ -175,7 +175,9 @@ class QMTClient:
         status, data = await self._request_json_with_retry("GET", "/positions")
         if status != 200:
             raise RuntimeError(f"get_positions failed: {data}")
-        return [Position(**p) for p in (data or {}).get("positions", [])]
+        if not isinstance(data, dict) or not isinstance(data.get("positions"), list):
+            raise RuntimeError("get_positions failed: malformed positions response")
+        return [Position(**p) for p in data["positions"]]
 
     async def submit_order(self, order: OrderRequest) -> OrderResponse:
         """提交订单。"""

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from qmt_bridge.app.routers import api
 from qmt_bridge.app.services import qmt_handler
 from qmt_bridge.app.services.qmt_handler import QMTService
+from qmt_bridge.sdk import QMTClient, QMTClientConfig
 
 
 def _bare_service(*, connected: bool = True) -> QMTService:
@@ -81,6 +82,18 @@ def test_position_contract_error_is_503_not_422():
 
     assert exc_info.value.status_code == 503
     assert "position data unavailable" in exc_info.value.detail
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"positions": None}, {"positions": {}}])
+def test_sdk_rejects_malformed_position_success(payload):
+    client = QMTClient(QMTClientConfig())
+
+    async def malformed(*_args, **_kwargs):
+        return 200, payload
+
+    client._request_json_with_retry = malformed
+    with pytest.raises(RuntimeError, match="malformed positions response"):
+        asyncio.run(client.get_positions())
 
 
 def test_version_mismatch_fails_closed_for_order_and_cancel():
