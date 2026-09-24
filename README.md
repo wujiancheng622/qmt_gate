@@ -31,6 +31,19 @@ uv sync
 curl http://127.0.0.1:8001/health
 ```
 
+### Windows 开机自启与看门狗
+
+首次在目标电脑执行一次：
+
+```bat
+install_qmt_gate_service.bat
+```
+
+它会注册 `QmtGateSupervisor` 与 `QmtRedisWarmup` 计划任务：开机、用户登录和每 5 分钟都会触发；
+看门狗单实例运行，发现 HTTP 健康接口不可用或服务进程退出后会重启 qmt_gate。
+若底层大 QMT 桥暂时断连，服务保留运行并报告 `connected=false`，看门狗不会盲目重启。
+`QmtRedisWarmup` 会唤醒 `Ubuntu-24.04` 并确认其中的 `redis-server` 已运行。
+
 ### 客户端 SDK（任何平台）
 
 

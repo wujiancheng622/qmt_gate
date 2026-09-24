@@ -58,6 +58,7 @@ cache/
 # Logs
 *.log
 logs/
+runtime/
 
 # Raw data files (EXCLUDE THESE FROM REPOSITORY)
 # raw/ directory is removed
