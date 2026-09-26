@@ -53,7 +53,7 @@ switch ($Command.ToLower()) {
 
     "stop" {
         Write-Host "Stopping QMT Bridge service..." -ForegroundColor Yellow
-        $conns = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue
+        $conns = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
         if ($conns) {
             $pids = $conns.OwningProcess | Sort-Object -Unique
             foreach ($procId in $pids) {

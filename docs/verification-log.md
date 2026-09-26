@@ -1,5 +1,24 @@
 # 迁移验证记录
 
+### 09-26 大QMT桥断连与监控API离线复核
+
+当天上午的Policy告警主要是桥端不可达后的重复轮询症状，不是多笔交易错误：qmt_gate日志显示
+08:31:14（上海时间）心跳丢失，后续反复出现 `redis rpc timeout: ping`；最后一次桥端正常
+ping见大QMT日志 `bigqmt-pid18616.log` 的08:30:14记录。`XtItClient.exe`于08:30:16以
+`"reboot"`参数启动。qmt_gate在10:05:08经第160次尝试恢复，版本/提交核验通过，并同步到
+0条新增委托、0条新增成交。Redis本身仍可用；超时是Redis RPC未收到大QMT桥响应，不等同于
+Redis服务不可达。
+
+代码中的重连循环每轮先等5秒，再调用最长30秒的RPC ping；连续160次等待/超时自然会延长
+恢复时间。10:04:57新建的桥端日志文件为空，时间上紧邻恢复，但不能据此证明QMT策略未自启、
+卡死或退出；由于08:30—10:04缺少桥端日志，无法进一步确认究竟是终端重启后策略启动延迟，
+还是桥运行时挂起。现有证据支持“桥端一段时间没有响应”，不支持归因到qmt_gate版本不匹配。
+
+Policy监控前端另有独立故障：页面5173仍返回，监控API 8765当时没有监听，故出现API offline、
+symbols/runtime-status加载失败。`policy/start_backend.bat`为前台命令，没有Windows持久任务。
+Policy仓库现由`QmtPolicyMonitorSupervisor`任务托管监控API与前端；该监控任务不控制交易引擎
+或下单权限。恢复及受控API重启验证记于`D:\src\policy\HANDOFF.md`。
+
 ### 09-11 15:20 上游归因与更新核查
 
 已fetch `https://github.com/litaolemo/xtquant_big_convert`，未merge、安装、重启或修改运行代码。
