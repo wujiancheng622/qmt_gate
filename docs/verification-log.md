@@ -1,5 +1,20 @@
 # 迁移验证记录
 
+### 10-07 21:41 Policy 重连维护时段与 supervisor 状态修复
+
+用户要求每天北京时间 08:30—09:10 不再尝试 Policy 重连。复用已有维护时段配置，从原 08:00—09:00 改为 **08:30（含）—09:10（不含）**，统一按上海时间判断。覆盖初次连接、自动重连、退避跨入维护窗口、健康 HTTP 内部重试和 WebSocket 内部重连；启动对账、策略对账及行情轮询也等待窗口结束。已有健康 WebSocket 不被强制断开。qmt_gate SDK 的连接判断回调为新增可选参数，未设置时保留原行为；这是 Policy 客户端的等待规则，不代表修复了大 QMT 桥本身的启动延迟。
+
+supervisor 旧 `fatal` 已查到具体原因：只读查询 `error_logs` 得到 10-05 17:18:23 的 `service.policy_supervisor` 原始错误“文件 supervisor.log 正由另一进程使用，因此该进程无法访问此文件”。当前实际 supervisor PID24744 从 10-04 起一直运行，但旧状态文件记录的是另一 PID52528。周期任务的备用实例在写“已有实例运行”的日志时遇到文件占用，进入未检查 mutex 所有权的外层 catch，把自己的错误写成全局 `fatal`；主实例只在状态变化时写 state，故正常运行时没有覆盖这条旧记录。
+
+已修复：日志追加失败不再使 supervisor 致命退出；只有 mutex 所有者能写全局失败状态和数据库 FATAL；正常实例每 15 秒刷新 running 状态；JSON 使用 UTF-8，保留中文异常原因。加载期间另观察到旧进程清理按命令行文字匹配到了诊断 shell，已限制为实际 cmd/python 运行器，并补充排除诊断 shell 的测试。
+
+- **离线验证：** Policy 相关检查 **110 项通过**，含时间边界/UTC 到上海转换、初次连接延后、退避跨窗口、禁止维护时段轮询、私有 mutex + 日志独占锁和备用实例异常隔离；qmt_gate SDK/事件流/订单请求合同 **99 项通过**，包含 HTTP 重试与 WebSocket 重连暂停。测试使用模拟连接及临时目录，未触达真实报单。
+- **加载与运行核对：** 21:39:50 最终 Policy 工作 PID68372，supervisor PID39140、managed launcher PID26260；启动日志明确显示 `08:30-09:10 (Asia/Shanghai)`。21:41 主线程、strategy loop、gateway worker 心跳正常，15 只订阅、队列 0；state/heartbeat 都为 running 且按周期刷新。实际再触发一次正常周期任务，备用实例退出码 0，主 supervisor/managed PID 均未变，状态保持 running。
+- **账户核对：** 15 个交易开关仍为真；13 个柜台持仓与 Policy 数量相符，配置外持仓、reconciliation hold、pending 和可撤委托均为 0。启动对账返回 0 张当日委托/0 条成交；旧生命周期事件的保护性忽略仍保留，未修改账本或快照数据。用户截图确认的资产三项仍与终端一致。
+- **恢复备份：** `D:\src\policy\data\pre-maintenance-restart-20261007-213717.sqlite3`，使用 SQLite backup 读取包含 WAL 的一致视图。只重新加载了 Policy 引擎和 supervisor，qmt_gate 服务、大 QMT 终端和监控进程未重启。
+
+**限制：** 08:30/09:10 分支由隔离时钟验证；尚未经历下一次真实早间窗口，不能把当前夜间健康检查写成明早现场恢复已通过。未提交或撤销真实委托。
+
 ### 09-26 大QMT桥断连与监控API离线复核
 
 当天上午的Policy告警主要是桥端不可达后的重复轮询症状，不是多笔交易错误：qmt_gate日志显示

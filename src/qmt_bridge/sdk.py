@@ -100,7 +100,7 @@ class QMTClient:
             path_or_url = "/" + path_or_url
         return f"{self.base_url}{path_or_url}"
 
-    async def _request_json_with_retry(self, method: str, path_or_url: str, **kwargs) -> tuple[int, Any]:
+    async def _request_json_with_retry(self, method: str, path_or_url: str, *, request_allowed: Optional[Callable[[], bool]] = None, **kwargs) -> tuple[int, Any]:
         """执行带重试的 HTTP 请求。
 
         设计要点：
@@ -120,6 +120,8 @@ class QMTClient:
         attempts = 1 if is_order_post else self.max_retries
 
         for attempt in range(attempts):
+            if request_allowed is not None and not request_allowed():
+                raise RuntimeError("Request deferred during maintenance")
             try:
                 async with aiohttp.ClientSession(timeout=self.timeout) as session:
                     async with session.request(method, url, **kwargs) as resp:
@@ -147,16 +149,18 @@ class QMTClient:
 
         raise last_error or RuntimeError("Request failed after retries")
 
-    async def get_health(self) -> Dict:
+    async def get_health(self, *, request_allowed: Optional[Callable[[], bool]] = None) -> Dict:
         """获取 QMT Bridge 健康状态。
 
         `/health` 位于根路径而不是 `/api/v1` 前缀下，
         因此需要构造独立于 base_url 的完整 URL。
+
+        request_allowed is optional and checked before each retry attempt.
         """
 
         # base_url = "http://host:port/api/v1"，去掉 "/api/v1" 得到根地址
         root = self.base_url.rsplit("/api/v1", 1)[0]
-        status, data = await self._request_json_with_retry("GET", f"{root}/health")
+        status, data = await self._request_json_with_retry("GET", f"{root}/health", request_allowed=request_allowed)
         if status != 200:
             raise RuntimeError(f"get_health failed: {data}")
         return data
@@ -463,11 +467,13 @@ class QMTClient:
             raise RuntimeError(f"Sell order failed: {data}")
         return OrderResponse(**data)
 
-    async def listen_events(self):
+    async def listen_events(self, *, reconnect_allowed: Optional[Callable[[], bool]] = None):
         """监听 WebSocket 事件流。
 
         这是一个长连接方法，通常要放在单独任务中运行。
         一旦收到事件，会转交给用户注册的回调函数处理。
+
+        reconnect_allowed can defer new connections while keeping an existing stream alive.
         """
 
         self.running = True
@@ -477,6 +483,9 @@ class QMTClient:
         ws_timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
 
         while self.running:
+            if reconnect_allowed is not None and not reconnect_allowed():
+                await asyncio.sleep(1.0)
+                continue
             try:
                 async with aiohttp.ClientSession(timeout=ws_timeout) as session:
                     async with session.ws_connect(self.ws_url, heartbeat=30) as ws:
