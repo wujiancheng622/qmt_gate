@@ -1,5 +1,163 @@
 # 迁移验证记录
 
+<a id="sale-fee-reserve-fix-20261012"></a>
+
+## 2026-10-12 19:39：修复股票回款全额冻结与ETF旧错误显示
+
+用户明确要求修复两项。根因是有成交Policy SELL在核实完整费税前无条件停于STOCK_SELL_TAX_UNVERIFIED，并将整个成交本金排除可用；缺乏后续确认来源时造成永久冻结。**修复的是本金复用阻断；并未把尚未核实的完整费税冒充已结算。** 官方Deal字段仅说明“手续费”，不足以证明所有券商/模拟配置都包含完整税费：[迅投数据结构](https://dict.thinktrader.net/innerApi/data_structure.html)。本轮没有根据费率或账户总额差额猜算归属费用。
+
+- 未终态、UNKNOWN、部分成交还在工作中的卖单仍隔离全部卖出款。
+- 子委托集合、终态、成交和持仓已对齐的SELL_SETTLEMENT_PENDING释放本金、保留该委托已持久化费用预算；账户新增reserved_sale_fees，reserved_cash含此预算，BUY准入使用同一预算计算。缺失预算或已报费用超过预算时保留全部款；迟到费用超预算阻断已准备新单派发。
+- 完成卖出执行后可再买同一证券，尚在工作的旧单仍阻断。只有执行全部完成且柜台无任何外部工作单时才能刷新全局购买力，费用仅待结不再永久阻断；原乐观观察token仍保留，不能用陈旧快照补钱。
+- 完整费用由可信来源确认后，原settle只扣一次、释放费用预留；本轮没有新增允许策略客户端任填费用解冻的接口，也没有改变实际成本/成交。**完整股票費税确认仍是待完成能力，费用上限不是实收费用；持续卖出会累积较小费用预留，但不再冻结整笔本金。**
+- ETF在正常认证查询后清除当前last_error，归零序列化失败次数，将旧错误移至last_recovered_error；认证只读意图查询同步last_submission.status。启动时即使盘外也可以用health＋中心intents/intent GET核验，无原生持仓/资金或refresh，不因时钟等待误清故障；请求身份及每日已完成标记保留。
+
+验证：gate两组108＋92=**200项通过**，Policy真实SDK/ASGI消费者**6项通过**，基础Ruff、机械静态检查、diff检查通过。新增手算/并发/重启/迟到超费预算/终态显示与SDK路径检查；现有4个全额冻结合同期望按新的费用预留语义更新，未把工作单或UNKNOWN现金保护改成放行。初轮1个旧预期失败；另一次测试插入位置错误导致收集失败已纠正，均属修复过程，最终0失败/0错误。
+
+已仅暂停并重载模拟网关、Policy和ETF，QMT终端及监控未停止；停机前无柜台在途，SQLite一致备份和原Git源码在忽略目录data/sale_fee_fix_20261012。19:39和19:42核对：**Policy可用496895.35→582958.29元，释放86062.94元，费用预留199.06元；账面现金583157.35不变。** ETF现金499559.87、持仓100不变，WAITING_SESSION正常、失败次数0、最近意图DONE。柜台仍4张终态委托、6笔成交，Policy成交124；中心经济/回放行逐行不变，15只Policy快照9个成本/数量/预算字段不变；实际Policy资产事件已读取582958.29。无新增报撤单。重载引起19:38的3条旧生命周期提醒为已知重复分类问题，未隐藏邮件。T+1跟进已保留并更新新的资金口径。
+
+原始测试XML在data/shared_implementation_20261012/sale-fee-{targeted,ledger-regression,policy-consumer}.xml，运行结果在data/sale_fee_fix_20261012/live-after.json；账号环境/原始数据库不提交。
+
+### 其余未关闭问题及消息队列来源
+
+旧5项spec_review为原规则文本与现实现不同：首仓多笔成交probe用首筆还是加权价；跨日是否重新判断昨日强平；日跌7%制动是否限制网格补仓；买单在途是否允许/如何执行紧急卖出；14:50撤单是否不受五分钟等待约束。现行为分别保留首筆锚点、强平状态可延续、制动未覆盖全部网格、在途门禁可先阻挡紧急卖、可能先等五分钟；见Policy tests/test_strategy_lifecycle.py的5个spec_review。**不能仅因与旧文档不同就自动改投资规则，也不能说这些风控差异影响小；须对照用户批准基线核定。** 本轮没有重跑无关旧规则集合或静默改其阈值。
+
+队列是Policy GatewayWorker→MainEngine策略消费的data_queue，传TICK、EVENT(成交/订单/资产)、ACK及重连结果，非柜台排队撮合。`XtGateway._refresh_shared_intents`在30秒健康检查及每分钟行情/历史查询路径补查后，会将当日已提交的5条成交＋3条订单全部再次入队；没有只转发增量的分支。19:42认证events GET确认该批量确为8条，阈值为5，因此消费后剩6条就可以触发告警。MainEngine按持久身份去重，重复回放没有产生新增成交/仓位。已定位可重复的批量生产来源，但没有逐消息等待时长数据，不能把全部提醒的耗时归因或保证为零延迟。后续如优化必须保留丢ACK/重连/费用晚到等恢复，不直接丢重复事件或删除历史；本轮不顺手修改Policy适配器。
+
+上午10余分钟跨服务延迟根因仍待证据；旧生命周期洞重复提醒、600660停止标的历史500/券商200差异、真实T+1/轮动/自然部成及正式R5验收均保留原限制。
+
+### 本次差异自审边界
+
+审计模式：DIFF；识别模块：execution、live；规则来源：核心层 QSA-01..72（视频衍生，冻结）+ 扩展层 QSA-EXT-01..52（独立复核）。审计者参与本次编码与测试，不称独立盲审。模块映射：scoped SDK→协调器终态核对→中心费用预算/准入→Policy available cash；ETF仅改变状态显示，信号pick/action/每日次数不改。费用预算自送单持久化至终态释放本金、完整费用仍待证；本次无策略搜索/绩效对比或研究数据复用，不能当作收益验证。方法为手算4200账面/30预算/4170可用、直接失败路径、并发及真实只读恢复，未新增发布/哈希平台。
+
+强制规则：QSA-08, QSA-09, QSA-10, QSA-11, QSA-14, QSA-15, QSA-16, QSA-17, QSA-18, QSA-35, QSA-36, QSA-37, QSA-40, QSA-60, QSA-61, QSA-62, QSA-63, QSA-64, QSA-65, QSA-66, QSA-67, QSA-68, QSA-69, QSA-70, QSA-71, QSA-72。
+扩展规则：QSA-EXT-11, QSA-EXT-12, QSA-EXT-13, QSA-EXT-16, QSA-EXT-17, QSA-EXT-22, QSA-EXT-24, QSA-EXT-25, QSA-EXT-26, QSA-EXT-37, QSA-EXT-38, QSA-EXT-41, QSA-EXT-47, QSA-EXT-48。
+
+| 规则 | 状态 | 证据 | 范围/限制 |
+|---|---|---|---|
+| QSA-08 | NOT APPLICABLE | shared_account.py; shared_execution.py; 本节模块映射 | 本次未改研究回测/财报/借券收益模型 |
+| QSA-09 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-10 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-11 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-14 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-15 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-16 | NOT APPLICABLE | shared_account.py; shared_execution.py; 本节模块映射 | 本次未改研究回测/财报/借券收益模型 |
+| QSA-17 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-18 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-35 | NOT APPLICABLE | shared_account.py; shared_execution.py; 本节模块映射 | 本次未改研究回测/财报/借券收益模型 |
+| QSA-36 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-37 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-40 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-60 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-61 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-62 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-63 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-64 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-65 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-66 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-67 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-68 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-69 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-70 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-71 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-72 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-11 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-12 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-13 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-16 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-17 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-22 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-24 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-25 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-26 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-37 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-38 | PASS | tests/test_shared_sale_fee_reserve.py; tests/test_shared_etf_service.py; sale-fee-targeted.xml; 本节 | 仅费用预留、身份/资金隔离与恢复；不宣称真实资金验收 |
+| QSA-EXT-41 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-47 | UNCERTAIN | 本节限制; data/sale_fee_fix_20261012/live-after.json; tests/test_strategy_lifecycle.py (Policy) | 非盲审；完整费税/延迟分布/盘内跨日和完整策略验证未补造 |
+| QSA-EXT-48 | NOT APPLICABLE | shared_account.py; shared_execution.py; 本节模块映射 | 本次未改研究回测/财报/借券收益模型 |
+
+**自审结论：CONDITIONAL PASS。** 本金复用阻断与ETF当前错误残留已修复并现场加载；费用可信来源、真实延迟/部成、10-13 T+1轮动、旧规则核对及真实资金/R5仍未通过验收，参见上述UNCERTAIN行。
+
+<a id="alert-audit-20261012"></a>
+
+### 17:32后追查补充：上午故障范围及费用等待的实际边界
+
+进一步读取监控看门狗、Redis检查任务、Windows WMI/资源耗尽/性能及QMT原生日志。监控10:24:43记“Restarting unhealthy managed API”，10:34:31才记新进程启动；gate10:23:10记准备重启，10:34:22才进入等待启动。Redis任务10:20:30之后直到10:35:27才再记成功。监控前端10:34:35恢复后还在10:36:34短暂失败，10:36:53恢复。`/health`本身只读缓存、不直接ping柜台；Vite首页与共享账本无业务依赖。上述组合更支持Windows本机执行/服务管理广泛延迟，而非仅QMT柜台断开，但**未定位具体阻塞函数或肇事进程，也没有当时CPU/内存/磁盘连续指标，不能定为资源耗尽、taskkill卡死或共享代码无关**。WMI仍有同期提供程序启动记录，未找到该时间窗资源耗尽、休眠或重启事件；不能说整机完全停止。TaskScheduler Operational未取得可用同期记录。QMT Python日志当前进程文件为0字节、终端相关日志停在09:25，缺乏10:23桥侧执行证据；这限制根因结案，不代表桥当时必然停止。
+
+股票回款的限制需要明确：002738.SZ SELL2200×39.21=86262元，四笔回报`commission_raw`合计61.24602元，**不是没有任何手续费数字，而是未确认该字段包含完整卖出税费**。协调器对有成交的Policy SELL明确返回`STOCK_SELL_TAX_UNVERIFIED`，不调用settle；当前路由没有完整股票费税确认/解冻入口。因此等待下一交易日本身没有自动解除这86262元不可用的保证。账面现金583157.35−未结销售款86262=可用496895.35，限制在共享虚拟账本，不能解释为券商把资金冻结或股票尚未卖成。这是测试阶段的明确未完成项，持续卖出会累计降低策略购买力，正式R5/真实资金验收前应核实原生费用语义并接通可靠结算，不能按固定费率猜算后释放。
+
+旧生命周期告警可自动改进，但用户本轮认为影响小可先保留：洞25/27/1562每次启动恢复重试，然后保护性拒绝，旧数据本身不会随时间消失；本轮不删历史、不标成已应用、不改规则。ETF`WAITING_SESSION`无需修，旧`last_error`/序列化`consecutive_failures=7`是成功循环未清理的展示残留；实际局部变量failures在正常盘内查询后归零，`pending=[]`且首笔中心intent DONE。展示可以后续小改，不能仅因盘外心跳成功就清掉此前未核实故障，或清理请求身份导致重发。
+
+## 2026-10-12 邮件与前端告警逐项归因（17:11—17:15只读核对）
+
+本轮只读检查数据库、现行源码、网关/Policy/监控看门狗、原生持仓/委托/成交及Windows事件，不改程序、不重启、不报撤单、不清告警。原始查询保存于本机忽略目录 `data/alert_audit_20261012.json`。这里核对的是邮件触发源，未登录手机收件箱；源码 `core/log_db.py:log_error` 每条 WARNING/ERROR 会尝试发邮件，发送失败会静默吞掉，不能以数据库条数冒充已送达封数。用户曾明确要求频繁提醒，本轮未加邮件节流。
+
+**结论：当前交易链路已恢复；30条error_logs是25条WARNING＋5条ERROR，不是30个独立交易事故。存在已知重复告警、一次未定根因的上午连接故障及持续偶发队列阈值提醒，不能把“服务恢复”写成“所有问题根治”。截图1000 entries是页面查询上限，不是今天1000次新告警。**
+
+| 事件族 | 条数/时间 | 原因与今天修改的关系 | 当前状态及影响 |
+|---|---|---|---|
+| 早间桥不可达/连接丢失 | 2；08:30:51—52 | gate原始日志同期有Redis ping timeout和heartbeat lost，正处已配置08:30—09:10维护窗口；既有WebSocket错误仍会出告警，维护规则只暂停客户端重连/查询，不强制关闭已健康连接。这是已有行为，不足以认定共享成交修复引入 | Policy系统事件09:10:03重连；开盘前恢复，未查到上午新增Policy委托 |
+| 旧生命周期成交过滤 | 12；09:47、14:10、14:24、15:38四组，每组3只 | 已知10-08问题。三个旧trade ID仍被保留在unapplied洞，启动恢复每次重新尝试，边界正确拒绝；今天为加载接入/修复而重启使次数增多，未新造过滤规则 | 不影响有效成交；每次重启仍可能再提醒，尚未修分类。绝不能移除生命周期保护或直接当成已应用成交 |
+| 重载时健康探测拒连 | 1；09:49:54 | gate09:49:44进程正常退出，09:49:57启动、09:49:58桥连接；与早盘为修440元原生float尾差而重载相符 | 短暂读/新单不可用，09:53:56及09:55:06观察健康；未重发ETF订单1219 |
+| 共享视图不满足交易条件 | 1；09:50:22 | `_validate_shared_view`把禁交易、阻断、未验证等条件用同一文案报出；早盘修复临时关闭经济新单开关符合此链路。该秒没有独立完整视图，不能单靠这条文案认定出现账本损坏或断言某一字段值 | 已恢复；当前blocked=0/trading_enabled=1。防护期间停止使用不可用视图，可能延迟评估/送单 |
+| 上午超时及断线重连 | 14；10:23:23一条＋10:34:32—50十三条 | 10:23:10 gate看门狗报告健康失败并准备重启；监控API10:23:03、前端10:23:38也失败，10:34恢复。Policy系统事件断开10:24:15→重连10:35:01。不是下午14点施工重载；但此前早盘共享已启用，不能仅凭时间排除与当时部署有关。没有足够证据区分资源拥堵、进程停滞、RPC/看门狗阻塞。Windows该窗口未检出休眠/重启事件 | 连接已恢复，根因未定；受影响窗口约10余分钟不能可靠获取行情/持仓，可能漏过策略机会。期间无今日Policy新决策/新成交记录，不等于证明没有被错过的信号 |
+
+生命周期逐只复核：002236旧行25、trade ID1010000032353573是09-09卖5800，早于09-23 14:47现生命周期；002415旧行27、ID1010000032353592是09-09卖700，早于09-23 14:30；588000旧行1562、ID50044134是09-22 14:21买20000，早于现生命周期/导入边界。当前快照仍各保留这些洞，故重复提醒；最新数量分别3500/1600/0，reconciliation_hold均false。10-08已记录前两只重建及588000导入含仓，不应再次应用旧记录。
+
+### error_logs 30条逐项核对
+
+| ID | 北京时间 | 级别 | 告警 | 归因/状态 |
+|---|---|---|---|---|
+| 14320 | 08:30:51 | ERROR | qmt_gate service error: QMT bridge unreachable, reconnecting... | 维护窗桥断连；09:10:03恢复 |
+| 14321 | 08:30:52 | WARNING | Connection lost detected. | 维护窗桥断连；09:10:03恢复 |
+| 14322 | 09:47:15 | WARNING | Ignored event outside the active lifecycle for 002236.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14323 | 09:47:16 | WARNING | Ignored event outside the active lifecycle for 002415.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14324 | 09:47:17 | WARNING | Ignored event outside the active lifecycle for 588000.SH | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14325 | 09:49:54 | WARNING | qmt_gate health check failed (1/2), retrying | 早盘网关重载；09:49:58桥连接恢复 |
+| 14326 | 09:50:22 | WARNING | Failed to poll market data: Shared strategy ledger is blocked, disabled or unverified | 共享视图防护；当前正常，原瞬间具体失败字段未留存 |
+| 14327 | 10:23:23 | WARNING | qmt_gate health check failed (1/2), retrying: TimeoutError() | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14328 | 10:34:32 | WARNING | Fetch 1m data failed:  | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14329 | 10:34:33 | ERROR | qmt_gate health check failed 2 times in a row: TimeoutError() | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14330 | 10:34:34 | WARNING | Connection lost detected. | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14331 | 10:34:35 | WARNING | Fetch 1d data failed:  | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14332 | 10:34:36 | WARNING | Failed to poll market data: Broker positions unavailable: gateway disconnected | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14333 | 10:34:37 | ERROR | Error during reconnection: TimeoutError() | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14334 | 10:34:38 | WARNING | Fetch 1m data failed:  | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14335 | 10:34:39 | ERROR | Error during reconnection: TimeoutError() | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14336 | 10:34:40 | WARNING | Fetch 1d data failed: Cannot connect to host 127.0.0.1:8001 ssl:default [远程计算机拒绝网络连接。] | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14337 | 10:34:41 | WARNING | Failed to poll market data: Broker positions unavailable: gateway disconnected | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14338 | 10:34:41 | ERROR | Error during reconnection | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14339 | 10:34:42 | WARNING | Fetch 1m data failed: Cannot connect to host 127.0.0.1:8001 ssl:default [远程计算机拒绝网络连接。] | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14340 | 10:34:50 | WARNING | Failed to poll market data: Broker positions unavailable: gateway disconnected | 上午超时/断线同一故障链；10:35:01恢复，根因待定 |
+| 14341 | 14:10:29 | WARNING | Ignored event outside the active lifecycle for 002236.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14342 | 14:10:30 | WARNING | Ignored event outside the active lifecycle for 002415.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14343 | 14:10:31 | WARNING | Ignored event outside the active lifecycle for 588000.SH | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14344 | 14:24:44 | WARNING | Ignored event outside the active lifecycle for 002236.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14345 | 14:24:45 | WARNING | Ignored event outside the active lifecycle for 002415.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14346 | 14:24:46 | WARNING | Ignored event outside the active lifecycle for 588000.SH | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14347 | 15:38:14 | WARNING | Ignored event outside the active lifecycle for 002236.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14348 | 15:38:15 | WARNING | Ignored event outside the active lifecycle for 002415.SZ | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+| 14349 | 15:38:16 | WARNING | Ignored event outside the active lifecycle for 588000.SH | 旧生命周期过滤；正确排除，但重启重复提醒未修 |
+
+### 系统事件及当前经济影响
+
+system_events另有18条：断开/恢复各2条，queue_backlog_warn14条（14:10:29、14:24:44、15:17:25、15:18:56、15:22:29、15:38:14、15:42:47、15:43:18、15:47:21、16:03:03、16:11:09、16:44:36、16:48:09、16:54:44）。三次启动峰值16/16/28，其余均6，阈值5。现代码仅在超过阈值且此前未提醒时记录，下降到≤5会解除提醒锁，因此反复size6是重复越阈值，不能解释为同一队列卡死整个下午。当前资产和策略快照继续写入，未见新增未知送单/待应用成交或对账hold；但偶发消息处理延迟仍需关注，尚无当前队列长度与每条等待时长接口，本轮不宣称实测队列恒为0。`log_system_event`只写库，没有上述error邮件发送调用，这14条不应直接加进告警邮件封数。
+
+17:11后现场：gate health connected=true/write_ready=true，Policy及监控健康，执行pending=0；模拟柜台四张订单1219/3407/4359/4361全是终态（56/56/54/56），无在途。六笔柜台成交与中心/Policy相符：ETF一笔，Policy自然卖四笔、测试买一笔，Policy库总数124，无本轮已知重复应用或串账。共享子仓与柜台已分配数量相符；600660.SH旧Policy快照500、券商200仍为既有差异，该配置is_trading=0、200股属于UNASSIGNED，不能宣称所有历史快照都相等。
+
+Policy accounting现金583157.35中包含86262元卖出本金；因完整佣金税费尚未核实，available为496895.35。SELL_SETTLEMENT_PENDING是已成交、执行已结束而资金结算待核实，不能误判为券商委托仍挂着。这是已知安全限制，降低可用购买力，未假定卖出回款立即可用。ETF现金499559.87、100股510300，收盘WAITING_SESSION正常；JSON保留last_error/consecutive_failures及last_submission UNKNOWN是历史字段，不代表此刻还有未知在途，实际pending空且该intent DONE。本轮没有改这些展示字段。
+
+### 后续处置优先级（本轮未编码）
+
+1. 优先调查上午跨服务10余分钟健康故障的起止和触发原因。下一次保留每个服务健康耗时、RPC错误与资源现场的最小证据，避免在原因未知时单纯加大超时；单凭健康目前正常不能结案。
+2. 持续观察size6的反复队列提醒，区分正常批量到达与持续处理迟延；跨日撮合/恢复时应同时关注成交消费延迟。本轮没有发现丢单，但缺少逐消息等待时长证据。
+3. 旧回放洞分类与ETF陈旧错误字段是已知告警/展示问题，可低优先级处理。若修旧回放，必须单独记录被生命周期明确排除的事实、保留原始成交并能在边界变化时重新判断，不能删除历史或无条件标成已应用；不关闭用户要求的邮件通知。
+4. 股票全费税/86262元回款和下一交易日T+1/轮动是既有待验收项，仍保留；未接正式R5。当前调查未改变账户/策略/交易保护。
+
+### 2026-10-12 17:45 收盘跟进只读复核
+
+模拟终端与8880656477身份确认，网关connected/write_ready、Policy/监控健康；柜台仍4张终态委托、6笔成交、工作单0，Policy成交表124、执行pending0、无恢复hold。002236仍3500/可卖3300，ETF510300仍100/可卖0；现金Policy可用496895.35、ETF499559.87，股票86262待全费税仍保留。ETF WAITING_SESSION正常；旧错误字段不判为新故障。最新error_logs仍15:38:16，17:31:43另一次size6队列提醒属于前述已知阈值越界；资产持续更新至17:44:41，没有据此重启或调整策略。未盘外报撤单。原始结果在忽略目录data/shared_implementation_20261012/close_followup_1745.json；首次临时查询误用/pending得到404已纠正/intents，属于观察工具路径错误。T+1、轮动与SELL零成撤销仍待10-13交易窗口，未停止跟进。
+
 <a id="shared-account-afterhours-20261012"></a>
 
 ## 2026-10-12 盘外：补齐恢复故障验证并修复回放读取完整性

@@ -345,17 +345,38 @@ class SharedAccountLedger:
 
     @staticmethod
     def _unsettled_sale_proceeds(db: sqlite3.Connection, strategy: str) -> int:
-        """Credited sold value is equity, but not yet spendable buying power.
+        """Nonterminal sold value is equity, but not yet spendable buying power.
 
         A partially filled/cancel-pending/UNKNOWN SELL still needs brokerage
-        finality and expenses. Never let it finance the other securities.
+        finality. Terminal sales instead retain their separate fee budget.
         """
         return db.execute(
             "SELECT COALESCE(SUM(f.amount_cents),0) FROM fills f "
             "JOIN intents i ON i.intent_id=f.intent_id "
-            "WHERE i.strategy_id=? AND i.side='SELL' AND i.state!='DONE'",
+            "WHERE i.strategy_id=? AND i.side='SELL' AND i.state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",
             (strategy,),
         ).fetchone()[0]
+
+    @staticmethod
+    def _sale_fee_reserve(db: sqlite3.Connection, strategy: str) -> int:
+        """Terminal sales retain a fee budget, rather than all sold principal.
+
+        No fee is booked or declared final here. A missing/invalid budget or
+        fees already above it retains all proceeds until reconciliation.
+        This also works for existing terminal sales without a DB migration.
+        """
+        reserved = 0
+        for intent in db.execute(
+                "SELECT intent_id,fee_cap_cents FROM intents WHERE strategy_id=? "
+                "AND side='SELL' AND state='SELL_SETTLEMENT_PENDING'", (strategy,)):
+            rows = db.execute("SELECT amount_cents,commission_raw FROM fills WHERE intent_id=?",
+                              (intent['intent_id'],)).fetchall()
+            gross = sum(row['amount_cents'] for row in rows)
+            fee = sum((Decimal(row['commission_raw'] or '0') for row in rows), Decimal(0))
+            cap = intent['fee_cap_cents']
+            reserved += (max(gross, rounded_broker_fee_cents(fee))
+                         if cap <= 0 or rounded_broker_fee_cents(fee) > cap else cap)
+        return reserved
 
     def set_trading(self, enabled: bool) -> None:
         """Explicit operator-controlled gate; never automatically enabled."""
@@ -429,8 +450,8 @@ class SharedAccountLedger:
             # each intent's own cash/shares remain reserved. UNKNOWN is not a
             # license to re-send the same security under another request ID.
             if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE' "
-                          "AND (state!='SELL_SETTLEMENT_PENDING' OR ?!='SELL') LIMIT 1",
-                          (security, side)).fetchone():
+                          "AND state!='SELL_SETTLEMENT_PENDING' LIMIT 1",
+                          (security,)).fetchone():
                 raise AccountBlocked("another unsettled intent owns this security")
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
             position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
@@ -443,7 +464,8 @@ class SharedAccountLedger:
                 pending = db.execute("SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=?",
                                      (strategy,)).fetchone()[0]
                 uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
-                if reserve > min(acct["cash_cents"] - pending - uncleared_sales,
+                sale_fees = self._sale_fee_reserve(db, strategy)
+                if reserve > min(acct["cash_cents"] - pending - uncleared_sales - sale_fees,
                                  ctrl["headroom"], ctrl["broker_available"]):
                     raise AccountBlocked("strategy or global broker cash insufficient")
                 db.execute("UPDATE control SET headroom=headroom-? WHERE id=1", (reserve,))
@@ -898,7 +920,7 @@ class SharedAccountLedger:
                 raise AccountBlocked("local account changed during broker cash observation; retry query")
             if observed_at <= ctrl["observed_at"] or observed_at > time.time()+1:
                 raise AccountBlocked("stale or future broker observation")
-            pending = db.execute("SELECT COUNT(*) FROM intents WHERE state!='DONE'").fetchone()[0]
+            pending = db.execute("SELECT COUNT(*) FROM intents WHERE state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')").fetchone()[0]
             if reconciled and pending:
                 raise AccountBlocked("cannot rebase cash with unknown/pending orders")
             headroom = (available_cents if reconciled and not ctrl["blocked"]
@@ -987,14 +1009,16 @@ class SharedAccountLedger:
                 raise AccountBlocked("unknown strategy")
             held = db.execute("SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=? AND state!='DONE'",(strategy,)).fetchone()[0]
             uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
+            sale_fees = self._sale_fee_reserve(db, strategy)
             positions = [{"security":r["security"],"quantity":r["quantity"],"sellable":r["sellable"],"blocked":bool(r["blocked"])}
                          for r in db.execute("SELECT * FROM instruments WHERE owner=? ORDER BY security",(strategy,))]
             return {
                 "strategy_id":strategy,"asset_type":acct["asset_type"],
                 "accounting_cash":amount(acct["cash_cents"]),
-                "reserved_cash":amount(held),
+                "reserved_cash":amount(held + sale_fees),
+                "reserved_sale_fees":amount(sale_fees),
                 "unsettled_sale_proceeds":amount(uncleared_sales),
-                "available_cash":amount(max(0,acct["cash_cents"]-held-uncleared_sales)),
+                "available_cash":amount(max(0,acct["cash_cents"]-held-uncleared_sales-sale_fees)),
                 "positions":positions,"broker_account_verified":True,
                 "broker_observation_at":control["observed_at"],
                 "blocked":bool(control["blocked"]),
@@ -1043,6 +1067,14 @@ class SharedAccountLedger:
         with self._transaction() as db:
             self._control(db)
             return bool(db.execute("SELECT 1 FROM intents WHERE state!='DONE' LIMIT 1").fetchone())
+
+    def has_pending_execution(self) -> bool:
+        """Fee-only terminal sales cannot hide a still-working broker order."""
+        with self._transaction() as db:
+            self._control(db)
+            return bool(db.execute(
+                "SELECT 1 FROM intents WHERE state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') LIMIT 1"
+            ).fetchone())
 
     def intent_view(self, intent_id: str) -> dict:
         with self._transaction() as db:

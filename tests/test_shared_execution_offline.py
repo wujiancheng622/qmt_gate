@@ -428,16 +428,18 @@ def test_policy_sell_proceeds_are_owned_but_not_spendable_before_fee_tax_close(m
     _broker_trade(broker, price=41, side="SELL", security="600036.SH",
                   quantity=100, fee=5)
     progress = sender.refresh("policy", intent)
-    assert progress["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    assert progress["reason"] == "STOCK_SELL_FEE_RESERVED"
     account = ledger.view("policy")
     assert account["accounting_cash"] == "504100"
-    assert account["unsettled_sale_proceeds"] == "4100"
-    assert account["available_cash"] == "500000"
+    assert account["unsettled_sale_proceeds"] == "0"
+    assert account["reserved_sale_fees"] == "30"
+    assert account["available_cash"] == "504070"
     assert account["positions"][0]["quantity"] == 900
     ledger.register_security("601888.SH", "STOCK", "policy")
     with pytest.raises(AccountBlocked):
-        sender.submit("policy", StrategyOrder(
-            "must-not-use-gross-sale", "601888.SH", 1000, 23, "501.00", "50"))
+        ledger.reserve("policy", "must-not-use-fee-budget", "601888.SH", "BUY",
+                       1000, 50400, 8000, intent_id="must-not-use-fee-budget",
+                       trade_day=ledger.intent_view(intent)["trade_day"])
 
 
 def test_policy_sell_terminal_zero_fills_cancel_releases_shares_without_tax(make_coordinator):
@@ -476,15 +478,16 @@ def test_policy_partially_filled_then_cancelled_still_requires_full_stock_sell_f
     _broker_trade(broker, price=41, side="SELL", security="600036.SH",
                   quantity=40, fee=5, trade_id="partial-sale")
     current = sender.refresh("policy", intent)
-    assert current["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    assert current["reason"] == "STOCK_SELL_FEE_RESERVED"
     assert current["state"] != "DONE"
     view = ledger.view("policy")
     assert view["accounting_cash"] == "501640"
-    assert view["unsettled_sale_proceeds"] == "1640"
-    assert view["available_cash"] == "500000"
+    assert view["unsettled_sale_proceeds"] == "0"
+    assert view["reserved_sale_fees"] == "30"
+    assert view["available_cash"] == "501610"
     assert view["positions"][0]["quantity"] == 960
-    # Cancellation of the unfilled remainder is NOT permission to spend
-    # credited proceeds before actual full sell fee evidence arrives.
+    # Confirmed finality releases proceeds after a separate full fee budget.
+    # That budget remains until actual full sell fee evidence arrives.
     assert view["positions"][0]["sellable"] == 960
     assert ledger.has_pending_intents() is True
 

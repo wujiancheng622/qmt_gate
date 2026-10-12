@@ -27,6 +27,29 @@ ZONE = ZoneInfo("Asia/Shanghai")
 MAX_NOTIONAL = Decimal("1000")
 
 
+async def recover_display(client, token, state, now):
+    """Confirm recovery using gateway/ledger GETs, including outside sessions.
+
+    No native holdings, cash, refresh or write is used by this display check.
+    Merely waiting for a session cannot erase a real fault.
+    """
+    health = await client.get_health()
+    if health.get("connected") is not True or "模拟" not in str(health.get("server_package_dir", "")):
+        raise RuntimeError("simulation gateway is unavailable")
+    pending = await client.get_strategy_pending_intents(OWNER, token)
+    last = state.get("last_submission", {}).get("intent_id")
+    progress = await client.get_strategy_order(OWNER, token, last) if last else None
+    state["pending"] = pending["intents"]
+    state["last_order_pending"] = any(r["intent_id"] == last for r in pending["intents"])
+    if progress:
+        state["last_submission"]["status"] = progress["state"]
+    if not pending["intents"] and (not last or progress["state"] == "DONE"):
+        if state.get("last_error"):
+            state["last_recovered_error"] = state.pop("last_error")
+        state["consecutive_failures"] = 0
+        state["last_successful_reconciliation_at"] = now.isoformat()
+
+
 def broker_session(now: datetime) -> bool:
     """Do not reconcile overnight/maintenance snapshots as active holdings."""
     local = now.astimezone(ZONE)
@@ -96,7 +119,8 @@ async def run(args) -> None:
     import msvcrt
     with (ROOT / "data/shared_etf_service.lock").open("a+b") as lock:
         if lock.tell() == 0:
-            lock.write(b"0"); lock.flush()
+            lock.write(b"0")
+            lock.flush()
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"requests": {}, "completed_days": []}
@@ -111,13 +135,21 @@ async def run(args) -> None:
             raise RuntimeError("service state is not the explicitly confirmed simulation account")
         started = time.monotonic()
         failures = 0
+        # Clean up stale persisted display fields on restart, but verify the
+        # authenticated ledger first. Failure is preserved for the main loop.
+        if state.get("last_error") and not broker_session(datetime.now(ZONE)):
+            try:
+                await recover_display(client, token, state, datetime.now(ZONE))
+            except Exception:
+                pass
         while not args.seconds or time.monotonic() - started < args.seconds:
             now = datetime.now(ZONE)
             day = now.strftime("%Y%m%d")
             if not broker_session(now):
                 state["status"] = "WAITING_SESSION"
                 save(path,state)
-                if args.once: return
+                if args.once:
+                    return
                 await asyncio.sleep(10)
                 continue
             try:
@@ -144,6 +176,15 @@ async def run(args) -> None:
                 state["pending"] = pending["intents"]
                 last = state.get("last_submission", {}).get("intent_id")
                 state["last_order_pending"] = any(r["intent_id"] == last for r in pending["intents"])
+                # Clear current fault indicators only after a successful
+                # authenticated reconciliation, never on a clock-only wait.
+                if last and not state["last_order_pending"]:
+                    progress = await client.get_strategy_order(OWNER, token, last)
+                    state["last_submission"]["status"] = progress["state"]
+                if state.get("last_error"):
+                    state["last_recovered_error"] = state.pop("last_error")
+                state["consecutive_failures"] = 0
+                state["last_successful_reconciliation_at"] = now.isoformat()
                 in_session = now.weekday() < 5 and (
                     clock_time(9,35) <= now.time() < clock_time(11,25)
                     or clock_time(13,5) <= now.time() < clock_time(14,40))

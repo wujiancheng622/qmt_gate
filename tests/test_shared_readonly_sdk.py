@@ -6,6 +6,23 @@ import pytest
 from qmt_bridge.sdk import QMTClient, QMTClientConfig, OrderNotSubmittedError
 from test_shared_execution_offline import make_coordinator as _coordinator_fixture, buy
 
+
+@pytest.mark.parametrize("identity", ["intent.good", ".", ".."])
+def test_sdk_reads_final_intent_without_refresh_or_path_escape(identity):
+    client = QMTClient(QMTClientConfig())
+    calls = []
+    async def response(method, path, **kwargs):
+        calls.append((method, path))
+        return 200, {"intent_id":identity, "strategy_id":"etf_probe", "state":"DONE"}
+    client._request_json_with_retry = response
+    if identity in (".", ".."):
+        with pytest.raises(ValueError):
+            asyncio.run(client.get_strategy_order("etf_probe", "x"*32, identity))
+        assert not calls
+    else:
+        assert asyncio.run(client.get_strategy_order("etf_probe", "x"*32, identity))["state"] == "DONE"
+        assert calls == [("GET", "/strategy-accounts/etf_probe/orders/intent.good")]
+
 make_coordinator = _coordinator_fixture
 
 

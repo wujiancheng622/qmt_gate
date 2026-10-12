@@ -264,6 +264,19 @@ class QMTClient:
             raise RuntimeError("strategy order query unavailable")
         return data
 
+    async def get_strategy_order(self, strategy_id: str, token: str, intent_id: str) -> Dict:
+        """Read an existing intent, including its final state, without refresh."""
+        path, headers = self._strategy_path(strategy_id, token)
+        if not isinstance(intent_id, str) or intent_id in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", intent_id):
+            raise ValueError("invalid intent identity")
+        status, data = await self._request_json_with_retry(
+            "GET", path + f"/orders/{intent_id}", headers=headers,
+        )
+        if (status != 200 or not isinstance(data, dict) or data.get("intent_id") != intent_id
+                or data.get("strategy_id") != strategy_id or not data.get("state")):
+            raise RuntimeError("strategy intent query unavailable")
+        return data
+
     async def get_strategy_events(self, strategy_id: str, token: str) -> Dict:
         """Return only centrally attributed broker observations, never WS hints."""
         path, headers = self._strategy_path(strategy_id, token)

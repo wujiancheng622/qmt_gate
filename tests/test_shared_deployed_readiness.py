@@ -57,10 +57,11 @@ def test_partial_sell_terminal_cancel_releases_unsold_shares_and_keeps_cash_unse
                    "traded_price": 41, "traded_amount": 1640, "traded_time": stamp, "commission": 5,
                    "order_remark": order["order_remark"]})
     result = coordinator.refresh("policy", intent)
-    assert result["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    assert result["reason"] == "STOCK_SELL_FEE_RESERVED"
     view = ledger.view("policy")
     assert view["accounting_cash"] == "501640"
-    assert view["available_cash"] == "500000"
-    assert view["unsettled_sale_proceeds"] == "1640"
+    assert view["available_cash"] == "501610"
+    assert view["reserved_sale_fees"] == "30"
+    assert view["unsettled_sale_proceeds"] == "0"
     assert view["positions"][0]["quantity"] == 960
     assert view["positions"][0]["sellable"] == 960

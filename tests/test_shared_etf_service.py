@@ -86,3 +86,36 @@ def test_dated_validation_waits_for_unlock_and_sends_sell_before_any_buy(monkeyp
         assert Client.calls[0]["volume"]==100
         assert Client.calls[0]["stock_code"]=="510300.SH"
         assert "20261013" not in state["completed_days"]
+
+
+@pytest.mark.parametrize("mode", ["done", "pending", "offline"])
+def test_display_recovery_requires_authenticated_terminal_evidence(mode):
+    from scripts import shared_etf_service as service
+    class Client:
+        async def get_health(self):
+            if mode == "offline":
+                raise TimeoutError("offline")
+            return {"connected": True, "server_package_dir": "offline模拟"}
+        async def get_strategy_pending_intents(self, *args):
+            return {"intents": [{"intent_id": "one"}] if mode == "pending" else []}
+        async def get_strategy_order(self, *args):
+            return {"state": "DONE" if mode == "done" else "UNKNOWN"}
+    state = {"last_error": "old transport fault", "consecutive_failures": 7,
+             "last_submission": {"intent_id": "one", "status": "UNKNOWN"},
+             "requests": {"stable-request": {"volume": 100}}, "completed_days": ["20261012"]}
+    now = datetime(2026, 10, 12, 18, tzinfo=ZoneInfo("Asia/Shanghai"))
+    if mode == "offline":
+        with pytest.raises(TimeoutError):
+            asyncio.run(service.recover_display(Client(), "x"*32, state, now))
+    else:
+        asyncio.run(service.recover_display(Client(), "x"*32, state, now))
+    if mode == "done":
+        assert "last_error" not in state
+        assert state["last_recovered_error"] == "old transport fault"
+        assert state["consecutive_failures"] == 0
+        assert state["last_submission"]["status"] == "DONE"
+    else:
+        assert state["last_error"] == "old transport fault"
+        assert state["consecutive_failures"] == 7
+    assert state["requests"] == {"stable-request": {"volume": 100}}
+    assert state["completed_days"] == ["20261012"]

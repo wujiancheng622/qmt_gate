@@ -85,7 +85,7 @@ class SharedOrderCoordinator:
         """
         token = self.ledger.observation_token()
         available = self._broker_cash_floor(getattr(self.broker.get_assets(), "cash", None))
-        if self.ledger.has_pending_intents():
+        if self.ledger.has_pending_execution():
             self.ledger.broker_observation(available, observed_at=time.time(), expected_token=token)
             return
         observed_orders = self.broker.query_orders(False)
@@ -459,7 +459,10 @@ class SharedOrderCoordinator:
             # stamp tax. It must release reserved sellable shares, otherwise
             # a completely cancelled Policy SELL is permanently stuck.
             if intent["side"] == "SELL" and strategy == "policy" and result["filled"]:
-                return {**result, "reason": "STOCK_SELL_TAX_UNVERIFIED"}
+                if total_fee > intent["fee_cap_cents"]:
+                    self.ledger.set_blocked()
+                    raise AccountBlocked("stock sale fees exceed reserved budget; reconcile")
+                return {**result, "reason": "STOCK_SELL_FEE_RESERVED"}
             self.ledger.settle(intent_id, total_fee)
             return {**self.ledger.intent_view(intent_id), "reconciled": True}
         return {**result, "reason": "BROKER_ORDER_STILL_WORKING"}

@@ -267,12 +267,13 @@ def test_review_terminal_partial_sell_releases_unsold_shares_but_not_unverified_
     _broker_order(broker, side="SELL", security="600036.SH", status=53, filled=40)
     _broker_trade(broker, side="SELL", security="600036.SH", quantity=40, price=41, fee=5)
     result = sender.refresh("policy", first)
-    assert result["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    assert result["reason"] == "STOCK_SELL_FEE_RESERVED"
     view = ledger.view("policy")
     assert view["positions"][0]["quantity"] == 960
     assert view["positions"][0]["sellable"] == 960
-    assert view["available_cash"] == "500000"
-    assert view["unsettled_sale_proceeds"] == "1640"
+    assert view["available_cash"] == "501610"
+    assert view["reserved_sale_fees"] == "30"
+    assert view["unsettled_sale_proceeds"] == "0"
     sender.refresh("policy", first)
     assert ledger.view("policy")["positions"][0]["sellable"] == 960
     sender.submit("policy", StrategyOrder("sell-rest", "600036.SH", 960, 24, "41", "100"))
