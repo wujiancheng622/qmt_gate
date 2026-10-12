@@ -1,5 +1,15 @@
 # 迁移验证记录
 
+<a id="night-policy-crash-20261012"></a>
+
+## 2026-10-12 22:51：盘外跟进发现一次Policy进程退出，已自动恢复，根因未定
+
+本轮仅进行盘外读取和原有卖出意图对账刷新，无报撤单、服务重启或投资规则变更。发现22:23:00看门狗记录Policy管理进程意外退出，exit_code=1；22:23:13自动启动新进程31440，22:23:15—17产生三条已知旧生命周期提醒。21:35以后共新增这一条ERROR和三条WARNING，不能继续沿用21:35当时的“之后没有新异常”结论。原费用意图两次认证refresh仍成功，返回SELL_SETTLEMENT_PENDING / STOCK_SELL_FEE_RESERVED，没有再次出现费用尾差循环。
+
+22:51核对：网关connected/write_ready，Policy运行且pending0，ETF正常WAITING_SESSION、失败次数0且无当前last_error；柜台四张订单为56/56/54/56终态。Policy成交124、002236持仓3500/可卖3300、ETF510300持仓100/可卖0保持；Policy可用582958.29及费用预留199.06、ETF现金499559.87未变。最新资产仍持续写入。22:23:17之后未发现新error_logs。
+
+已检查管理进程日志、当前/历史引擎日志和最近Windows应用事件；未取得退出堆栈，不能判定由今日共享改造、费额修复、主机或其他原因引起。启动器未重定向进程stdout/stderr，是本次根因取证的限制；本轮未为添加诊断而再次重启服务。另发现supervisor last_alive_unix较明确本地ISO时间偏移8小时，本轮心跳年龄按ISO与Asia/Shanghai计算，不能用负年龄宣称健康。现场记录保存在忽略目录data/native_fee_tail_20261012/night-heartbeat-2249.json。明日继续T+1/轮动，并关注是否再次异常退出；此异常已恢复但未根治，不将跨日验收标成完成。
+
 <a id="native-fee-tail-alert-20261012"></a>
 
 ## 2026-10-12 21:35：夜间重复告警源于成交费用float尾差，已修复并恢复
