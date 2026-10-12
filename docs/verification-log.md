@@ -1,5 +1,37 @@
 # 迁移验证记录
 
+<a id="shared-account-close-live-20261012"></a>
+
+## 2026-10-12 收盘前：在现有 Policy 模拟账户完成新代码真实执行测试
+
+用户进一步授权利用剩余交易时段直接在现有Policy模拟系统验证。14:50核对模拟终端路径、固定模拟账户、柜台无在途、Policy执行pending0；选用已授权、当前配置有效的002236.SZ，所有测试走policy认证入口，精确请求先存到本地文件。未修改策略参数、生命周期或手工回写成本。
+
+14:55前完成一笔200股低限价BUY挂单及零成交撤销，再以对手价实际BUY200股；单次最坏预留（原生涨停保护价×200＋100元费用上界）不超过5000元。未触碰ETF持仓或让ETF测试服务重复当天买单。
+
+| 现场场景 | 实际结果 | 证据 |
+|---|---|---|
+| 工作中BUY同请求重放 | 同一intent，sent_again=false，未产生第二张该请求委托 | 2026-10-12-close-live-policy.json |
+| 同request_id改数量 | 409拒绝，原意图保持 | 同文件checks.changed_request_same_id_denied |
+| ETF身份撤Policy工作单 | 409拒绝，正常Policy撤单随后可执行 | 同文件checks.cross_strategy_cancel_denied |
+| 旧账户级撤单入口 | 409拒绝 | 同文件checks.legacy_cancel_denied |
+| 实际BUY零成交撤销 | 柜台终态54，filled0，中心DONE、remaining_reserve0；ACK本身confirmed=false | 同文件cancel_ack/cancel_final |
+| 新代码实际BUY与费用结算 | 200股×15.52=3104元，一条成交；原生佣金0.65184按订单聚合入0.65元，DONE且预留清零 | close-live-policy.json；close-live-final.json |
+| 实际Policy消费与去重 | 持仓3300→3500、成本增3104元；同一测试成交仅一行，成交库123→124 | close-live-policy.json.policy_consumption |
+| 新增股份当日T+1限制 | Native/中心可卖仍3300；试图SELL全部3500被409、NOT_SUBMITTED明确拒绝，不发柜台 | 同文件checks.today_bought_shares_cannot_be_sold |
+| 对ETF经济隔离 | ETF现金499559.87、100股510300及可卖0不变；Policy回报没有ETF成交 | 同文件before_etf/after_etf；close-live-final.json |
+| 尾盘非连续状态准入 | 当时新鲜tick约2秒、openInt=18，先被当前连续状态合同拒绝；未把这一例误标成“独立验证越价” | 2026-10-12-close-live-refusal.json |
+| 收盘后的新单及拒单重放 | 15:00后按交易时段拒绝，持久NOT_SUBMITTED；相同请求202拒单重放且sent_again=false | 2026-10-12-close-live-afterclose.json |
+
+买入后Policy accounting_cash **583157.35**、available_cash **496895.35**，差额86262元仍是此前股票卖出待全费税收入；本次现金减少3104.65元。投资成本增加3104元源于真实模拟成交，未以“原经济字段不变”去抹除这个授权交易。ETF经济字段保持不变，行情估值可以随价格变化。
+
+最后核对本轮5个测试意图均DONE、remaining_reserve0，只有一笔200股实际新成交；柜台无在途，Policy执行pending0。实际成交已进入当前运行的Policy原引擎，不仅是临时库离线结果。
+
+未覆盖的盘中项如实保留：没有捕获到0<filled<200的中间部分成交；SELL高限价零成交撤销测试在执行前触及14:56:30安全截止，时间守卫先拒绝，**没有发送卖单**，不计为已通过。真实部成后撤余量、主动制造丢回包/进程中断、股票完整费税仍没有新增现场证明；已完成的离线验证不重复。
+
+既有T+1跟进已扩展：明日核对002236.SZ新增200股解禁（总量3500），以及ETF100股解禁/一次完整轮动；交易窗口充足时补一手Policy SELL零成撤销与可卖份额释放。只使用已有认证入口，UNKNOWN仅补查，不扩大规模制造部成。ETF14:40后及盘外WAITING_SESSION属于正常等待，不能因旧last_error字段单独制造故障告警。
+
+本轮未改业务源码；原始账户/请求/成交证据位于被忽略的docs/test-evidence与data目录，不推送到GitHub。
+
 <a id="shared-account-implemented-20261012"></a>
 
 ## 2026-10-12：共享执行三组修复已实施，定向测试及模拟恢复通过
