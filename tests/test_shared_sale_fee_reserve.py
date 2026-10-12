@@ -124,3 +124,49 @@ def test_late_fee_above_budget_blocks_already_prepared_buy_dispatch(make_coordin
     assert ledger.view('policy')['blocked'] is True
     with pytest.raises(AccountBlocked):
         ledger.claim_dispatch(buy)
+
+
+@pytest.mark.parametrize('status,filled,allowed', [(56,100,True),(53,40,True),(55,40,False)])
+def test_closed_buy_fee_delay_cannot_block_risk_sell_but_working_buy_still_does(make_coordinator, status, filled, allowed):
+    ledger, broker, sender = make_coordinator()
+    original_positions = broker.get_positions
+    def positions():
+        rows = original_positions()
+        for row in rows:
+            if row['stock_code'] == '600036.SH':
+                row['can_use_volume'] = 1000  # Today's bought shares remain T+1 locked.
+        return rows
+    broker.get_positions = positions
+    buy = sender.submit('policy', StrategyOrder('buy-fee-pending','600036.SH',100,23,'4','5'))['intent_id']
+    _broker_order(broker, side='BUY',security='600036.SH',status=status,filled=filled)
+    _broker_trade(broker,side='BUY',security='600036.SH',quantity=filled,price=4,fee=0)
+    sender.refresh('policy',buy)
+    fee_budget = ledger.view('policy')['reserved_cash']
+    def send(request):
+        broker.calls.append(request)
+        return 714
+    broker.submit_order = send
+    request = StrategyOrder('risk-sell','600036.SH',100,24,'41','30')
+    if allowed:
+        assert sender.submit('policy',request)['status'] == 'UNKNOWN'
+        assert len(broker.calls) == 2
+        assert ledger.view('policy')['reserved_cash'] == fee_budget
+        assert ledger.intent_view(buy)['state'] != 'DONE'
+    else:
+        with pytest.raises(AccountBlocked, match='unsettled'):
+            sender.submit('policy',request)
+        assert len(broker.calls) == 1
+
+
+def test_closed_buy_sellability_uses_confirmed_native_position_not_a_lagging_snapshot(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    buy = sender.submit('policy',StrategyOrder('lagging-buy','600036.SH',100,23,'4','5'))['intent_id']
+    _broker_order(broker,side='BUY',security='600036.SH',status=56,filled=100)
+    _broker_trade(broker,side='BUY',security='600036.SH',quantity=100,price=4,fee=0)
+    sender.refresh('policy',buy)
+    broker.get_positions = lambda: [{'account_id':'broker-mock','stock_code':'600036.SH',
+                                    'volume':1000,'can_use_volume':1000,'market_value':4000}]
+    with pytest.raises(AccountBlocked,match='not ready for sell'):
+        sender.submit('policy',StrategyOrder('risk-sell','600036.SH',100,24,'41','30'))
+    assert len(broker.calls) == 1
+    assert not ledger.view('policy')['blocked']

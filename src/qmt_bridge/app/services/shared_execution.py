@@ -291,7 +291,15 @@ class SharedOrderCoordinator:
             direction=Direction(request.direction), strategy_id=strategy,
             order_remark=remark,
         )
-        self._check_broker_identity_and_positions()
+        positions = self._check_broker_identity_and_positions()
+        if side == "SELL":
+            native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
+            owned = next((p for p in self.ledger.view(strategy)['positions']
+                          if p['security'] == request.stock_code), None)
+            if (native is None or owned is None or native['volume'] != owned['quantity']
+                    or type(native.get('can_use_volume')) is not int
+                    or native['can_use_volume'] < request.volume):
+                raise AccountBlocked("broker position/sellable evidence is not ready for sell")
 
         # A new broker observation may lower, never naively increase, the
         # conservative headroom while unknown/working orders are present.

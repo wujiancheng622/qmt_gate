@@ -378,6 +378,27 @@ class SharedAccountLedger:
                          if cap <= 0 or rounded_broker_fee_cents(fee) > cap else cap)
         return reserved
 
+    @staticmethod
+    def _closed_buy_execution(db: sqlite3.Connection, intent: sqlite3.Row) -> bool:
+        """Only a complete terminal BUY may stop blocking risk-reducing sales.
+
+        Its cash/fee reservation is retained. No absence-of-order inference.
+        """
+        if intent['side'] != 'BUY' or not intent['send_done'] or not intent['child_set_verified']:
+            return False
+        children = db.execute('SELECT * FROM children WHERE intent_id=?', (intent['intent_id'],)).fetchall()
+        if not children or sum(c['quantity'] for c in children) != intent['quantity']:
+            return False
+        total = 0
+        for child in children:
+            filled = db.execute('SELECT COALESCE(SUM(quantity),0) FROM fills WHERE intent_id=? '
+                                'AND trade_day=? AND exchange=? AND broker_order_id=?',
+                                (intent['intent_id'],child['trade_day'],child['exchange'],child['broker_order_id'])).fetchone()[0]
+            if child['status'] not in (53,54,56,57) or filled != child['reported_filled']:
+                return False
+            total += filled
+        return total == intent['filled']
+
     def set_trading(self, enabled: bool) -> None:
         """Explicit operator-controlled gate; never automatically enabled."""
         if type(enabled) is not bool:
@@ -449,9 +470,10 @@ class SharedAccountLedger:
             # Different strategies and securities may trade concurrently while
             # each intent's own cash/shares remain reserved. UNKNOWN is not a
             # license to re-send the same security under another request ID.
-            if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE' "
-                          "AND state!='SELL_SETTLEMENT_PENDING' LIMIT 1",
-                          (security,)).fetchone():
+            pending_orders = db.execute("SELECT * FROM intents WHERE security=? AND state!='DONE' "
+                                        "AND state!='SELL_SETTLEMENT_PENDING'", (security,)).fetchall()
+            if any(not (side == 'SELL' and row['strategy_id'] == strategy
+                        and self._closed_buy_execution(db, row)) for row in pending_orders):
                 raise AccountBlocked("another unsettled intent owns this security")
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
             position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
@@ -955,13 +977,16 @@ class SharedAccountLedger:
             # reach our SQLite ledger. Do not freeze a healthy strategy over a
             # transient inventory delta during that window; compare only once
             # all intents for the particular instrument are settled.
-            pending_by_code = {
-                r["security"]: bool(db.execute(
-                    "SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') LIMIT 1",
-                    (r["security"],),
-                ).fetchone())
-                for r in tracked
-            }
+            pending_by_code = {}
+            for r in tracked:
+                pending = db.execute("SELECT * FROM intents WHERE security=? "
+                                     "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')", (r['security'],)).fetchall()
+                # A fee-only BUY cannot suppress the authoritative T+1 sellable
+                # update. A lagging position is still treated as pending.
+                matched = actual.get(r['security'], (0,0))[0] == r['quantity']
+                pending_by_code[r['security']] = any(
+                    not (matched and row['strategy_id'] == r['owner']
+                         and self._closed_buy_execution(db, row)) for row in pending)
             changed = [r["security"] for r in tracked
                        if (not pending_by_code[r["security"]]
                            and actual.get(r["security"], (0, 0))[0] != r["quantity"])]
