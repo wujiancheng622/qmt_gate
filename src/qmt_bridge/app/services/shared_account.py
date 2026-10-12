@@ -716,17 +716,10 @@ class SharedAccountLedger:
             normalized = {}
             for row in rows:
                 event = self._event_identity(intent, row, trade=True)
-                quantity = row.get("traded_volume")
                 fill_id = str(row.get("traded_id") or "")
-                try:
-                    if type(quantity) is not int or quantity <= 0 or not fill_id or isinstance(row.get("traded_price"), bool):
-                        raise ValueError("invalid quantity, price or identity")
-                    gross = broker_amount_cents(row.get("traded_amount"))
-                    price = Decimal(str(row.get("traded_price")))
-                    if gross <= 0 or not price.is_finite() or price <= 0 or abs(price * quantity * 100 - gross) > 1:
-                        raise ValueError("amount contradicts quantity times execution price")
-                except (ValueError, TypeError, InvalidOperation) as exc:
-                    raise AccountBlocked("broker fill economics invalid: " + str(exc)) from exc
+                quantity, gross, price = self._trade_economics(row)
+                if not fill_id:
+                    raise AccountBlocked("broker fill identity is invalid")
                 fee = row.get("commission")
                 if fee is not None:
                     try:
@@ -760,6 +753,36 @@ class SharedAccountLedger:
                 fresh[broker_id] = fresh.get(broker_id,0) + event["traded_volume"]
             return fresh
 
+    @staticmethod
+    def _trade_economics(row: dict) -> tuple[int, int, Decimal]:
+        """Use the same economic contract at admission and durable replay."""
+        quantity = row.get("traded_volume")
+        try:
+            if type(quantity) is not int or quantity <= 0 or isinstance(row.get("traded_price"), bool):
+                raise ValueError("invalid quantity or price")
+            gross = broker_amount_cents(row.get("traded_amount"))
+            price = Decimal(str(row.get("traded_price")))
+            if gross <= 0 or not price.is_finite() or price <= 0 or abs(price * quantity * 100 - gross) > 1:
+                raise ValueError("amount contradicts quantity times execution price")
+        except (ValueError, TypeError, InvalidOperation) as exc:
+            raise AccountBlocked("broker fill economics invalid: " + str(exc)) from exc
+        return quantity, gross, price
+
+    def _read_replay_material(self, intent: sqlite3.Row, material: str, *, trade: bool) -> dict:
+        """Reject corruption instead of trusting identities inside a JSON cache."""
+        try:
+            event = json.loads(material)
+            if not isinstance(event, dict):
+                raise ValueError("replay is not an object")
+            identity = self._event_identity(intent, event, trade=trade)
+            if any(event.get(key) != value for key, value in identity.items()):
+                raise AccountBlocked("stored replay identity contradicts durable intent")
+            if trade:
+                self._trade_economics(event)
+            return event
+        except (ValueError, TypeError, KeyError) as exc:
+            raise AccountBlocked("stored replay material is unavailable or invalid") from exc
+
     def accepted_events(self, strategy: str, day: str) -> dict[str, list[dict]]:
         """Read one consistent view; no broker observations or economic writes."""
         with self._transaction() as db:
@@ -784,7 +807,7 @@ class SharedAccountLedger:
                     for fill in rows:
                         if not fill["event_json"]:
                             continue
-                        event = json.loads(fill["event_json"])
+                        event = self._read_replay_material(intent, fill["event_json"], trade=True)
                         if (event.get("intent_id") != intent["intent_id"] or event.get("order_id") != child["broker_order_id"]
                                 or event.get("traded_id") != fill["broker_trade_id"]
                                 or event.get("traded_volume") != fill["quantity"]
@@ -798,7 +821,7 @@ class SharedAccountLedger:
                         result["trades"].append(event)
                         replay_count += fill["quantity"]
                     if child["event_json"]:
-                        event = json.loads(child["event_json"])
+                        event = self._read_replay_material(intent, child["event_json"], trade=False)
                         if (event.get("intent_id") != intent["intent_id"] or event.get("order_id") != child["broker_order_id"]
                                 or event.get("order_status") != child["status"]
                                 or event.get("order_volume") != child["quantity"]
