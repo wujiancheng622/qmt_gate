@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 import hashlib
 import json
+import math
 import sqlite3
 import time
 from typing import Iterator
@@ -87,6 +88,20 @@ def rounded_broker_fee_cents(value: object) -> int:
     if not fee.is_finite() or fee < 0:
         raise ValueError("invalid broker fee")
     return int((fee * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def same_native_fee(prior: Decimal, incoming: Decimal, raw: object) -> bool:
+    """Ignore only bounded binary-float representation tails, never fee revisions.
+
+    Exact broker text/Decimal remains exact. Preserve the already stored raw
+    fee instead of rewriting it or rounding every fill to cents.
+    """
+    if prior == incoming:
+        return True
+    if type(raw) is not float or not math.isfinite(raw):
+        return False
+    tolerance = Decimal(str(min(1e-12, 2 * math.ulp(raw))))
+    return abs(prior - incoming) <= tolerance
 
 
 @dataclass(frozen=True)
@@ -646,6 +661,7 @@ class SharedAccountLedger:
         """Apply one economic fact inside the caller's existing transaction."""
         if not fill_id or any(type(v) is not int or v <= 0 for v in (quantity,gross_cents)):
             raise ValueError("explicit positive trade quantity/amount required")
+        native_commission = commission_raw
         if commission_raw is not None:
             # No per-fill rounding: some native QMT DELs carry 5-6 decimals.
             rounded_broker_fee_cents(commission_raw)
@@ -665,7 +681,9 @@ class SharedAccountLedger:
             prior = Decimal(old["commission_raw"]) if old["commission_raw"] is not None else Decimal(0)
             incoming = Decimal(commission_raw) if commission_raw is not None else Decimal(0)
             if prior > 0 and incoming > 0 and prior != incoming:
-                raise AccountBlocked("confirmed broker fill commission has changed")
+                if not same_native_fee(prior, incoming, native_commission):
+                    raise AccountBlocked("confirmed broker fill commission has changed")
+                incoming, commission_raw = prior, old['commission_raw']
             if prior <= 0 and incoming > 0:
                 if intent["state"] == "DONE":
                     raise AccountBlocked("settled fill commission cannot be changed")
@@ -768,7 +786,6 @@ class SharedAccountLedger:
                 if fee is not None:
                     try:
                         rounded_broker_fee_cents(fee)
-                        fee = format(Decimal(str(fee)).normalize(), "f")
                     except (ValueError, TypeError, InvalidOperation) as exc:
                         raise AccountBlocked("broker commission is invalid") from exc
                 event.update(traded_id=fill_id, traded_volume=quantity, traded_price=str(price),
@@ -779,10 +796,12 @@ class SharedAccountLedger:
                     for field in ("traded_volume","traded_amount","traded_price","traded_time"):
                         if Decimal(str(previous[field])) != Decimal(str(event[field])):
                             raise AccountBlocked("conflicting duplicate broker fill identity")
-                    old_fee = Decimal(previous["commission"] or "0")
-                    new_fee = Decimal(fee or "0")
+                    old_fee = Decimal(str(previous["commission"] or "0"))
+                    new_fee = Decimal(str(fee or "0"))
                     if old_fee > 0 and new_fee > 0 and old_fee != new_fee:
-                        raise AccountBlocked("conflicting duplicate broker commission")
+                        if not same_native_fee(old_fee, new_fee, event['commission']):
+                            raise AccountBlocked("conflicting duplicate broker commission")
+                        continue
                     if old_fee >= new_fee:
                         continue
                 normalized[key] = event
