@@ -14,13 +14,15 @@
 
 import asyncio
 import contextlib
+import hmac
 import logging
 import math
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 
 try:
     # The policy SDK test harness imports this route module without installing
@@ -33,6 +35,8 @@ except ModuleNotFoundError:
 
 from ..core.config import settings
 from ..schemas.models import OrderRequest, OrderResponse
+from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
+from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
 from ..services.qmt_handler import (
     CANCELLED_ORDER_STATUS,
     CANCELLING_ORDER_STATUS,
@@ -109,6 +113,13 @@ async def _call_api(fn, *args, **kwargs):
         if qmt_service.connected:
             qmt_service.on_disconnected()
         raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
+    except AdmissionRejected as e:
+        raise HTTPException(status_code=409, detail={
+            "submission_outcome": "NOT_SUBMITTED", "request_id": e.request_id,
+            "intent_id": e.intent_id, "reason": str(e),
+        }) from e
+    except AccountBlocked as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except RuntimeError as e:
         msg = str(e)
         if "redis rpc timeout" in msg.lower():
@@ -146,6 +157,8 @@ async def create_order(order: OrderRequest):
     这样可以把“是否允许真实下单”这个安全控制收敛在 API 层边界。
     """
 
+    if settings.SHARED_ACCOUNT_MODE == "enforced":
+        raise HTTPException(status_code=409, detail="Legacy broker write is disabled by shared-account ownership")
     if not settings.TRADING_ENABLED:
         raise HTTPException(status_code=403, detail="Trading is disabled via TRADING_ENABLED=False")
     order_id = await _call_api(qmt_service.submit_order, order)
@@ -156,6 +169,120 @@ async def create_order(order: OrderRequest):
     if order_id is None or order_id <= 0:
         raise HTTPException(status_code=400, detail="Order submission failed")
     return OrderResponse(order_id=str(order_id))
+
+
+class StrategyOrderPayload(BaseModel):
+    request_id: str = Field(..., min_length=1, max_length=120)
+    stock_code: str = Field(..., min_length=9, max_length=20)
+    volume: int = Field(..., gt=0, strict=True)
+    direction: int = Field(..., strict=True)
+    limit_price: str
+    fee_ceiling: str
+    order_remark: str = Field("", max_length=128)
+    send_price: str | None = None
+
+
+def _authorized_ledger(strategy_id: str, token: str | None) -> SharedAccountLedger:
+    if settings.SHARED_ACCOUNT_MODE == "off":
+        raise HTTPException(status_code=404, detail="Shared account is disabled")
+    expected = settings.SHARED_ACCOUNT_TOKENS.get(strategy_id)
+    if not expected or not token or not token.isascii() or not hmac.compare_digest(expected, token):
+        raise HTTPException(status_code=403, detail="Unrecognized strategy identity")
+    if not Path(settings.SHARED_ACCOUNT_DB).is_file():
+        raise HTTPException(status_code=503, detail="Shared account ledger not initialized")
+    return SharedAccountLedger(settings.SHARED_ACCOUNT_DB, settings.ACCOUNT_ID)
+
+
+@router.get("/strategy-accounts/{strategy_id}")
+async def get_strategy_account(strategy_id: str, x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.account_snapshot, strategy_id)
+
+
+@router.get("/strategy-accounts/{strategy_id}/orders")
+async def get_strategy_orders(strategy_id: str, x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    scoped = await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).scoped_events, strategy_id)
+    return {"orders": scoped["orders"]}
+
+
+@router.get("/strategy-accounts/{strategy_id}/events")
+async def get_strategy_events(strategy_id: str, x_strategy_token: str | None = Header(None)):
+    """Read committed scoped facts; POST refresh explicitly admits observations."""
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    return await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).scoped_events,
+                           strategy_id)
+
+
+@router.get("/strategy-accounts/{strategy_id}/intents")
+async def get_strategy_pending_intents(strategy_id: str, x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    return {"intents": await _call_api(ledger.pending_intents, strategy_id)}
+
+
+@router.get("/strategy-accounts/{strategy_id}/trades")
+async def get_strategy_trades(strategy_id: str, x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    scoped = await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).scoped_events, strategy_id)
+    return {"trades": scoped["trades"]}
+
+
+@router.get("/strategy-accounts/{strategy_id}/orders/{intent_id}")
+async def get_strategy_order(strategy_id: str, intent_id: str,
+                             x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    order = await _call_api(ledger.intent_view, intent_id)
+    if order["strategy_id"] != strategy_id:
+        raise HTTPException(status_code=404, detail="No order under this strategy")
+    return order
+
+
+@router.post("/strategy-accounts/{strategy_id}/orders", status_code=202)
+async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
+                                x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    request = StrategyOrder(
+        request_id=payload.request_id, stock_code=payload.stock_code,
+        volume=payload.volume, direction=payload.direction,
+        limit_price=payload.limit_price, fee_ceiling=payload.fee_ceiling,
+        order_remark=payload.order_remark, send_price=payload.send_price,
+    )
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    existing = await _call_api(coordinator.lookup_request, strategy_id, request)
+    if existing is not None:
+        return existing
+    if (settings.SHARED_ACCOUNT_MODE != "enforced"
+            or not settings.SHARED_ACCOUNT_ORDER_WRITES_ENABLED
+            or not settings.TRADING_ENABLED):
+        raise HTTPException(status_code=403, detail="Shared-account order writes not enabled")
+    if not qmt_service.connected or not qmt_service.write_ready:
+        raise HTTPException(status_code=503, detail="Broker write path is not ready")
+    return await _call_api(coordinator.submit, strategy_id, request)
+
+
+@router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/refresh")
+async def refresh_strategy_order(strategy_id: str, intent_id: str,
+                                 x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if settings.SHARED_ACCOUNT_MODE != "enforced":
+        raise HTTPException(status_code=403, detail="Execution reconciliation requires the enforced boundary")
+    return await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).refresh,
+                           strategy_id, intent_id)
+
+
+@router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/cancel")
+async def cancel_strategy_order(strategy_id: str, intent_id: str,
+                                x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if (settings.SHARED_ACCOUNT_MODE != "enforced"
+            or not settings.SHARED_ACCOUNT_ORDER_WRITES_ENABLED
+            or not settings.TRADING_ENABLED):
+        raise HTTPException(status_code=403, detail="Shared-account order writes not enabled")
+    if not qmt_service.connected or not qmt_service.write_ready:
+        raise HTTPException(status_code=503, detail="Broker cancel path not ready")
+    return await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).cancel,
+                           strategy_id, intent_id)
 
 @router.get("/assets")
 async def get_assets():
@@ -313,6 +440,8 @@ async def get_trading_dates(market: str, start_time: str, end_time: str):
 
 @router.delete("/orders/{order_id}")
 async def cancel_order(order_id: str):
+    if settings.SHARED_ACCOUNT_MODE == "enforced":
+        raise HTTPException(status_code=409, detail="Legacy cancel disabled: strategy ownership required")
     """按订单号撤单，并回查确认委托真的到了终态。
 
     为什么要多查一次（约 +120ms）：`result_code=0` 只说明撤单指令被 QMT 受理，

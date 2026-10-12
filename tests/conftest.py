@@ -23,6 +23,8 @@ os.environ.setdefault("ACCOUNT_ID", "test-account")
 os.environ.setdefault("LOG_TO_FILE", "False")
 # Never let a test inherit a live trading switch from the developer's .env.
 os.environ["TRADING_ENABLED"] = "False"
+os.environ["SHARED_ACCOUNT_MODE"] = "off"
+os.environ["SHARED_ACCOUNT_ORDER_WRITES_ENABLED"] = "False"
 # The account id the compat layer would otherwise read from the real client
 # config file sitting in the project root.
 os.environ.setdefault("BIGQMT_ACCOUNT_ID", "test-account")

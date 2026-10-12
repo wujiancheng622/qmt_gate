@@ -305,6 +305,10 @@ def _trade_to_dict(trade) -> Dict:
         # 不能直接取 traded_time —— 查询路径上它恒为 0，见 _trade_timestamp
         "traded_time": _trade_timestamp(trade),
         "traded_amount": getattr(trade, "traded_amount", None),
+        # The BigQMT compatibility trade exposes native DEAL commissions.
+        # Keep this additive: existing SDK consumers ignore unknown keys.
+        # A zero or missing value is NOT proof that the broker charged no fee.
+        "commission": getattr(trade, "commission", None),
         "strategy_name": getattr(trade, "strategy_name", ""),
         "order_remark": getattr(trade, "order_remark", ""),
         # direction 恒为 48，判买卖请用 side

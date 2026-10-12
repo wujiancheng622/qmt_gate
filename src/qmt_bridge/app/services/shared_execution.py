@@ -1,0 +1,524 @@
+"""Single-send gateway seam; no automatic retries on unknown broker outcomes.
+
+The implementation accepts an injected broker adapter so offline tests exercise
+the same admission and dispatch path without importing or contacting QMT.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, time as civil_time
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
+import hashlib
+import json
+import time
+import uuid
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+from .shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger, rounded_broker_fee_cents, to_cents
+
+
+@dataclass(frozen=True)
+class StrategyOrder:
+    request_id: str
+    stock_code: str
+    volume: int
+    direction: int
+    limit_price: str
+    fee_ceiling: str
+    order_remark: str = ""
+    send_price: str | None = None
+
+
+class SharedOrderCoordinator:
+    def __init__(self, ledger: SharedAccountLedger, *, broker,
+                 require_market_session: bool = True,
+                 market_clock: Callable[[], datetime] | None = None):
+        self.ledger, self.broker = ledger, broker
+        self.require_market_session = require_market_session
+        self.market_clock = market_clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
+
+    def _require_session(self) -> datetime:
+        current = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
+        clock = current.time()
+        in_session = ((civil_time(9, 30) <= clock < civil_time(11, 30))
+                      or (civil_time(13, 0) <= clock < civil_time(15, 0)))
+        if current.weekday() >= 5 or not in_session:
+            raise AccountBlocked("broker order outside verified weekday trading session")
+        day = current.strftime("%Y%m%d")
+        if getattr(self, "_verified_session_day", None) != day:
+            try:
+                calendar = self.broker.get_trading_calendar("SH", day, day)
+            except Exception as exc:
+                raise AccountBlocked("exchange trading-day calendar unavailable") from exc
+            if not isinstance(calendar, list) or day not in calendar:
+                raise AccountBlocked("exchange calendar does not confirm this trading day")
+            self._verified_session_day = day
+        return current
+
+    def _check_broker_identity_and_positions(self, *, reconcile: bool = True) -> list[dict]:
+        """Never mistake the gateway's configured account for broker evidence.
+
+        The current adapter returns an account ID on each position row. A
+        completely empty account cannot prove identity through this contract;
+        it needs a separate verified account-info read before opening trading.
+        """
+        token = self.ledger.observation_token() if reconcile else None
+        rows = self.broker.get_positions()
+        if not isinstance(rows, list) or not rows:
+            raise AccountBlocked("broker account identity unavailable from positions")
+        for row in rows:
+            if (not isinstance(row, dict) or not row.get("account_id")
+                    or str(row["account_id"]) != self.ledger.broker_account):
+                raise AccountBlocked("broker position account identity mismatch")
+        if reconcile:
+            self.ledger.reconcile_positions(rows, expected_token=token)
+        return rows
+
+    def _observe_broker_cash(self) -> None:
+        """Refill buying power only at a fresh, completely idle broker boundary.
+
+        With any local unresolved intent, incoming cash is conservative-only.
+        At an idle boundary the QMT order book also must have no working or
+        unknown order, including manual/external orders, before cash can rise.
+        """
+        token = self.ledger.observation_token()
+        available = self._broker_cash_floor(getattr(self.broker.get_assets(), "cash", None))
+        if self.ledger.has_pending_intents():
+            self.ledger.broker_observation(available, observed_at=time.time(), expected_token=token)
+            return
+        observed_orders = self.broker.query_orders(False)
+        if not isinstance(observed_orders, list) or any(
+            not isinstance(x, dict) or x.get("order_status") not in (53, 54, 56, 57)
+            for x in observed_orders
+        ):
+            raise AccountBlocked("broker has unknown/working external order; cash cannot be rebased")
+        self.ledger.broker_observation(available, observed_at=time.time(),
+                                      reconciled=True, expected_token=token)
+
+    def _market_buy_ceiling(self, security: str, current: datetime,
+                            *, exact_price: Decimal | None = None) -> int:
+        """Validate live instrument data; never change the requested execution price."""
+        detail = self.broker.get_instrument_detail(security)
+        tick = self.broker.get_tick_data(security)
+        if not isinstance(detail, dict) or not isinstance(tick, dict):
+            raise AccountBlocked("price-band or tick data unavailable")
+        suspension = detail.get("InstrumentStatus")
+        if type(suspension) is int and suspension > 0:
+            raise AccountBlocked("broker instrument is suspended from trading")
+        # These fields are the supported local cash-stock adapter contract.
+        # IsTrading cannot override suspension, units or the live session.
+        if (not security.endswith((".SH", ".SZ"))
+                or type(suspension) is not int or suspension > 0
+                or type(detail.get("VolumeMultiple")) is not int or detail["VolumeMultiple"] != 1
+                or type(tick.get("openInt")) not in (int, float) or tick["openInt"] != 13
+                or type(tick.get("stockStatus")) is not int or tick["stockStatus"] != 3
+                or detail.get("IsTrading") is not None and type(detail["IsTrading"]) is not bool):
+            raise AccountBlocked("broker instrument lacks the supported continuous cash-stock evidence")
+        upper = to_cents(detail.get("UpStopPrice"), round_up=True)
+        if upper <= 0:
+            raise AccountBlocked("positive authoritative exchange upper price required")
+        if exact_price is not None:
+            try:
+                lower_exact = Decimal(str(detail.get("DownStopPrice")))
+                upper_exact = Decimal(str(detail["UpStopPrice"]))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise AccountBlocked("fixed-price exchange band unavailable") from exc
+            if (not lower_exact.is_finite() or not upper_exact.is_finite()
+                    or not 0 < lower_exact <= exact_price <= upper_exact):
+                raise AccountBlocked("fixed execution price outside verified exchange band")
+        raw_time = tick.get("time")
+        if type(raw_time) not in (int, float):
+            raise AccountBlocked("tick timestamp missing")
+        stamp = raw_time / 1000 if raw_time > 10**11 else raw_time
+        # The session clock was sampled BEFORE requesting broker tick data.
+        # A perfectly valid quote may be milliseconds newer than that sample;
+        # compare with a fresh local observation taken AFTER retrieving it.
+        # Keep the strict no-future/no-stale safety rule.
+        age = time.time() - stamp
+        if not 0 <= age <= 120:
+            raise AccountBlocked("cannot reserve peer-price order from stale tick")
+        if datetime.fromtimestamp(stamp, ZoneInfo("Asia/Shanghai")).date() != current.date():
+            raise AccountBlocked("peer-price tick is from another trading date")
+        quote = tick.get("lastPrice")
+        if type(quote) not in (int, float) or not 0 < float(quote) <= float(detail["UpStopPrice"]):
+            raise AccountBlocked("tick inconsistent with price band")
+        return upper
+
+    @staticmethod
+    def _price_cents_ceiling(value: object) -> int:
+        """ETF prices can have three decimals; reserve upward, send unchanged."""
+        try:
+            v = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise ValueError("unusable execution price") from exc
+        if not v.is_finite() or v < 0:
+            raise ValueError("invalid execution price")
+        return int((v * 100).to_integral_value(rounding=ROUND_CEILING))
+
+    @staticmethod
+    def _broker_cash_floor(value: object) -> int:
+        try:
+            raw = Decimal(str(value))
+        except Exception as exc:
+            raise AccountBlocked("broker cash is not numeric") from exc
+        if not raw.is_finite() or raw < 0:
+            raise AccountBlocked("broker cash is unavailable")
+        return int((raw * 100).to_integral_value(rounding=ROUND_FLOOR))
+
+    @staticmethod
+    def _request_identity(request: StrategyOrder, remark: str) -> str:
+        def number(value: object) -> str:
+            try:
+                result = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError("invalid request economics") from exc
+            if not result.is_finite() or result < 0:
+                raise ValueError("invalid request economics")
+            return format(result.normalize(), "f")
+
+        intended = request.limit_price if request.send_price is None else request.send_price
+        price, send_price = number(request.limit_price), number(intended)
+        if price != send_price:
+            raise ValueError("execution price must match the immutable request")
+        return json.dumps([request.stock_code, request.volume, int(request.direction),
+                           price, send_price, number(request.fee_ceiling), remark],
+                          separators=(",", ":"))
+
+    @staticmethod
+    def _replay_response(original: dict) -> dict:
+        answer = {"intent_id": original["intent_id"], "status": original["state"],
+                  "sent_again": False}
+        if original.get("provisional_ack"):
+            answer["provisional_order_id"] = original["provisional_ack"]
+        if original.get("local_rejection"):
+            answer.update(status="REJECTED", submission_outcome="NOT_SUBMITTED",
+                          reason=original["local_rejection"], request_id=original["request_id"])
+        return answer
+
+    def lookup_request(self, strategy: str, request: StrategyOrder) -> dict | None:
+        """Authenticated idempotency lookup, permitted while writes are disabled."""
+        if (not strategy or not request.request_id or not request.stock_code
+                or request.direction not in (23, 24)
+                or type(request.volume) is not int or request.volume <= 0):
+            raise ValueError("invalid immutable request identity")
+        key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
+        remark = request.order_remark or f"SA:{key}"
+        original = self.ledger.find_request(strategy, request.request_id,
+                                             self._request_identity(request, remark))
+        return None if original is None else self._replay_response(original)
+
+    def submit(self, strategy: str, request: StrategyOrder) -> dict:
+        """Separate a provable local refusal from an uncertain broker call."""
+        if (not strategy or not request.request_id or not request.stock_code
+                or type(request.volume) is not int or request.volume <= 0
+                or request.direction not in (23, 24)):
+            raise ValueError("invalid shared order identity")
+        key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
+        remark = request.order_remark or f"SA:{key}"
+        submission = self._request_identity(request, remark)
+        try:
+            return self._submit_once(strategy, request)
+        except Exception as exc:
+            # A failed pre-send READ (including TimeoutError) is not itself
+            # an unknown broker order. The transactional rejection helper
+            # proves whether dispatch has happened; after DISPATCHING it
+            # must return the original unresolved intent, never a refusal.
+            rejected = self.ledger.reject_unsubmitted(
+                strategy, request.request_id, submission, intent_id=uuid.uuid4().hex,
+                security=request.stock_code, side="BUY" if request.direction == 23 else "SELL",
+                quantity=request.volume,
+                trade_day=self.market_clock().strftime("%Y%m%d"), remark=remark,
+                reason=str(exc),
+            )
+            if rejected.get("local_rejection"):
+                raise AdmissionRejected(request.request_id, rejected["intent_id"],
+                                         rejected["local_rejection"]) from exc
+            # A concurrent dispatcher already crossed its durable send barrier.
+            # Returning its identity is safe; claiming NOT_SUBMITTED is not.
+            return self._replay_response(rejected)
+
+    def _submit_once(self, strategy: str, request: StrategyOrder) -> dict:
+        """Persist intent/reservation before invoking the broker exactly once.
+
+        Funding ceilings are separate from exact request identity. A replay is
+        a lookup even if the broker is now unavailable or the session changed.
+        It never claims a stranded PREPARED intent on behalf of its first sender.
+        """
+        if request.direction not in (23, 24) or type(request.volume) is not int or request.volume <= 0:
+            raise ValueError("valid direction and positive whole share volume required")
+        # BigQMT can create multiple broker orders once volume reaches 1m.
+        # Keep the first implementation below that threshold; otherwise a
+        # single returned order ID could hide other working broker children.
+        if request.volume >= 1_000_000:
+            raise AccountBlocked("multi-child broker submission is not supported yet")
+        if not strategy or not request.request_id or not request.stock_code:
+            raise ValueError("stable strategy, request and stock identifiers required")
+        short_key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
+        remark = request.order_remark or f"SA:{short_key}"
+        if len(remark) > 128:
+            raise ValueError("broker remark exceeds the supported local boundary")
+        submission = self._request_identity(request, remark)
+        original = self.ledger.find_request(strategy, request.request_id, submission)
+        if original is not None:
+            return self._replay_response(original)
+        current = self._require_session() if self.require_market_session else self.market_clock()
+        requested = self._price_cents_ceiling(request.limit_price)
+        intended_send = request.limit_price if request.send_price is None else request.send_price
+        send_amount = self._price_cents_ceiling(intended_send)
+        if send_amount == 0:
+            limit = self._market_buy_ceiling(request.stock_code, current)
+        else:
+            if (requested <= 0
+                    or Decimal(str(intended_send)) != Decimal(str(request.limit_price))):
+                raise ValueError("fixed-price execution must match its funding reservation")
+            limit = requested
+            if self.require_market_session:
+                self._market_buy_ceiling(request.stock_code, current,
+                                         exact_price=Decimal(str(intended_send)))
+        cap_gross = limit * request.volume
+        # Conservatively reserve per-order costs, including prospective stock
+        # sale taxes. This is NOT the fee actually booked on eventual fills.
+        conservative_fee = int((Decimal(cap_gross) * Decimal("0.002")).to_integral_value(rounding=ROUND_CEILING))
+        fees = max(to_cents(request.fee_ceiling, round_up=True), conservative_fee, 500)
+        side = "BUY" if request.direction == 23 else "SELL"
+        day = current.strftime("%Y%m%d")
+        from qmt_bridge.app.schemas.models import Direction, OrderRequest
+        broker_request = OrderRequest(
+            stock_code=request.stock_code, volume=request.volume,
+            price=float(Decimal(str(intended_send))),
+            direction=Direction(request.direction), strategy_id=strategy,
+            order_remark=remark,
+        )
+        self._check_broker_identity_and_positions()
+
+        # A new broker observation may lower, never naively increase, the
+        # conservative headroom while unknown/working orders are present.
+        self._observe_broker_cash()
+
+        proposed_id = uuid.uuid4().hex
+        intent = self.ledger.reserve(
+            strategy, request.request_id, request.stock_code, side, request.volume,
+            limit, fees, intent_id=proposed_id, trade_day=day,
+            order_remark=remark, submission=submission,
+        )
+        if intent != proposed_id:
+            return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
+        if self.require_market_session and self._require_session().strftime("%Y%m%d") != day:
+            raise AccountBlocked("trading date changed before dispatch")
+        if not self.ledger.claim_dispatch(intent):
+            return self._replay_response(self.ledger.intent_view(intent))
+        try:
+            reply = self.broker.submit_order(broker_request)
+        except BaseException:
+            # The call may still complete in another thread after HTTP 504.
+            # The DISPATCHING/UNKNOWN reservation must remain durable.
+            self.ledger.mark_unknown(intent)
+            return {"intent_id":intent,"status":"UNKNOWN","sent_again":False}
+        if reply is None or not str(reply).strip() or str(reply) == "0" or str(reply).startswith("-"):
+            self.ledger.mark_unknown(intent)
+            return {"intent_id":intent,"status":"UNKNOWN","sent_again":False}
+        self.ledger.save_provisional_ack(intent, str(reply))
+        return {"intent_id":intent,"status":"UNKNOWN","provisional_order_id":str(reply),
+                "sent_again":False}
+
+    @staticmethod
+    def _broker_side(row: dict) -> str:
+        side = row.get("side")
+        order_type = row.get("order_type")
+        if side not in ("BUY", "SELL"):
+            side = {23: "BUY", 24: "SELL"}.get(order_type)
+        if side not in ("BUY", "SELL"):
+            raise AccountBlocked("broker trade direction is unavailable")
+        if order_type in (23, 24) and side != {23: "BUY", 24: "SELL"}[order_type]:
+            raise AccountBlocked("broker side and order_type disagree")
+        return side
+
+    @staticmethod
+    def _broker_day(row: dict, field: str) -> str:
+        raw = row.get(field)
+        try:
+            stamp = float(raw)
+            if not 946684800 <= stamp < 4102444800:
+                raise ValueError("not a Unix timestamp")
+            return datetime.fromtimestamp(stamp, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        except (ValueError, OverflowError, TypeError) as exc:
+            raise AccountBlocked("broker event has no trusted trading day") from exc
+
+    def refresh(self, strategy: str, intent_id: str) -> dict:
+        """Reconcile by unique remark and *all* orders and fills from QMT.
+
+        This may be invoked after 504/restart. It never submits a second order,
+        never cancels, and never releases on a mere cancel ACK. Missing fee
+        evidence leaves orders conservatively unsettled.
+        """
+        intent = self.ledger.intent_view(intent_id)
+        if intent["strategy_id"] != strategy:
+            raise AccountBlocked("another strategy owns this order")
+        settled_backfill = intent["state"] == "DONE"
+        if settled_backfill and not self.ledger.needs_event_backfill(intent_id):
+            return {**intent, "reconciled": True, "reason": "ALREADY_SETTLED"}
+        # Recovery must still work when another instrument has an unrelated
+        # inventory break. Only new-order admission performs global reconciliation.
+        self._check_broker_identity_and_positions(reconcile=False)
+        orders = self.broker.query_orders(False)
+        trades = self.broker.query_trades()
+        if not isinstance(orders, list) or not isinstance(trades, list):
+            raise AccountBlocked("authoritative full broker order/trade query unavailable")
+        ours = []
+        seen_order = set()
+        for row in orders:
+            if not isinstance(row, dict):
+                raise AccountBlocked("malformed broker order row")
+            if row.get("order_remark") != intent["order_remark"]:
+                continue
+            if self._broker_day(row, "order_time") != intent["trade_day"]:
+                raise AccountBlocked("order remark reused on another trading date")
+            if row.get("stock_code") != intent["security"] or self._broker_side(row) != intent["side"]:
+                raise AccountBlocked("broker order identity contradicts intended security/side")
+            broker_id = str(row.get("order_id") or "")
+            volume = row.get("order_volume")
+            status, reported = row.get("order_status"), row.get("traded_volume")
+            if (not broker_id or broker_id in seen_order
+                    or type(volume) is not int or volume <= 0
+                    or type(status) is not int or status not in range(48,58)
+                    or type(reported) is not int or not 0 <= reported <= volume):
+                raise AccountBlocked("unusable broker order identity/status")
+            seen_order.add(broker_id)
+            ours.append((row, broker_id, volume, status, reported))
+        if not ours:
+            return {**intent, "reconciled": False, "reason": "NO_AUTHORITATIVE_ORDER"}
+        # First phase supports only one broker order per intent. The gateway
+        # rejects >=1m shares and avoids BigQMT automatic split submissions.
+        if len(ours) != 1 or sum(item[2] for item in ours) != intent["quantity"]:
+            raise AccountBlocked("broker child set does not match submitted quantity")
+        accepted = {x[1] for x in ours}
+        for _, child_id, qty, status, reported in ours:
+            if settled_backfill:
+                if not any(c["broker_order_id"] == child_id and c["quantity"] == qty
+                           and c["trade_day"] == intent["trade_day"]
+                           and c["exchange"] == intent["security"].split(".")[-1]
+                           for c in intent["children"]):
+                    raise AccountBlocked("settled replay has a new broker child identity")
+            else:
+                self.ledger.bind_child(intent_id, intent["trade_day"],
+                                       intent["security"].split(".")[-1], child_id, qty)
+        own_trades = []
+        for trade in trades:
+            if not isinstance(trade, dict):
+                raise AccountBlocked("malformed broker trade row")
+            if str(trade.get("order_id") or "") not in accepted:
+                continue
+            if (trade.get("order_remark") != intent["order_remark"]
+                    or trade.get("stock_code") != intent["security"]
+                    or self._broker_side(trade) != intent["side"]
+                    or self._broker_day(trade, "traded_time") != intent["trade_day"]):
+                raise AccountBlocked("broker fill cannot be attributed unambiguously")
+            own_trades.append(trade)
+        fresh_fills = self.ledger.record_broker_fills(intent_id, own_trades)
+        for row, child_id, _, status, reported in ours:
+            self.ledger.observe_child(intent["trade_day"], intent["security"].split(".")[-1],
+                                      child_id, status, reported, event=row)
+        if settled_backfill:
+            complete = not self.ledger.needs_event_backfill(intent_id)
+            return {**self.ledger.intent_view(intent_id), "reconciled": complete,
+                    "reason": "REPLAY_BACKFILLED" if complete else "REPLAY_MATERIAL_PENDING"}
+        total_fee_raw, known_fee = self.ledger.fill_fee_summary(intent_id)
+        if any(fresh_fills.get(item[1], 0) != item[4] for item in ours):
+            return {**self.ledger.intent_view(intent_id), "reconciled": False,
+                    "reason": "FRESH_ORDER_TRADE_MISMATCH"}
+        # This is a *candidate* child set, not a definitive proof. Terminal
+        # confirmation still requires consistent, complete broker observations.
+        self.ledger.mark_send_complete(intent_id, full_child_set_verified=True)
+        result = self.ledger.intent_view(intent_id)
+        result["reconciled"] = False
+        if all(x[3] in (53,54,56,57) for x in ours):
+            expected = sum(x[4] for x in ours)
+            if result["filled"] != expected:
+                return {**result, "reason": "ORDER_TRADE_MISMATCH"}
+            # Broker positions may lag the order/trade queries. Keep this
+            # execution pending (rather than permanently declaring an external
+            # inventory break) until the current target position also agrees.
+            final_positions = self._check_broker_identity_and_positions(reconcile=False)
+            final_qty = next((r["volume"] for r in final_positions
+                              if r["stock_code"] == intent["security"]), 0)
+            ledger_qty = next(r["quantity"] for r in self.ledger.view(strategy)["positions"]
+                              if r["security"] == intent["security"])
+            if final_qty != ledger_qty:
+                return {**result, "reason": "BROKER_POSITION_PENDING"}
+            if intent["side"] == "SELL":
+                self.ledger.close_sell_execution(intent_id)
+                result = {**self.ledger.intent_view(intent_id), "reconciled": False}
+            total_fee = rounded_broker_fee_cents(total_fee_raw)
+            if result["filled"] and (not known_fee or total_fee <= 0):
+                return {**result, "reason": "BROKER_FEE_UNKNOWN"}
+            # Stock SELLS with actual fills may also incur taxes absent
+            # from QMT DEAL commission; don't book only its partial fee.
+            # A verified terminal sale with ZERO fills incurs no stock sale
+            # stamp tax. It must release reserved sellable shares, otherwise
+            # a completely cancelled Policy SELL is permanently stuck.
+            if intent["side"] == "SELL" and strategy == "policy" and result["filled"]:
+                return {**result, "reason": "STOCK_SELL_TAX_UNVERIFIED"}
+            self.ledger.settle(intent_id, total_fee)
+            return {**self.ledger.intent_view(intent_id), "reconciled": True}
+        return {**result, "reason": "BROKER_ORDER_STILL_WORKING"}
+
+    def cancel(self, strategy: str, intent_id: str) -> dict:
+        """One authorized cancel attempt; resource release requires refresh."""
+        intent = self.ledger.intent_view(intent_id)
+        if intent["strategy_id"] != strategy:
+            raise AccountBlocked("another strategy owns this order")
+        today = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        if intent["trade_day"] != today:
+            raise AccountBlocked("old trading-day order cannot cancel a possibly reused broker ID")
+        refreshed = self.refresh(strategy, intent_id)
+        if refreshed.get("reason") == "NO_AUTHORITATIVE_ORDER":
+            raise AccountBlocked("current broker order identity cannot be verified for cancel")
+        pending = self.ledger.cancel_requested(strategy, intent_id)
+        results = []
+        all_rejected = True
+        for _day, _exchange, order_id in pending:
+            try:
+                code = self.broker.cancel_order(order_id)
+                accepted = type(code) is int and code == 0
+                all_rejected = all_rejected and type(code) is int and code != 0
+                results.append({"broker_order_id": order_id, "command_accepted": accepted})
+            except Exception:
+                all_rejected = False
+                results.append({"broker_order_id": order_id, "command_accepted": False})
+        if all_rejected:
+            self.ledger.record_cancel_rejection(strategy, intent_id)
+        return {"intent_id": intent_id, "status": "CANCEL_REJECTED" if all_rejected else "CANCEL_PENDING",
+                "orders": results, "confirmed": False}
+
+    def account_snapshot(self, strategy: str) -> dict:
+        """Strategy virtual equity based on its own broker-confirmed shares."""
+        broker_positions = self._check_broker_identity_and_positions()
+        snapshot = self.ledger.view(strategy)
+        rows = {row.get("stock_code"): row for row in broker_positions}
+        value = Decimal(0)
+        for owned in snapshot["positions"]:
+            qty = owned["quantity"]
+            actual = rows.get(owned["security"])
+            if (actual.get("volume", 0) if actual is not None else 0) != qty:
+                raise AccountBlocked("pending snapshot quantity requires execution reconciliation before valuation")
+            if qty <= 0:
+                continue
+            if actual is None or actual.get("market_value") is None:
+                raise AccountBlocked("owned position has no broker valuation")
+            mark = Decimal(str(actual["market_value"]))
+            if not mark.is_finite() or mark < 0:
+                raise AccountBlocked("invalid broker valuation")
+            # Broker double representation may have harmless trailing noise;
+            # quantization changes displayed mark, never broker cash.
+            value += mark.quantize(Decimal("0.01"))
+        snapshot["market_value"] = str(value)
+        snapshot["economic_equity"] = str(Decimal(snapshot["accounting_cash"]) + value)
+        snapshot["valuation_source"] = "BROKER_POSITIONS_CURRENT"
+        return snapshot
+
+    def scoped_events(self, strategy: str) -> dict[str, list[dict]]:
+        """Replay only committed facts; a GET never admits broker observations."""
+        day = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        return self.ledger.accepted_events(strategy, day)

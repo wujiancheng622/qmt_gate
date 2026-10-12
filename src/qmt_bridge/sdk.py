@@ -12,6 +12,7 @@
 """
 
 import asyncio
+import re
 import json
 import logging
 from dataclasses import dataclass
@@ -57,6 +58,14 @@ class QMTClientConfig:
     timeout: int = 60  # 请求超时（秒）
     max_retries: int = 3  # 最大重试次数
     retry_delay: float = 1.0  # 重试延迟（秒）
+
+
+class OrderNotSubmittedError(RuntimeError):
+    """A durable coordinator refusal; never constructed from a generic 4xx."""
+
+    def __init__(self, request_id: str, intent_id: str, reason: str):
+        super().__init__(reason)
+        self.request_id, self.intent_id = request_id, intent_id
 
 
 class QMTClient:
@@ -115,7 +124,7 @@ class QMTClient:
 
         is_order_post = (
             method.upper() == "POST"
-            and path_or_url.split("?", 1)[0].rstrip("/").endswith("/orders")
+            and path_or_url.split("?", 1)[0].rstrip("/").endswith(("/orders", "/cancel"))
         )
         attempts = 1 if is_order_post else self.max_retries
 
@@ -230,6 +239,95 @@ class QMTClient:
         status, data = await self._request_json_with_retry("GET", "/trades")
         if status != 200:
             raise RuntimeError(f"get_trades failed: {data}")
+        return data
+
+    @staticmethod
+    def _strategy_path(strategy_id: str, token: str) -> tuple[str, dict]:
+        """A private strategy token cannot be inferred from a broker account ID."""
+        if not isinstance(strategy_id, str) or strategy_id in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", strategy_id):
+            raise ValueError("invalid strategy identity")
+        if not isinstance(token, str) or len(token) < 24:
+            raise ValueError("explicit strategy credential required")
+        return f"/strategy-accounts/{strategy_id}", {"X-Strategy-Token": token}
+
+    async def get_strategy_account(self, strategy_id: str, token: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry("GET", path, headers=headers)
+        if status != 200:
+            raise RuntimeError(f"strategy account unavailable: {status} {data}")
+        return data
+
+    async def get_strategy_orders(self, strategy_id: str, token: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry("GET", path + "/orders", headers=headers)
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("orders"), list):
+            raise RuntimeError("strategy order query unavailable")
+        return data
+
+    async def get_strategy_events(self, strategy_id: str, token: str) -> Dict:
+        """Return only centrally attributed broker observations, never WS hints."""
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry("GET", path + "/events", headers=headers)
+        if (status != 200 or not isinstance(data, dict)
+                or not isinstance(data.get("orders"), list)
+                or not isinstance(data.get("trades"), list)):
+            raise RuntimeError("strategy event reconciliation unavailable")
+        return data
+
+    async def get_strategy_pending_intents(self, strategy_id: str, token: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry("GET", path + "/intents", headers=headers)
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("intents"), list):
+            raise RuntimeError("strategy recovery cursor unavailable")
+        return data
+
+    async def get_strategy_trades(self, strategy_id: str, token: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry("GET", path + "/trades", headers=headers)
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("trades"), list):
+            raise RuntimeError("strategy trade query unavailable")
+        return data
+
+    async def submit_strategy_order(self, strategy_id: str, token: str, order: Dict) -> Dict:
+        """Exactly one HTTP POST; same request_id must be reused after timeout."""
+        path, headers = self._strategy_path(strategy_id, token)
+        if not isinstance(order, dict) or not order.get("request_id"):
+            raise ValueError("persistent request_id required before sending")
+        status, data = await self._request_json_with_retry(
+            "POST", path + "/orders", headers=headers, json=order,
+        )
+        evidence = data.get("detail") if isinstance(data, dict) and status == 409 else data
+        if (isinstance(evidence, dict)
+                and evidence.get("submission_outcome") == "NOT_SUBMITTED"
+                and evidence.get("intent_id")
+                and evidence.get("request_id") == order["request_id"]
+                and (status == 409 or status == 202 and evidence.get("status") == "REJECTED")):
+            raise OrderNotSubmittedError(order["request_id"], evidence["intent_id"],
+                                          str(evidence.get("reason", "shared admission rejected")))
+        if status != 202 or not isinstance(data, dict) or not data.get("intent_id"):
+            raise RuntimeError("strategy order result unavailable; reconcile existing request_id")
+        return data
+
+    async def refresh_strategy_order(self, strategy_id: str, token: str, intent_id: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        if not isinstance(intent_id, str) or intent_id in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", intent_id):
+            raise ValueError("invalid intent identity")
+        status, data = await self._request_json_with_retry(
+            "POST", path + f"/orders/{intent_id}/refresh", headers=headers,
+        )
+        if status != 200:
+            raise RuntimeError("strategy reconciliation failed; do not retry trade")
+        return data
+
+    async def cancel_strategy_order(self, strategy_id: str, token: str, intent_id: str) -> Dict:
+        path, headers = self._strategy_path(strategy_id, token)
+        if not isinstance(intent_id, str) or intent_id in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", intent_id):
+            raise ValueError("invalid intent identity")
+        status, data = await self._request_json_with_retry(
+            "POST", path + f"/orders/{intent_id}/cancel", headers=headers,
+        )
+        if status != 200:
+            raise RuntimeError("cancel request uncertain; query broker state")
         return data
 
     async def get_kline(

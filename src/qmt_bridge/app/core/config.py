@@ -119,6 +119,31 @@ class Settings:
         # 交易开关是最重要的安全阀之一。
         # 即便服务已经连上真实 QMT，只要这里是 False，下单接口也会被路由层拒绝。
         self.TRADING_ENABLED = str(os.getenv("TRADING_ENABLED", "False")).strip().lower() == "true"
+        # OFF preserves the current gateway. SHADOW disables shared writes only; ENFORCED
+        # blocks all legacy direct orders/cancels and requires strategy-scoped
+        # order submission. Neither mode is activated by merely importing code.
+        self.SHARED_ACCOUNT_MODE = os.getenv("SHARED_ACCOUNT_MODE", "off").strip().lower()
+        if self.SHARED_ACCOUNT_MODE not in ("off", "shadow", "enforced"):
+            raise ValueError("SHARED_ACCOUNT_MODE must be off/shadow/enforced")
+        self.SHARED_ACCOUNT_DB = os.getenv("SHARED_ACCOUNT_DB", "data/shared_account.sqlite3")
+        self.SHARED_ACCOUNT_ORDER_WRITES_ENABLED = (
+            os.getenv("SHARED_ACCOUNT_ORDER_WRITES_ENABLED", "False").strip().lower() == "true"
+        )
+        self.SHARED_ACCOUNT_TOKENS = {}
+        if self.SHARED_ACCOUNT_MODE != "off":
+            raw_tokens = os.getenv("SHARED_ACCOUNT_TOKENS_JSON", "")
+            try:
+                self.SHARED_ACCOUNT_TOKENS = json.loads(raw_tokens)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("strategy tokens must be explicit JSON mapping") from exc
+            if (not isinstance(self.SHARED_ACCOUNT_TOKENS, dict)
+                    or not self.SHARED_ACCOUNT_TOKENS
+                    or not all(isinstance(k, str) and k
+                               and isinstance(v, str) and v.isascii() and len(v) >= 24
+                               for k, v in self.SHARED_ACCOUNT_TOKENS.items())):
+                raise ValueError("each strategy requires its own nonempty 24+ char token")
+            if len(set(self.SHARED_ACCOUNT_TOKENS.values())) != len(self.SHARED_ACCOUNT_TOKENS):
+                raise ValueError("strategy credentials must be distinct")
 
         # ============ 超时配置 ============
         # QMT连接超时（启动时连接QMT终端）

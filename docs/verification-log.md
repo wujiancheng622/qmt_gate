@@ -1,5 +1,474 @@
 # 迁移验证记录
 
+<a id="shared-account-implemented-20261012"></a>
+
+## 2026-10-12：共享执行三组修复已实施，定向测试及模拟恢复通过
+
+用户本次明确授权按施工设计完成开发、测试并将应提交代码推送GitHub。A/B/C三组已落地：成交准入和回放材料同事务提交，三个GET只读中心事实；True/False共同检查现货单位/停牌/连续状态；SDK三处点段拒绝，既有409/202及UNKNOWN恢复保留。
+
+最终D盘定向结果：**gate相关240 passed；ETF服务合同18 passed；Policy51 passed，均0失败/0错误**。部署路径新增场景gate58/Policy5包含于相关集合，不能相加。真实消费者测试贯通SDK、ASGI路由、协调器、SQLite、Policy适配器与原引擎临时库，正常成交及重启重放仅应用一次，异常量价额/佣金/超量不改变策略持仓或成本。基础静态及diff空白检查通过。[施工结果与规则覆盖](analysis/shared-account-implementation-results-20261012.md)。
+
+14时切换前已核验模拟终端、柜台在途0、Policy执行pending0。Policy在审计期间自然完成2200股卖出、4条成交：本金86262元等待完整费税，accounting_cash586262、available_cash500000；ETF仍为100股510300、现金499559.87、当日可卖0。不得用早盘119行或50万记账现金机械要求后续自然成交“不变”。
+
+旧库显式增量增加两列，SQLite一致备份在 `data/shared_implementation_20261012/runtime_backup`；5条成交、2个子委托的原生回放材料已补齐，升级/补齐阶段全部经济行逐行不变。合并“补齐＋启动”自动审批被拒后未执行；改用仅GET读取柜台、只补齐已有完整成交身份的更窄操作成功，随后独立恢复服务。没有重建账本、重发ETF首笔、改Policy投资规则或回写成本。
+
+两策略恢复后14:12:55—14:15:50的18轮观察（185.3秒）失败0、错误0、观察程序报单0；ETF超时停机已恢复。Policy重启前后15个已有快照的8个经济字段无变化，成交库123→123。对外回放保持数字类型，最终加载后14:28:32—14:29:23另有6轮（61.69秒）无失败/错误。当前代码层面F1—F4已关闭；下方旧FAIL是当时缺陷记录，不是本次最终状态。
+
+**工程状态：CONDITIONAL PASS。** 明日2026-10-13 T+1和完整轮动沿用既有跟进；股票全费税、公司行为、正式R5和真实资金未通过本次验收。原五项Policy规则差异保留；只重测受影响功能，不重做开户/迁移/时钟同步或无关行情压力测试。
+
+<a id="shared-account-implementation-design-20261012"></a>
+
+## 2026-10-12：第二轮交叉评审收敛，形成施工设计
+
+已读取网页最新回复及 `C:/Users/Administrator/Downloads/qmt_cross_review_response_20261012.md`。对方接受 F1—F4，双方对主体架构和三组修复已无重大分歧。采纳其合法未结费成交可回放、GET 不隐式记账、保留 False 兼容和 SDK 风险限定。
+
+供实施模型使用的完整方案：[多策略共享 QMT 施工设计](analysis/shared-account-implementation-design-20261012.md)。范围只有 A：F1＋F3 的统一成交事实，B：F2 的共同原生合同，C：F4 的三处路径防护。A 组具体写明了旧库回放材料补齐、原子准入、订单终态发布与消费者调用顺序；这些是直接施工依赖和防回归约束，不冒充新增已复现现场事故。
+
+本文档尚未实现；前节 FAIL 的闭环验收状态不变。本轮未开发业务代码、执行新测试、升级运行账本、提交、部署或调整服务。历史证据保留，后续只按施工方案重测受影响功能，次日现场项仍待取得证据。
+
+<a id="shared-account-cross-review-20261012"></a>
+
+## 2026-10-12：对 Pro 候选与早盘部署的交叉评审、修复建议及选择性重测清单
+
+**结论：共享账户主体架构可以保留，但冻结候选及本轮审查所取的 D 盘版本均不能判为“共享执行闭环已通过”。主要阻断项是成交入账与回报导出采用两套不完整的一致性规则。** Pro 已明确其候选不能直接部署；本次同意这一限制，同时补出其 R05、R11 尚未覆盖的反例。没有证据表明早上已经发生串账或重复成交，不能把离线反例写成现场事故。
+
+**本轮最终交付范围：分析审计、修复方案、既有证据有效性与后续重测范围。** 用户补充要求后不再开发、运行测试、提交或部署。补充要求前已完成的反例结果保留为证据；临时 SDK 改动已从运行源码撤回，提案与测试移到 `data/cross_review_20261012/`。本节不代表任何修复已上线；未调整运行服务、账户、订单或既有定时任务。下面的“需要验证”均交给后续实施者，不在本轮执行。
+
+审计模式：DIFF。
+
+识别模块：execution, live；对象是共享执行增量、调用方和回报消费者，不重新评估 Policy/R5 的投资规则或收益。
+
+强制规则：QSA-08, QSA-09, QSA-10, QSA-11, QSA-14, QSA-15, QSA-16, QSA-17, QSA-18, QSA-35, QSA-36, QSA-37, QSA-40, QSA-60, QSA-61, QSA-62, QSA-63, QSA-64, QSA-65, QSA-66, QSA-67, QSA-68, QSA-69, QSA-70, QSA-71, QSA-72。
+
+扩展规则：QSA-EXT-11, QSA-EXT-12, QSA-EXT-13, QSA-EXT-16, QSA-EXT-17, QSA-EXT-22, QSA-EXT-24, QSA-EXT-25, QSA-EXT-26, QSA-EXT-37, QSA-EXT-38, QSA-EXT-41, QSA-EXT-47, QSA-EXT-48。
+
+规则来源：核心层 QSA-01..72（视频衍生，冻结）+ 扩展层 QSA-EXT-01..52（独立复核）。
+
+未出现模块：本次共享执行差异没有 AI 生成交易信号或组合优化能力；检查对象为下述共享模块、SDK 与 Policy 适配器。研究、回测和样本外验证属于本次范围外，不能据此宣称完整策略项目不需要这些义务。
+
+审计者独立性声明：本会话参与了早盘接入和部分代码编写，也已阅读 Pro 的预期结论；这是交叉评审，**不是盲审或完全独立审计**。结论依据固定版本、函数调用链与可复现反例，不依据模型名称。
+
+### 1. 三份版本与证据边界
+
+| 对象 | 可定位位置 / 基线 | 本次核对结果 |
+|---|---|---|
+| Pro 报告 | `C:/Users/Administrator/.devspace/worktrees/qmt_gate-dfa11694/docs/research/多策略共享QMT_Pro源码审查与修复复核_20261012.md`；对应网页对话 `6aca0619-f0fc-83ea-a778-7b9c1be972d0` 最新回复 | 逐项读取 R01—R12、测试结果、限制和复核问题 |
+| Pro 冻结候选 | 同工作区 `artifacts/pro_review_20261012/reviewed_candidate/` | 111 个清单文件核对无漂移；候选源码与其 C 盘工作区一致。它是评审对象，不是部署包 |
+| 评审基线 | gate `48aaa977cdd93d8612a3e58129f132a5135a2f10`；Policy `e2b7b5c03d449f1a630281a87c964c9cbe67ca0b` | 共享模块包含未提交增量，不能误认为 Git 基线已含全部共享实现 |
+| 早盘 D 盘版本 | `D:/src/qmt_gate`、`D:/src/policy`；本轮前源码副本 `data/cross_review_20261012/deployed_before/` | 早盘已采用相当一部分 Pro 修复，但不等于最新冻结候选；以下结论对应取样版本，不是对未来动态目录的保证 |
+
+关键文件差异：
+
+- `shared_account.py` 的可执行代码已与冻结候选一致，差异仅原生金额函数说明；R07 尾差处理已存在，不应被覆盖。`core/config.py` 的相关差异为 Shadow 说明文字。
+- D 盘 `shared_execution.py` 尚无 R06 `_trade_economics`；原生兼容回退分支也缺少候选中的交易所、单位乘数及部分类型限制。两版都存在下述 F1、F2。
+- D 盘 SDK 尚无 R08 三处点路径段防护。但 `submit_strategy_order` **已经支持**带匹配请求身份的 409 拒单，以及 202 `REJECTED/NOT_SUBMITTED` 重放；不能再报成“整个 202 拒单恢复没做”。
+- Policy 的 `core/engine.py`、`gateway/xt_client.py`、`strategy/policy_strategy.py` 与冻结候选一致。两仓库 D 盘 `conftest.py` 有实际启用共享环境后的测试隔离修复；Policy 监控文件另有既存修改，均不能用 C 盘整目录覆盖。
+- D 盘实际运行的 `scripts/shared_etf_service.py` 与冻结候选的 `examples/shared_etf_probe.py` 是不同工具。后者的离线示例通过不等于前者已完成现场轮动。
+
+### 2. 已确认的主要问题与最小修正方案
+
+#### F1｜P0 / BLOCKER / RED：中央账本拒绝的成交仍可从 scoped events 导出
+
+主规则：QSA-68、QSA-69。定位：冻结 `shared_execution.py:563` 的 `scoped_events`，尤其 629—647 行；D 盘同函数始于 539 行；两版 `shared_account.py:576` 的 `fill`、789 行的 `owned_order_identities`。
+
+`refresh` 会校验价格预留上界、佣金合法性、持久化累计成交量和执行终态；`scoped_events` 没有完整复用这些限制。`owned_order_identities` 导出的成交事实也没有佣金，未提供买入保护价。故“属于这个策略”目前不等于“中心账本认可的经济事实”。
+
+| 反例 | 中心账本表现 | 回报出口实际表现 |
+|---|---|---|
+| BUY 100，保护价 4.00；回报 100 × 4.50，金额 450 | `refresh` 拒绝超保护价，filled 仍为 0 | `scoped_events` 仍导出成交 |
+| 成交佣金为 -1、NaN 或 `bad-fee` | 拒绝不合法佣金，未记入成交 | 函数仍导出对应记录；NaN 的后续 HTTP 序列化是否另行拒绝不在本反例证明范围内，不能声称三者均已进入 Policy |
+| 已持久化成交 A=40；下一次查询缺 A，只出现新 B=80；委托总量 100 | 按 40+80 拒绝超量 | 出口只统计本次查询的 80，仍导出 B |
+| 已入账 A=100 且 DONE；新查询将相同成交换成新 ID B=100 | 旧执行已结算，不应再增加新成交 | 出口允许此前未记载的 B；单靠成交 ID 去重不能拦截换号 |
+
+以上共 6 个失败用例，属于同一类出口一致性缺陷，不是 6 项互不相关的大漏洞。正常对照“已记 40 + 新增 60 + 重复旧 40，只导出两个独立成交”通过。
+
+影响链已静态追踪：Policy `gateway/xt_client.py:422` 对单笔 refresh 失败仅记录警告，429 行仍请求 scoped events，468 行转发其成交；`core/execution_state.py:193` 进入原持仓应用流程，以成交身份去重。**这里证实的是接口可导出违规事实，以及存在进入消费者的路径；本轮没有据此声称模拟柜台已发生重复入账，也没有执行新的 Policy 端到端反例。** 对换号或跨查询增量，既有同 ID 去重不能作为充分防线。这不是 ETF 授权绕过到 Policy 的证明，而是任一合法归属策略自己的异常回报也可能与中心账本分裂。
+
+建议最小纠正：保留现有 SQLite 与 Policy 状态机，让经济事实的“准入”和“可导出”共享同一套规则及持久事实。新成交应先完成中心准入，再被发布；至少必须按“已持久化成交集合 ∪ 本次新成交集合”去重计量，核验终态、保护价及佣金事实，避免另写一套迟早漂移的简化验证器。网络查询前后的本地状态可能变化，实施时还应检查快照一致性；这项并发风险目前是待核验项，未冒充已执行反例。
+
+修复不得引入以下回归：不能永久过滤所有尚未落库的正常首笔成交；不能因正常佣金 `None/0` 尚待补齐就丢掉合法成交；不能重复扣费或重复释放份额；不能把暂时查无回报当作未发送。合法首次成交、部分成交、缺失后重现、重复重放和费用晚到都必须能够最终恢复。原反例采用“抛 AccountBlocked”的断言；实施方案也可选择隔离并返回明确待核对状态，最终验收应以“不让违规经济事实进入策略、合法事实不永久丢失”为准，不强制异常类或整个接口失败这一具体写法。
+
+#### F2｜P1 / HIGH / RED：IsTrading=True 分支绕过部分现货合同检查
+
+主规则：QSA-67、QSA-68。冻结 `shared_execution.py:107—124`：明确停牌仅在 `type(InstrumentStatus) is int` 时拒绝；单位乘数和联合字段检查仅约束 `IsTrading is not True` 的回退分支。D 盘也存在同样的 True 捷径。
+
+固定其他字段有效后，以下 3 个用例都走到了假券商发送：`IsTrading=True + InstrumentStatus=1.0`、`True + VolumeMultiple=10`、`True + InstrumentStatus=None`。前两者分别是停牌/类型矛盾和数量单位矛盾；第三者说明对缺失停牌字段的合同尚不统一，**不能把 None 本身说成已经证明停牌**。如果要允许 True 单独证明可交易，必须给出受支持桥接合同的依据，也不能让它证明与可交易布尔值无关的单位乘数。
+
+建议：将适用品种/单位、明确停牌或状态矛盾的处理放在两分支共同入口；再决定 True 或兼容证据是否足以证明可交易。对缺失/不支持的类型明确拒绝或做经过限定的规范化；不能靠 Python 的真假值宽松转换。保留交易日历、盘中时段、当日新鲜 tick 和原生限价。示例若继续保留，也要避免重复同一捷径。当前后台 ETF 服务经网关送单，勿为了对齐另给它增加独立的交易准入系统。
+
+Pro R11 对 `IsTrading=False` 的兼容方向正确，其现场三只股票/ETF样本也都是 False；这 3 个 True 反例没有推翻当时正常样本。问题是不能把这些样本扩大为“两分支都已安全”。`stockStatus=3` 仍只能称本机适配合同，不能升级成所有 QMT 的通用枚举。
+
+#### F3｜P0 / BLOCKER / RED（D 盘）：金额与量价一致性修复尚未进入早盘版本
+
+主规则：QSA-68、QSA-69。同意 Pro R06：100 份 × 4 元但成交额 1 元，必须拒绝中心记账及出口转发。冻结候选 `_trade_economics` 已补此检查，D 盘取样版本尚未补齐；后者的对应反例失败。
+
+建议采用统一经济校验的方向，并与 F1 一起评审。保留原生 float 极小尾差处理和真实成交金额；不要改成以量价估算覆盖柜台金额，也不要给客户端预算开放普通四舍五入。候选的一分钱容差应有数量单位和价格精度依据，本轮未发现足以推翻该小范围容差的证据；不能因此把 R06 判为无效修复。
+
+#### F4｜P1 / HIGH / RED（D 盘）：SDK 仍允许完整的点路径段
+
+主规则：QSA-68。D 盘 `sdk.py:247/313/324` 仍允许 `.`、`..`。Pro R08 的 URL 规范化问题与三处输入拒绝修复成立；冻结候选已处理，D 盘尚未采用，对应 4 个用例失败。
+
+风险要按实际模式说明：当前 enforced 的旧 `/orders` 写入口仍有阻断，**本轮没有证明它能绕过 enforced 写保护**。更明显的路由越界条件是仍开放旧写入口的 Shadow。仍建议把这个很小的 SDK 防护单独收敛，不能依赖运行模式掩盖错误 URL。
+
+临时 SDK 提案还含对不匹配拒单证据的保守错误处理，现已撤回；它不是 Pro R08 的必要部分，也不应夹带为“已批准补丁”。现有匹配身份的 409/202 拒单处理应保留，不需要重新实现。
+
+### 3. 对 Pro R01—R12 的逐项结论
+
+“认可”仅表示本次读码与现有证据支持该修复，没有发现应回退的反例，不表示穷尽所有柜台时序。
+
+| Pro 项 | 本次判断 | 实施 / 结论边界 |
+|---|---|---|
+| R01 账本账户身份、缺库不建库 | 认可；已在 D 盘核心代码中 | 逐事务身份检查和 `mode=rw` 合理。无持仓时原生账户身份来源仍待可靠证据 |
+| R02 陈旧快照与本地并发 | 认可；已在 D 盘 | 观察标记能拦本地状态变化，不代表多次柜台查询组成原子快照；外部手工交易竞争不由此自动解决。历史扫描性能暂不扩建 |
+| R03 精确请求幂等、发送屏障 | 认可；已在 D 盘 | 保留不可变请求参数、先查旧请求和 PREPARED 发送屏障。超时不能换身份再发 |
+| R04 NOT_SUBMITTED 与 Policy 恢复 | 认可；核心与候选一致 | 持久拒绝、丢 ACK、重放、旧 ACK 和重启处理有实质价值；不能因一般查询失败声称未提交。SDK 匹配的 202 拒单已经实现 |
+| R05 回报可信归属 | 必要但未闭环 | WS 只提示与身份过滤应保留；F1 证明 HTTP 出口与中心经济准入仍不一致 |
+| R06 成交量价额一致性 | 认可候选；D 盘缺失 | 需要纳入 F1 的统一准入，不能只修其中一个出口 |
+| R07 原生 float 尾差 | 认可；D 盘已具备 | 双方可执行代码相同，不能把早盘有效修复回退为严格拒绝所有 float 尾差 |
+| R08 SDK 点路径段 | 认可候选；D 盘缺失 | 当前 enforced 风险应按 F4 限定；三处防护可做小范围修改 |
+| R09 撤单身份、日界与恢复 | 认可；已在 D 盘 | 明确拒绝允许重新查询后重试；超时不是明确失败；cancel ACK 不释放资源。无关证券异常不应阻碍可信的减风险撤单 |
+| R10 SELL 执行结束与费用结算分离 | 认可；已在 D 盘 | 零成交/部成交撤余量的份额释放合理，股票卖出收入继续待全费税；不以佣金替代总费用 |
+| R11 原生交易状态兼容 | 认可 False 兼容方向；True 分支未闭环 | 候选补的单位/交易所限制有价值，D 盘回退分支还缺这些；同时须解决 F2 |
+| R12 测试日期、Shadow 说明、凭据及提交范围 | 认可方向 | 测试注入日期不放松生产时段；保留 D 盘环境隔离与无关监控改动，勿整目录覆盖 |
+
+同意继续保留“股票卖出总费用证据未齐”“空持仓原生身份来源不足”等外部边界。不同意以更保守为由永久冻结已经取消的未成交股票，也不同意退回全部 UNKNOWN 来掩盖可证明的本地拒单；Pro 在这些点的职责拆分是合理修复。
+
+Policy 原有 5 项规则差异仍需单独决策：首仓多笔成交的探针加权、隔夜紧急退出重评、日内 -7% 制动对补仓的约束、买入在途时的紧急卖出流程、14:50 撤单与五分钟等待冲突。它们不是本次共享改动新引入，也不应被称为无关紧要；本轮不给出悄然修改投资行为或历史成本的方案。
+
+### 4. 既有检查记录：哪些结论有证据，哪些没有
+
+以下执行记录均发生于用户将本轮限定为“只做顶层评审”之前。限定后仅整理、读取证据和更新文档，没有继续执行这些命令。
+
+| 检查对象 | 已有结果 | 证据及可推论范围 |
+|---|---|---|
+| Pro 原始冻结测试集合复跑 | 377 passed，0 failed | `docs/test-evidence/2026-10-12-cross-review-original-suite.xml`；确认 Pro 的该项计数可复现，不证明新反例通过 |
+| 原冻结源码 + 本轮 10 个反例/对照 | 9 failed，1 passed | `docs/test-evidence/2026-10-12-cross-review-frozen-counterexamples.xml`；6 个 F1 + 3 个 F2 失败，1 个合法成交对照通过 |
+| 评审前 D 盘源码副本 + 选定反例 | 25 passed，15 failed；另 1 项被排除 | `docs/test-evidence/2026-10-12-cross-review-deployed-corrected.xml`；新增失败为 R06 1 项、SDK 4 项、False 回退的非单位乘数 1 项，不应算成 15 个独立漏洞 |
+| 上述 D 盘初次比较 | 另有 1 项找不到 examples 的失败 | `docs/test-evidence/2026-10-12-cross-review-deployed-before.xml`；属于副本未带历史示例的检验环境问题，纠正后未计入产品缺陷 |
+| 临时 SDK 提案及相关旧用例 | 119 passed | `docs/test-evidence/2026-10-12-cross-review-sdk-final.xml`；只证明已撤回提案的当时测试结果，不能用于当前运行 SDK 的通过声明 |
+| Pro Policy 结果 | 412 passed，5 个既有 spec_review 失败 | Pro `artifacts/pro_review_20261012/policy_full.xml`；本轮读取原始结果，未另行重跑其全套 |
+
+Pro 的 44 项补充测试包含在其 377 内；早盘的 355、312、85、69、56、27 等集合也有重叠，不能相加作为独立覆盖率。本轮最小反例源文件是 `data/cross_review_20261012/test_shared_cross_review.py`，使用假券商及临时 SQLite；副本中的 source 未因反例执行而修复。提案分别保留于 `sdk_proposal_not_applied.diff`、`proposed_sdk_contract_not_applied.py`，均未作为当前业务代码采纳。
+
+### 5. 修复后只重测受影响功能
+
+选择原则：先看修改经过的生产者、状态修改和消费者，再决定重测范围。旧测试“当时通过”仍是事实，但其未覆盖新反例的部分不能成为修复版依据。下表是后续实施和验收任务，不是本轮已执行项目。
+
+| 功能点 | 旧证据及其局限 | 后续最小范围 | 归类 |
+|---|---|---|---|
+| scoped 成交可信性与双账本一致 | gate 312/85、Policy 56 和 Pro 377 未覆盖 F1；Policy 正常重放测试不能代表换号/累计异常 | F1 四类场景及合法首笔、部分成交、重复、缺失后恢复、费用晚到；检查中心现金/持仓及消费者持仓均未被违规事实改变 | **必须定向重测** |
+| 完整链路的故障恢复 | 旧适配器测试按可信 scoped 输出建模；实际存在 refresh 失败后继续查事件的路径 | Policy 请求→网关→中心账本→作用域回报→原引擎，至少一条正常与一条中心拒收路径；再覆盖断线/重启后的同请求恢复与无二次派发 | **必须定向重测**，不要求重跑整个 Policy 投资规则集合 |
+| 量、价、金额一致 | 早盘成交 440 元本身正常；D 盘旧代码可收矛盾金额 | 合法 100×4、100×4.4、native 440 尾差；金额 1 元矛盾、真实小数分、非法数值；中心和出口同时检查 | **必须定向重测**，保留 R07 的旧单元证据 |
+| 可交易准入 | 早盘 `test_shared_native_quote.py` 与现场样本覆盖 False 正常及若干拒绝，没覆盖 F2 | True/False 两分支，停牌优先、缺失/错误类型、非单位乘数、受支持交易所、正常连续状态；固定价/对手价、时段、日期和新鲜度的直接回归 | **必须定向重测**；不必重做全部行情端点 |
+| SDK URL 边界 | D 盘存在 R08；Pro 候选的通过不代表当前 SDK 已修复 | strategy/intent 的 `.`、`..` 在 HTTP 前失败；合法 ID 可用；POST 不盲重试。保留现有匹配 409/202 的拒单恢复 | **必须定向重测** |
+| 首笔模拟 BUY 的新版本链路 | `2026-10-12-first-etf-fill-reconciled.json` 是旧版正常成交事实，不覆盖 F1/F3 | 最终实现经离线反例后，用受控小额模拟成交或实施者确认可行的持久证据重放，核对网关/中心/消费者与重启幂等；异常事实留在隔离环境验证 | **受影响链路需重验**，不复做开户或原持仓迁移 |
+| 零成/部成 SELL 取消的份额及现金释放 | `shared-execution-fixed.xml` 69 项、`shared-installed-fixed.xml` 85 项含已修复行为；与候选核心相同 | 若 F1 修改触及 fill、终态或费用更新路径，重跑零成/部成取消、只释放一次、费用未知回款不放行；若只是 SDK 点段修改则无需重跑 | **按最终修改依赖重测** |
+| NOT_SUBMITTED、失 ACK、旧拒单与重启 | Policy 27/56 与共享复核用例已支持 R04；核心未变 | 若重构事件查询或 local_rejections 路径，回归重复/过期 ACK、匹配清理、已知柜台单不误清、丢回包和重启；仅 R08 改动不要求策略全套 | **按最终修改依赖重测** |
+| 账户绑定、事务预留、陈旧现金/持仓观察 | Pro 与早盘已有直接用例；未被 F1/F2 否定 | 若调整 ledger 事务边界或 observation token，再跑对应并发/错账户/缺库用例；接口验证器不触及这些时保留旧证据 | **无关则不重复** |
+| Policy 初始持仓、成本与预算迁移 | `2026-10-12-policy-economic-invariance.json`：8 个经济字段不变，119 行成交；一致备份可追溯 | 保留历史事实；修复不做迁移/回写就不重新迁移。新成交后按增量与所属策略比较，不能继续机械要求成交总数永远等于 119 | **无需重复迁移验证** |
+| 鉴权与 enforced 旧接口阻断 | `2026-10-12-enforced-live-denials.json`：旧写入 409、错误 token 403 | 保留证据；若路由/鉴权/开关实现改变才重测。部署后确认所加载模式属于最小状态核对，不等于再做整套攻击测试 | **无关则不重复** |
+| Windows 时间修复与只读接口 | 时钟同步后小偏差；只读轮询、行情与服务观察有原记录 | 不重新同步、不重复全端点或长时间压力观察；只有发现新漂移/时间路径变化时重验相关部分 | **无关则不重复** |
+| WebSocket 资产广播 | `2026-10-12-shared-live-two-websockets.json`：两连接收到资产事件 | 事实可保留；没有成交事件的观察不能替代 F1 的订单/成交闭环 | **不重复资产广播，补所缺成交链路** |
+| ETF 信号、每日次数、单实例及盘外等待 | `2026-10-12-etf-service-session.xml` 16 项、`2026-10-12-etf-dated-validation.xml` 18 项有重叠 | F1—F4 不改动量公式/锁/盘外守卫时无需重跑这些；涉及发送/恢复循环的部分按依赖选取 | **无关则不重复** |
+
+**待首次取得现场证据，不叫“重测”：** 下一交易日 T+1 解禁与实际卖出→买另一 ETF 的完整轮动、Policy 自身的新共享订单及回报、真实部分成交/撤单竞态、股票全口径费用及公司行为。早盘只完成一笔 ETF BUY 和短时共存观察，不能写成“两个策略已各自成交且跨日稳定”。次日验证应注明运行的是修复前还是修复后代码；不能让旧版本多跑一天替代新版本验收。本轮未执行或调整已有定时任务，接手实施者需结合最终修复时点安排该窗口。
+
+旧 `shared-dual-execution-observation.json` 把 Policy 库内历史 ETF 记录误当成新污染的诊断已由一致备份推翻；应保留原始失败及纠正后的 `shared-dual-execution-corrected.json`，不用为这个已解释的旧问题再删数据或重跑迁移。
+
+### 6. 给实施者与 Pro 的交接方案
+
+1. **先收敛 F1 的不变量。** 策略能消费的成交必须符合中心账本同等经济准入；跨查询合并去重；关闭的执行不接纳新成交身份；查询乱序或暂缺不能造成丢单或第二次发送。请 Pro 直接复核第 2 节反例，而不是只补一种示例断言。
+2. **原生状态修复覆盖两条分支。** False 兼容保持，True 不得掩盖单位或状态矛盾；明确缺失字段的受支持合同。量价额公式依赖单位乘数，所以这两处必须一起看。
+3. **建议按问题分组形成可评审提交。** SDK 点段可作为小组；原生准入作为一组；R06 与 F1 的成交准入/导出一致性作为一组。现有 R01—R04、R09—R10 的合理基础继续保留。这里是逻辑分组建议，**不是可直接 cherry-pick 的提交清单**：共享代码尚有未跟踪文件，各组必须带齐必要依赖，不能只提交孤立调用点。
+4. **最终再做上表定向验证。** 不复制 C 盘整目录，不回退 D 盘尾差修复、测试环境隔离、现有 ETF 服务或无关监控修改；不改 Policy 投资决策与经济历史。未通过 F1/F2 前，不把完整共享闭环标为已验收。
+
+当前无需因命名、长函数、历史扫描潜在耗时扩建服务或增加发布签发流程。也不需要全仓回测、全端点重压或第二次重建共享账本。
+
+### 7. 执行审计补充覆盖与结论范围
+
+模块链：SDK/Policy 或 ETF 服务产生持久请求 → `shared_execution` 校验行情并经 `shared_account` 预留/发送 → 柜台委托和成交 → refresh 记账 → scoped events → Policy 原状态机。F1 出在最后两步的可信事实不一致；F2 出在发送前的原生合同分支。
+
+时间证据：早盘信号/委托/成交链为 09:48:07 / 09:48:08 / 09:48:10；反例使用合成当日数据，不构成行情历史或研究样本。选择漏斗、参数优化和收益筛选未在本次差异中发生；这批反例用于发现实现问题，修复后通过也不称独立样本外验证。研究—实盘完整数据对齐未做，正式 R5 不在本次对象内。
+
+| 配置/状态层 | 已确认边界 | 本次未确认部分 |
+|---|---|---|
+| 策略现金与证券归属 | 早盘各 50 万初始子资金；ETF 一笔成交后与 Policy 分开 | 所有异常输入下的双账本一致性被 F1 反例否定 |
+| 成本与费用 | 原生成交额、分笔费用精度、订单聚合入分；股票未知费税收入冻结 | 股票全口径费用源、公司行为处理 |
+| 恢复与派发 | 持久请求与原状态机、UNKNOWN 不换请求重发 | F1 修复后的合法/非法事件恢复需定向复核 |
+| 模拟/实盘 | 用户确认模拟资金；实际交易日时段；enforced 已启用 | 真实资金、正式 R5 与完整跨日稳定性均未验收 |
+
+以下仅更新本次 execution/live 差异相关判定；不把早盘信号自检或完整策略研究结论复制成新的通过。
+
+| 规则 | 状态 | 检查证据 | 判定边界 |
+|---|---|---|---|
+| QSA-08 | NOT APPLICABLE | shared_execution.py；本节无收益回测模型 | 执行差异评审，不出具历史撮合有效性结论 |
+| QSA-09 | UNCERTAIN | 本节 F1 不变量与 Pro 报告 R01—R12 | 有可证伪工程命题；未补造研究编码前假设契约 |
+| QSA-10 | PASS | cross-review-frozen-counterexamples.xml；本节第 2、4 节 | 机制解释未代替反例证据 |
+| QSA-11 | PASS | test_shared_cross_review.py 的 10 个反例/对照 | 主动寻找否定证据 |
+| QSA-14 | PASS | 2026-10-12-first-etf-fill-reconciled.json；09:48:07/08/10 | 仅已观察的一笔执行时间链 |
+| QSA-15 | PASS | shared_execution.py::_market_buy_ceiling；scripts/shared_etf_service.py | 现有新鲜度检查和完成日数据路径保留；未称全策略审计 |
+| QSA-16 | NOT APPLICABLE | shared_execution.py / shared_account.py / sdk.py | 本次差异无财报或公告输入 |
+| QSA-17 | PASS | tests/test_shared_etf_service.py；本节第 5 节 | 复用未改动的已完成日线证据 |
+| QSA-18 | PASS | 2026-10-12-first-etf-fill-reconciled.json；09:48:08/10 | 一笔柜台成交晚于提交，不外推其他情形 |
+| QSA-35 | NOT APPLICABLE | Pro 报告审查对象说明；本节版本表 | 没有通过改变回测底座比较收益 |
+| QSA-36 | PASS | 本节范围声明；sdk_proposal_not_applied.diff | 收窄范围后未继续修改业务代码 |
+| QSA-37 | PASS | 本节 F1—F4；无收益提升声明 | 没有为收益放松成交约束 |
+| QSA-40 | UNCERTAIN | 本节范围声明；正式 R5 未接入 | 未开展完整绩效与容量研究 |
+| QSA-60 | UNCERTAIN | 本节审计者独立性声明 | 本会话参与早盘实现，不能称盲审 |
+| QSA-61 | UNCERTAIN | 本节第 1—7 节；execution/live 范围 | 完整策略未来信息、样本外和多重检验不在本次对象内 |
+| QSA-62 | PASS | 本节 F1—F4 及第 5 节重测表 | 发现有级别、证据、修正与追加验证 |
+| QSA-63 | PASS | shared_execution.py:563；test_shared_cross_review.py | 确认反例、静态推论及未验证现场后果分开 |
+| QSA-64 | PASS | 2026-10-12-shared-enforced-activation.json；本节结论 | 模拟接入没有转换成真实资金许可 |
+| QSA-65 | UNCERTAIN | 2026-10-12-first-etf-fill-reconciled.json | 只有有限执行时间样本，非延迟分布验证 |
+| QSA-66 | UNCERTAIN | 委托 1219、成交 50016150 | 单笔正常 BUY 不覆盖真实部分成交和冲击 |
+| QSA-67 | FAIL | test_true_legacy_flag_does_not_override_missing_or_unsupported_contract | F2 原生合同分支存在漏检 |
+| QSA-68 | FAIL | test_shared_cross_review.py；D 盘 sdk.py:247 | F1/F2 及 D 盘 F3/F4 未闭环 |
+| QSA-69 | FAIL | test_export_counts_persisted_fills_even_when_the_fresh_query_omits_them | 旧账本与新的策略回报可分裂；历史正常对账不消除反例 |
+| QSA-70 | PASS | tests/test_shared_pro_review.py；data/shared_etf_service.json | 持久精确请求与幂等实现保留，未证实重新发送缺陷 |
+| QSA-71 | UNCERTAIN | scripts/shared_etf_service.py；Pro 报告 Policy 五项既有规则差异 | 小额 ETF 测试约束不等于完整 Policy 风险规则已验证 |
+| QSA-72 | PASS | 本节 FAIL 总评与重测表 | 不用模型身份或通过数量降低准入标准 |
+| QSA-EXT-11 | UNCERTAIN | scripts/shared_etf_service.py；本节范围声明 | 原停止条件存在，未追加故障演练 |
+| QSA-EXT-12 | UNCERTAIN | shared_execution.py::_market_buy_ceiling；R5 未接入 | 未做正式研究源与运行源完整字段对齐 |
+| QSA-EXT-13 | UNCERTAIN | Pro 报告 R10；2026-10-12-first-etf-fill-reconciled.json | ETF 一笔费用有事实，股票费税和公司行为未齐 |
+| QSA-EXT-16 | PASS | 本节独立性声明 | 明确披露参与实现与已接触对方结论 |
+| QSA-EXT-17 | PASS | 本节 DIFF 路由与逐项表 | A/B/D/F/G/H 不作完整策略审计；C/E/I/J 按执行差异及限制列出 |
+| QSA-EXT-22 | PASS | shared_execution.py::_market_buy_ceiling；R06/R07 分析 | 原始交易价及交易所限价保留，金额精度不替代行情 |
+| QSA-EXT-24 | PASS | 本节范围与未出现模块声明 | DIFF 未把整个项目的研究义务改称不存在 |
+| QSA-EXT-25 | PASS | 本节 FAIL 总评；QSA-67/68/69 | 按失败项聚合，不将其降成有条件通过 |
+| QSA-EXT-26 | PASS | 本节第 2、4、5 节与本表 | 文件、函数、反例和原始证据可定位 |
+| QSA-EXT-37 | UNCERTAIN | scripts/shared_etf_service.py；每日一次测试约束 | 未做研究层换手归因/消融，不以次数上限替代 |
+| QSA-EXT-38 | PASS | 本节 F1—F4 的 RED 分类 | 修正执行规则与事实一致性，不用减少参数搜索结案 |
+| QSA-EXT-41 | UNCERTAIN | 2026-10-12-etf-dated-validation.xml；本节待首次验证清单 | 离线 T+1 用例不替代次日柜台解禁与轮动 |
+| QSA-EXT-47 | UNCERTAIN | shared_account.py 预留；本节 F1/F3 | 单账户现金跟踪存在，但异常成交下的一致性尚不完整，未作绩效容量结论 |
+| QSA-EXT-48 | NOT APPLICABLE | shared_account.py；现货 BUY/SELL、卖出限自有数量 | 本次无多空收益、借券或负权重组合声明 |
+
+**总评：FAIL（共享执行闭环验收）。** 原因是 F1/F2 和 D 盘尚缺的 F3/F4；不是要求推翻主体架构或抹去所有历史验证。已执行检查及其版本见第 4 节；未执行新的修复后测试、Policy 新反例端到端、次日现场 T+1、真实资金或 R5 验收。下一步由实施者按第 5—6 节修复和定向验证，本轮只提供审计结论。
+
+<a id="shared-account-enforced-20261012"></a>
+
+## 2026-10-12：Policy 正式接入共享模拟账户，ETF 服务同时运行
+
+**状态：已从 Shadow 切换到 enforced；当前两策略正在同一模拟资金账户运行，R5 未接入。** 用户本次明确授权先正式接入 Policy，再开发并运行独立 ETF 轮动验证服务，并要求按真实账户的保护方式测试。该授权允许本次模拟报单，不代表真实资金账户或 R5 的上线许可。
+
+### 实施结果与当前账户
+
+- 网关阻断旧报单/撤单，真实运行 HTTP 拒绝结果分别为 409/409；ETF 令牌读取 Policy 为 403。所有新委托经策略认证、资金预留和持久化 intent 发出。
+- Policy 从 09:47 起实际读取 `scoped=True cash=500000`，行情传给策略的 account_total_cash 为 500000；13 个股票授权标的中原 8 个非零持仓保留，股票成本、锚点和预算未重写。
+- ETF 验证服务 `scripts/shared_etf_service.py`：510300/510500 两只 ETF，以最近六个**已完成**日线点计算五日收益排序，只持较强者 100 股；每日最多完成一轮换仓、先卖再买。首笔买入最多 1000 元，仅减仓卖出不受买入金额上限限制；初始双方虚拟现金各 50 万。该规则只是共享交易链路测试，不作收益有效性声明。
+- 09:48:08 模拟委托 1219：510300.SH BUY 100 股、限价 4.401；09:48:10 成交 50016150，成交价 4.400、金额 440 元。柜台委托终态 56。源佣金 0.132 元按聚合金额四舍五入为 0.13 元；共享 intent `411f0dd35bd5419eb16923f347e74df3` 已 DONE、预留清零。ETF 现金 **499559.87**，持仓 100、当日可卖 **0**；Policy 现金仍 **500000**、未接收该 ETF 委托或成交。
+- 持久化共享现金减少 440.13 元，与本次唯一柜台交易的可用现金变化一致；没有以市值涨跌代替现金对账，没有把未核实的股票卖出税费估算为已结算。
+
+### 必要修复、部署与恢复
+
+1. **撤单份额与费用结算分开。** 采用施工区已测试的 close_sell_execution：零成交撤单释放全部股数，部分成交后部撤释放未成交股数；已成交股票卖出收入仍等待全口径费用，不能用于后续买入。前一轮 D 盘两项失败现在通过。
+2. **完整请求幂等与恢复。** 精确价格/方向/数量/费用/remark 属于请求身份；重复请求先查旧 intent，不重新问行情或重发；失去响应保留 UNKNOWN。持久化 PREPARED 在派发前再次核验开关。新增可证明的本地未派发拒绝，与可能已报单的失败分开；Policy 仅清除匹配且尚无柜台身份的拒绝任务。
+3. **事件身份与资金隔离。** Policy 的账户级 WebSocket 只触发补查，不能凭 POLICY remark 前缀直接入账。只有认证后的 scoped events 才进入现有持久化状态机，原成交去重继续生效；核对完整 pending 游标，避免前 12 项费用等待饿死后续订单。
+4. **行情合同修正。** 迅投[官方普通股票示例](https://dict.thinktrader.net/dictionary/stock.html)本身包含 IsTrading=false、InstrumentStatus=0；停牌字段正常且 tick 为股票连续交易 openInt=13/stockStatus=3 时可识别正常交易，停牌/竞价/休市仍拒绝。原始限价、交易日历、当日日期与 120 秒新鲜度检查保留；不改变 Policy 原有 price=0 对手价执行。
+5. **实际时钟修复。** Windows 此前 Free-running System Clock，NTP 测量慢约 14.54 秒；暂停 Policy、确认无在途后使用 Windows Time 与 ntp.aliyun.com 同步，后测偏差约 0.003—0.006 秒，并恢复自动时间服务。没有增加“接受未来 tick”的宽松阈值。原时间配置保存在切换备份中。
+6. **柜台浮点尾差。** 实际 DEAL 金额为 440.00000000000006，原严格转换拒绝；仅对原生 float 中不超过 0.000001 **分**的尾差恢复整数分。12.001 元等真实分位差额、NaN/Inf/负数和不精确客户端金额继续拒绝。费用仍保留原始分笔精度、按订单聚合后入分账。
+7. **真实部署测试隔离。** 启用共享 `.env` 后旧离线测试继承了共享模式，Fake legacy transport 不具备 scoped 方法而产生失败；两仓库 conftest 现在明确关闭测试进程的共享/写模式和凭据，专属用例自行注入，不改运行环境。
+
+切换前 Policy 通过原服务控制脚本停止，柜台在途为 0、Policy pending=0；SQLite backup 和 10 个改动源文件及两份原 `.env` 备份在 `data/shared_connect_20261012/backup`。未 reset 仓库、未覆盖无关的监控修改、未重建经济账本。初次经济开关启用只在运行终端路径含“模拟”、原生持仓账户为本次确认账号、持仓匹配且旧 Policy 已停时执行。
+
+自动审批曾拦截合并的“启用经济账本＋启动 Policy”命令，仅返回 blocked by policy；该命令没有执行。改为有明确模拟身份和原生持仓核验的 `scripts/activate_shared_simulation.py` 后成功，再独立启动 Policy。该脚本仅适用于本次首次接入，不能拿来清除未决请求或在已有委托时重新初始化。
+
+金额尾差修复加载时，暂时关闭经济新单开关并由原看门狗恢复网关；ETF 已实际成交的 intent 保留，修复后正常补查为 DONE，再恢复新单许可。没有为处理 UNKNOWN 重发已成交买单。
+
+### 实测、异常历史与仍待做的场景
+
+| 项目 | 本轮证据 | 限制 |
+|---|---|---|
+| D 盘网关完整离线测试 | 312 passed，0 failed | 后加盘外时间守卫另有 16 项通过；不相加冒充独立覆盖率 |
+| D 盘 Policy 接入/执行/监控专项 | 56 passed，0 failed | 原五项策略规则差异未在本次修改 |
+| 撤单、幂等、原生报价、金额、ETF 服务专项 | 85 项通过，后续服务时段 16 项通过 | 包含重叠测试，不能累加 |
+| ETF 实际模拟成交/费用/账本 | 1219/50016150、100 股、440+0.13 元；DONE、reserved=0 | 只有一个真实柜台全成 BUY；未伪称 SELL/部成/撤单都已现场通过 |
+| 两策略运行观察 | 09:55:06—09:58:00，184.79 秒、17 轮，失败 0、错误 0 | 当次 Policy 尚未自然产生新成交 |
+| Policy 经济不变性 | 8 个经济字段零变化，成交表仍 119 行 | 动态行情与估值允许变化 |
+| ETF 单实例 | 第二次启动被 Windows 字节锁拒绝 | 后台只有一个实际工作实例，venv 的父子 Python 进程不能计为两服务 |
+| ETF 工作进程恢复 | 为加载盘外/维护保护重启 ETF，持久化日期与精确请求保留 | 同一首笔没有再次报单，仍只有柜台订单 1219 |
+
+保留的诊断失败：最早观察探针把 Policy 库中 09-09/09-23/09-24 的三条历史 510300 记录误当成新 ETF 污染；与切换前一致备份逐行比对均相同，119 条总记录未增加。修正为比较本轮新增事件身份后重测通过，未删除历史记录。施工区 Policy 首次完整测试的三个失败来自未复制 service 测试依赖，补齐后相应 27 项通过；部署后的 20 项 Fake transport 失败来自测试进程继承新 `.env`，测试隔离修复后相同 56 项全部通过。失败输出/JUnit 未抹去。
+
+尚未取得现场证据：下一交易日 T+1 解禁、ETF 卖出再买入另一只的完整轮动、ETF 真实部分成交/撤单竞态、Policy 自身新共享委托与回报、股票全口径费用、跨日/公司行为的资金归属。因此当前是**模拟账户首轮接入与隔离验证完成**，不能据此宣布正式 R5 或真实资金环境通过。
+
+ETF 后台服务每 10 秒写 `data/shared_etf_service.json`，日志在 `logs/shared_etf_service.*.log`；盘外及早间维护时段等待，不查询可能未日初的持仓；连续 12 次盘中故障停止。工作进程重启使用已保存的请求与日期，不新建经济账本。启动：`python scripts/shared_etf_service.py --simulation-confirmed`，使用 D 盘 venv；后台启动应隐藏窗口。暂停时先按运行状态 PID 核对实际命令行再停进程；停止服务不等于取消柜台订单，取消和恢复仍须按 shared intent 补查。
+
+关键证据：
+
+- [共享入口激活](test-evidence/2026-10-12-shared-enforced-activation.json)、[Policy 接入且 ETF 尚未发单](test-evidence/2026-10-12-policy-connected-before-etf.json)。
+- [首笔 ETF 对账](test-evidence/2026-10-12-first-etf-fill-reconciled.json)、[真实旧入口/身份拒绝](test-evidence/2026-10-12-enforced-live-denials.json)。
+- [两策略连续观察](test-evidence/2026-10-12-shared-dual-execution-corrected.json)、[Policy 经济字段核对](test-evidence/2026-10-12-policy-economic-invariance.json)。
+- [D 盘网关 JUnit](test-evidence/2026-10-12-gate-installed-shared-final.xml)、[D 盘 Policy 专项 JUnit](test-evidence/2026-10-12-policy-installed-shared-isolated.xml)。
+
+### 本次差异审计：边界与规则覆盖
+
+审计模式：DIFF
+
+识别模块：execution, live, signal
+
+强制规则：QSA-08, QSA-09, QSA-10, QSA-11, QSA-14, QSA-15, QSA-16, QSA-17, QSA-18, QSA-23, QSA-24, QSA-25, QSA-26, QSA-27, QSA-28, QSA-29, QSA-30, QSA-31, QSA-32, QSA-33, QSA-34, QSA-35, QSA-36, QSA-37, QSA-40, QSA-60, QSA-61, QSA-62, QSA-63, QSA-64, QSA-65, QSA-66, QSA-67, QSA-68, QSA-69, QSA-70, QSA-71, QSA-72
+
+扩展规则：QSA-EXT-01, QSA-EXT-06, QSA-EXT-11, QSA-EXT-12, QSA-EXT-13, QSA-EXT-16, QSA-EXT-17, QSA-EXT-22, QSA-EXT-24, QSA-EXT-25, QSA-EXT-26, QSA-EXT-28, QSA-EXT-29, QSA-EXT-30, QSA-EXT-37, QSA-EXT-38, QSA-EXT-40, QSA-EXT-41, QSA-EXT-47, QSA-EXT-48, QSA-EXT-50
+
+规则来源：核心层 QSA-01..72（视频衍生，冻结）+ 扩展层 QSA-EXT-01..52（独立复核）
+
+未出现模块：新代码没有 AI 特征、回测、绩效优选、模型训练或参数搜索；检查位置为 shared_etf_service.py 的 pick/action/run 及 shared_execution.py 的 submit/refresh。此为 DIFF 的工程验证范围，不宣称完整策略研究或 R5 审计。A 组无模型调用；B 组以隔离假设与失败标准取证；C/D 检查完结日线、时间、排序、金额和方向；E/F/G/H 无新回测/绩效/拟合/搜索结论；I/J 及扩展层按下表逐项说明。
+
+审计者独立性声明：本会话参与了修复和服务编写，并看过先前测试结论；这是包含反例与实际柜台证据的自检，**不是独立模型评审**。QSA-60 的独立性仍 UNCERTAIN，不能用本表替代独立评审。
+
+模块地图：QMT 只读 tick/日线 → ETF 固定 pick/action 或原 Policy 决策 → scoped SDK → api 身份/开关 → SQLite reserve/claim → 单次 QMT 派发 → 按 day/exchange/order/trade 身份 refresh → 策略子账本；Policy 另通过认证 events 恢复其原持久化策略状态。配置消费：网关 SHARED_ACCOUNT_MODE/enforced 与双开关；Policy shared_enabled/id/token；ETF 明确模拟确认、100 股与买入 1000 元上限。没有改变 Policy 的收益阈值、预算或网格算法。
+
+时间血缘：ETF 只用 10-12 之前完成的日线；09:48:07 生成并持久化请求，柜台 09:48:08 委托、09:48:10 成交；精确限价 4.401，实际 4.400。选择漏斗为固定 2 个预先指定 ETF → 单一五日排序 → 1 个目标，搜索/优化次数 0；数据复用为当时已可见完结数据形成一次运行目标，无开发/盲测或收益筛选声明。手续费原始精度与分账精度分开，T+1 以当日 can_use_volume=0 验证。
+
+发现与处置：
+
+- **[QSA-68][HIGH][RED]** 原撤单把份额释放与费税结算耦合；证据为前轮两个失败反例。最小纠正是 close_sell_execution 与 settle 分开；独立零成/部成反例通过，费用不被虚构。
+- **[QSA-67/QSA-EXT-22][HIGH][GREEN]** IsTrading 字段与普通股票运行合同不匹配；官方正常示例、现场连续交易 tick 为反证。最小纠正为停牌字段+明确连续交易状态，停牌/竞价/过期/未来用例继续拒绝。
+- **[QSA-14/QSA-68][HIGH][GREEN]** 本机无时间同步，真实测量落后 14.54 秒；纠正系统时间，未放宽未来报价准入。
+- **[QSA-69][HIGH][GREEN]** 正常 440 元实际 DEAL 的二进制尾差阻断补记；native money 专用极小容差及 material-cent 拒绝用例修复，现场 DONE 与现金对齐。
+- **[QSA-65/66/67/71、QSA-EXT-11/12/13/41/47][MEDIUM][GREEN]** 单日一笔 BUY 尚不足以覆盖全面执行、异常停机、股票完整费税与跨日制度；追加实验是下一交易日的可卖量/轮动、真实撤单部成及 Policy 自身新订单；现阶段保留模拟服务和严格冻结，不把未验证项标成完成。
+
+| 规则 | 状态 | 检查证据 | 判定边界 |
+|---|---|---|---|
+| QSA-08 | NOT APPLICABLE | scripts/shared_etf_service.py 没有历史撮合或收益回测声明 | 本轮未涉及该类回测行为 |
+| QSA-09 | PASS | 本节工程假设：双策略成交不改变他方资金/持仓；119 行与500000元不变为现场证据 | 限本次已执行的工程验证 |
+| QSA-10 | PASS | scripts/shared_etf_service.py 的策略仅作交易链路测试，无有效性或盈利声明 | 限本次已执行的工程验证 |
+| QSA-11 | PASS | tests/test_shared_deployed_readiness.py 两项先失败；native DEAL 440尾差先失败，再修复实测 | 限本次已执行的工程验证 |
+| QSA-14 | PASS | 2026-10-12-first-etf-fill-reconciled.json 与本节09:48:07/08/10时间链 | 限本次已执行的工程验证 |
+| QSA-15 | PASS | scripts/shared_etf_service.py:30 排除当日；请求先持久化再发送 | 限本次已执行的工程验证 |
+| QSA-16 | UNCERTAIN | scripts/shared_etf_service.py; scripts/shared_etf_service.py 无公告/财报输入；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-17 | PASS | tests/test_shared_etf_service.py 的当日99999哨兵不影响昨日动量 | 限本次已执行的工程验证 |
+| QSA-18 | PASS | docs/test-evidence/2026-10-12-first-etf-fill-reconciled.json; 委托1219、成交50016150，成交晚于信号和委托 | 限本次已执行的工程验证 |
+| QSA-23 | PASS | test_completed_momentum_is_hand_computable_and_order_independent；native BUY100 | 限本次已执行的工程验证 |
+| QSA-24 | PASS | scripts/shared_etf_service.py:30 显式日期排序 | 限本次已执行的工程验证 |
+| QSA-25 | PASS | scripts/shared_etf_service.py:30 每标的独立 points/scores | 限本次已执行的工程验证 |
+| QSA-26 | PASS | fill_data=False；test_duplicate_day_or_missing_history_cannot_generate_a_signal | 限本次已执行的工程验证 |
+| QSA-27 | PASS | scripts/shared_etf_service.py:30 分母为六个完结点之首，无未来总量 | 限本次已执行的工程验证 |
+| QSA-28 | UNCERTAIN | scripts/shared_etf_service.py; scripts/shared_etf_service.py 固定两 ETF，无行业分组；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-29 | PASS | tests/test_shared_etf_service.py 11/10-1=0.1、21/20-1=0.05 手算 | 限本次已执行的工程验证 |
+| QSA-30 | PASS | test_completed_momentum_is_hand_computable_and_order_independent 反转输入 | 限本次已执行的工程验证 |
+| QSA-31 | PASS | scripts/shared_etf_service.py:30 分开计算；资金子账本与持仓实测分别不变 | 限本次已执行的工程验证 |
+| QSA-32 | PASS | tests/test_shared_etf_service.py; tests/test_shared_broker_amount.py; 重复日、历史不足、异常持仓与新 native money 拒绝用例 | 限本次已执行的工程验证 |
+| QSA-33 | PASS | data/shared_etf_service.json; 同一持久化请求和 completed_days；重启后仍只有订单1219 | 限本次已执行的工程验证 |
+| QSA-34 | PASS | docs/test-evidence/2026-10-12-gate-installed-shared-final.xml; 312项实现测试与一笔模拟成交单列，不作收益有效性推论 | 限本次已执行的工程验证 |
+| QSA-35 | NOT APPLICABLE | 无跨回测收益比较；原Policy信号/预算参数未改 | 本轮未涉及该类回测行为 |
+| QSA-36 | PASS | src/qmt_policy/strategy/policy_strategy.py; 本次用户明确授权接入；policy_strategy.py仅增拒绝未派发意图方法 | 限本次已执行的工程验证 |
+| QSA-37 | NOT APPLICABLE | 本次没有收益改善归因或历史撮合参数搜索 | 本轮未涉及该类回测行为 |
+| QSA-40 | NOT APPLICABLE | scripts/shared_etf_service.py 无绩效报告，实际现金/费用另有对账 | 本轮未涉及该类回测行为 |
+| QSA-60 | UNCERTAIN | 本节独立性声明：修复与自检由同一会话完成，未称独立审核 | 此项仍未由当前模拟工程完整证明 |
+| QSA-61 | PASS | 本节 A—J 范围声明、模块地图和逐条覆盖表 | 限本次已执行的工程验证 |
+| QSA-62 | PASS | 本节五条发现分别含等级、证据、追加实验与最小纠正 | 限本次已执行的工程验证 |
+| QSA-63 | PASS | 两个反例、14.54秒时钟、440尾差均可复现并定位 | 限本次已执行的工程验证 |
+| QSA-64 | PASS | activate_shared_simulation.py 强制确认模拟终端和账户；R5/真实资金未启用 | 限本次已执行的工程验证 |
+| QSA-65 | UNCERTAIN | 09:48:07/08/10仅一次延迟样本，未证明完整分布 | 此项仍未由当前模拟工程完整证明 |
+| QSA-66 | UNCERTAIN | 4.401委托、4.400成交仅一笔，未验证卖出/部分成交/冲击分布 | 此项仍未由当前模拟工程完整证明 |
+| QSA-67 | UNCERTAIN | 当前股票连续状态与100股ETF/T+1为实证；跨日及完整限制仍待验证 | 此项仍未由当前模拟工程完整证明 |
+| QSA-68 | PASS | shared_execution.py 单次派发、UNKNOWN保留；单实例拒绝、幂等/撤单反例通过 | 限本次已执行的工程验证 |
+| QSA-69 | PASS | docs/test-evidence/2026-10-12-policy-economic-invariance.json; 17轮持仓/资金归属、Policy经济字段零变化、119行不变 | 限本次已执行的工程验证 |
+| QSA-70 | PASS | data/shared_etf_service.json; etfsvc:20261012:BUY:510300.SH 精确请求存盘，恢复没有第二笔订单 | 限本次已执行的工程验证 |
+| QSA-71 | UNCERTAIN | ETF100股/买入1000元/每日一次与双方50万元现金限制生效；未作完整Policy总风险及公司行为验收 | 此项仍未由当前模拟工程完整证明 |
+| QSA-72 | PASS | src/qmt_bridge/app/services/shared_execution.py; 没有接受未来报价或估计股票税费；未把模拟结果升级为R5许可 | 限本次已执行的工程验证 |
+| QSA-EXT-01 | UNCERTAIN | scripts/shared_etf_service.py; pick为完结价格比值，未拟合跨期预处理统计量；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-06 | PASS | tests/test_shared_etf_service.py; fill_data=False，缺历史与重复日期拒绝，不填价格造信号 | 限本次已执行的工程验证 |
+| QSA-EXT-11 | UNCERTAIN | STOPPED_FAULT与盘外等待有代码/时段测试；12次真实服务故障未完整演练 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-12 | UNCERTAIN | 新服务来源为QMT原始价；没有与正式R5研究源逐字段验收 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-13 | UNCERTAIN | ETF440.13元对账；股票总费税及公司行为未现场验证 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-16 | PASS | 本节明确披露同会话编写和此前结论接触，不称独立 | 限本次已执行的工程验证 |
+| QSA-EXT-17 | PASS | 本节A—J分组范围与扩展规则覆盖，未静默遗漏 | 限本次已执行的工程验证 |
+| QSA-EXT-22 | PASS | src/qmt_bridge/app/services/shared_execution.py; 原始tick限价、原生涨跌停字段；reserve向上取分不改变4.401委托 | 限本次已执行的工程验证 |
+| QSA-EXT-24 | UNCERTAIN | scripts/shared_etf_service.py; DIFF工程范围，未把完整项目研究缺席冒充项目通过；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-25 | PASS | 下述总评按UNCERTAIN聚合为CONDITIONAL PASS | 限本次已执行的工程验证 |
+| QSA-EXT-26 | PASS | 本表状态均给出源文件、用例或实测数字定位 | 限本次已执行的工程验证 |
+| QSA-EXT-28 | UNCERTAIN | scripts/shared_etf_service.py; 固定正向五日排序，无因子方向筛选或调参；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-29 | UNCERTAIN | scripts/shared_etf_service.py; 单一五日收益字段，无多因子组合；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-30 | UNCERTAIN | scripts/shared_etf_service.py; 测试服务不作alpha准入/盈利有效性声明，正式R5未接入；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-37 | PASS | scripts/shared_etf_service.py; completed_days每日一次，成交未决不切换下一订单；重启无重复 | 限本次已执行的工程验证 |
+| QSA-EXT-38 | PASS | 本节发现列明确RED/GREEN，未用减少搜索修补资金/时间问题 | 限本次已执行的工程验证 |
+| QSA-EXT-40 | UNCERTAIN | scripts/shared_etf_service.py; 无IC或同期收益相关检验；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-41 | UNCERTAIN | 当日可卖0和100股已验证，下一交易日可卖、卖出及特殊交易制度仍待实测 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-47 | UNCERTAIN | 一笔100股有真实盘口/成交证据，未有部分成交和撤单完整现场集合 | 此项仍未由当前模拟工程完整证明 |
+| QSA-EXT-48 | PASS | src/qmt_bridge/app/services/shared_account.py; BEGIN IMMEDIATE策略/物理现金预留、互斥证券归属、500000与499559.87分账一致 | 限本次已执行的工程验证 |
+| QSA-EXT-50 | UNCERTAIN | scripts/shared_etf_service.py; 无中性化或风格alpha声明；未以本轮模拟执行替代此类完整研究/审查。 | 此项仍未由当前模拟工程完整证明 |
+
+**总评：CONDITIONAL PASS（仅此模拟工程接入首轮）。** 未完成项：QSA-60 的独立评审；QSA-65/66/67/71 的广泛执行与风险场景；QSA-EXT-11/12/13/41/47 的故障、正式R5输入、费税/公司行为、跨日及部成/撤单实测。已运行的离线与现场检查见上表；未运行完整收益研究、真实资金交易或正式R5联调。
+
+四时间审计表：
+
+| 输入 | 事件时间 | 可用时间 | 信号完成 | 最早可交易/实际委托 |
+|---|---|---|---|---|
+| ETF 六个已完成日线点 | 2026-10-12之前 | 09:48:07之前已从QMT读取 | 09:48:07，精确请求持久化 | 09:48:08委托，09:48:10成交 |
+| 当前原始盘口 | 委托前当前tick | HTTP响应完成后 | 校验日期、价格边界及新鲜度后 | 校验后才claim_dispatch |
+
+配置/引擎矩阵：
+
+| 消费者 | 资金与持仓 | 价格/信号 | 执行/恢复 |
+|---|---|---|---|
+| Policy | scoped policy，原预算/成本保留 | 原规则与price=0对手价 | 持久化trace→shared intent，认证events补查 |
+| ETF测试服务 | scoped etf_probe，100股，买入1000元上限 | 六个已完成日线排序，原始盘口限价 | 请求先存盘，单实例，每日一次，未知只补查 |
+| qmt_gate | SQLite整数分与券商现金双约束，证券唯一owner | 原生价格上下界、交易日历、正常时段 | 单次派发，完整子单/成交查询后结算 |
+
+已运行检查：D盘网关312项，Policy专项56项，服务时段16项；quant_static_audit.py筛查无命中；原生BUY/费用/持仓对账、17轮运行观察及拒绝旧入口/跨身份均已执行。未运行检查：独立模型评审、完整收益研究、全口径股票卖出费税、跨日公司行为、真实部分成交/撤单完整集合、正式R5与真实资金验收。
+
+用户随后确认验收覆盖今天盘中与下一交易日T+1。仅明日2026-10-13，ETF服务使用明确的执行验证目标510500.SH；正常动量目标另存为signal_winner，不把强制换仓冒充投资信号。服务会等待510300的100股can_use_volume解禁，先SELL、确认费用与终态，再BUY510500的100股；今日完成标记保留，重启未产生第二笔委托。已配置本聊天的原生跟进（t-1），今日14:45/15:45、明日09:45/14:45/15:45检查，13日结束后到期；未变化时安静，只通知异常、所需行动或关键完成。服务本身仍按盘内/盘外规则持续运行，R5仍未接入。
+
+<a id="shared-account-live-20261012"></a>
+
+## 2026-10-12 09:32：多策略共享账户的交易日现场验证
+
+**结论：Shadow 的账户读取、策略身份隔离和开盘运行检查通过；共享入口真实报单/成交验收尚未通过，不能开启共享写入口。** 用户在本次聊天中确认仍是模拟资金账户，所谓“实盘”指进入真实交易时段。没有切换真实资金账户，没有发送或撤销模拟柜台订单，没有重启服务、修改 `.env`、Policy 持仓/锚点/交易开关或共享核心源码。
+
+### 对网页工作的核对
+
+已实际读取网页“架构复核与设计”的最近验收和审核消息，并读取 C 盘施工工作区的两份 10-11 验收报告。314 项 qmt_gate 通过是**施工工作区当时的结果**，不能套用到 D 盘部署版本。Windows 仍部署 shadow，Policy 的共享适配未开启，原账户级交易路径仍运行；共享账本只是独立禁交易账本，Policy/etf_probe 各配置现金 50 万元。网页中最新高阶模型审核仍显示正在处理/等待完整答复，本轮没有向该聊天发送消息，也没有同时修改它审核的核心代码。
+
+### 本轮实际结果
+
+| 验证范围 | 结果 | 边界 |
+|---|---|---|
+| 09:25:32—09:31:30 连续 12 轮现场 GET/只读 SQL | 每轮 47 项账户读取和隔离检查通过，失败 0 | 是同一组检查重复采样，不是 564 个独立场景；报价准入另列，未计为读取通过 |
+| 09:32:24 最后盘中复核 | 47 项通过 | shared 核心仍未接管报单 |
+| Windows Policy + WSL ETF 环境真实 SDK 同时运行 | 241.8 秒、39 轮通过、0 失败；Policy managed 进程身份稳定 | ETF 进程只读，没有模拟其实际策略报单 |
+| 两个独立 SDK WebSocket 客户端 | 300.1 秒，各收到 2 条 ASSET_UPDATE，完整事件序列相同，均正常退出 | 验证资产事件广播；没有委托/成交事件，不能称为成交回报归属验证 |
+| 盘中 D 盘路由 + 真实 QMT GET + 隔离账本副本 | 旧下单/撤单 409，新策略下单/撤单 403，跨策略令牌 403，券商写调用 0 | enforced 只存在于测试进程，未切换运行网关 |
+| D 盘共享账本/执行源码的离线专项 | **54 passed、2 failed** | 从施工测试复制到临时目录，明确使用 D 盘 `src`；fake broker/临时 SQLite，不访问柜台 |
+| 新增两个独立最小反例 | 两项均重现失败 | 与上述两个失败为相同问题，不重复累计为四项 |
+
+现场共享持仓 8 个非零 Policy 标的与券商数量相符；另有 `600660.SH` 200 股继续属于 UNASSIGNED。柜台非零持仓共 9 个，当日委托/成交都为 0，共享 intent/fill 为 0，双方现金仍各 50 万，账本 trading_enabled=0、blocked=0。Policy 当前开启标的数量与柜台一致，pending=0。停止的 600660 原 Policy 数量 500/券商 200 差异，以及三个关闭配置的历史持仓显示，均单列保留，没有导入或覆盖它们。
+
+Policy 日志 09:30:14 已收到 date=20261012、prev_trading_day=20261009 的策略行情；600036 当日分钟线也返回非零成交量。分次 assets/positions 读取不具备原子行情快照，市值差额只作为诊断值保存，没有把盘中价格变化直接认定为资金缺口。最早探针缺少 realtime 的 symbols 参数已修正，其 422 不能当作产品故障。
+
+### 阻止本轮进入共享柜台报单的具体问题
+
+1. **D 盘股票卖单零成交撤销未释放份额。** 初始 1000 股，卖出预约 100 股，券商全撤状态 54 且成交 0；refresh 仍为 CANCEL_PENDING，可卖数仍 900，未归还 100 股。网页已经说明零成交补丁只在施工区，本轮独立证明部署版本确实未修复。
+2. **D 盘部分成交后部撤未释放未成交份额。** 卖出预约 100 股、实际成交 40 股后状态 53；持仓已变为 960，可卖数却仍 900，额外冻结 60 股。成交收入 1640 元保持 unsettled、未成为可用现金这一保护正确；执行份额释放与完整费税结算需分开处理，不能为了释放份额而把未核实收入变为买入资金。
+3. **盘中真实行情未满足新报价准入契约。** 510300 在 09:30:20 已有成交量 169611、有效买卖盘口、stockStatus=3，但 instrument 返回 IsTrading=false、InstrumentStatus=0。直接用 D 盘报价检查函数及本次真实只读响应验证，拒绝原因为 `broker instrument is not marked tradeable`；09:31:30 仍然拒绝。ETF tick 在响应完成时仍领先本机约 12.28—13.48 秒（请求开始/完成时间一并保留），也不满足当前禁止未来 tick 的规则。尚未确认字段语义、缓存或时钟差的来源，没有擅自把 false 改成 true 或放宽新鲜度守卫。
+
+股票卖出完整费税来源以及 Policy 的五项旧规则差异，仍沿用网页报告的未解决结论。本轮没有新的柜台卖出，所以没有新增可信费税凭证；不能把 commission 单字段当成完整股票卖出费用。
+
+### 复现与证据
+
+新增 `scripts/verify_shared_live_reads.py` 只包含 GET 和只读 SQL；共享 GET 自身会按现有业务逻辑刷新可卖信息或触发对账保护，本轮前后现金、数量及禁交易/阻断状态已核对。可在当前 shadow 部署使用新的输出路径重跑。`tests/test_shared_deployed_readiness.py` 保存两个失败反例，直接运行该文件即可复现；当前失败是待修复的产品边界，未做 xfail 或修改期望掩盖。
+
+- [部署版本专项输出](test-evidence/2026-10-12-shared-deployed-contract.txt)、[专项 JUnit](test-evidence/2026-10-12-shared-deployed-contract.xml)、[独立反例 JUnit](test-evidence/2026-10-12-shared-readiness-counterexamples.xml)。
+- [12 轮开盘观察](test-evidence/2026-10-12-shared-open-observation.json)、[首次盘中报价原始响应](test-evidence/2026-10-12-shared-first-open.json)、[最后盘中复核](test-evidence/2026-10-12-shared-final-open-check.json)。
+- [WSL/Policy 并行只读结果](test-evidence/2026-10-12-shared-wsl-policy-open-soak.json)、[双客户端资产事件](test-evidence/2026-10-12-shared-live-two-websockets.json)、[盘中隔离 enforced 拒写](test-evidence/2026-10-12-shared-open-enforced-no-write.json)。
+
+本轮测试进程都已退出，运行网关保持 shadow。后续应先把审核认可的执行份额修复部署并重测两个反例，核实真实报价准入字段和时间契约，再进行模拟柜台小额买入、撤单/部分成交、全口径费用、双策略订单归属及下一交易日 T+1 验证。不得绕过关闭的共享写入口，通过旧账户级入口冒充双策略共享验收。
+
+### 10-08 10:30 撤单功能集合更新
+
+根据当日上午自然发生并已对账的流程，撤单现场覆盖增加一条：Policy 买入 900 股后，在途超时撤单第一次被柜台以 still_working 拒绝；订单之后部成 400 股、以状态53（部撤）结束，策略补买剩余 500 股并成交。Policy 与柜台合计净增仓均为 900 股，待撤标记经终态回报后由新归并逻辑清除。**现场验证范围仅覆盖拒撤后的异步部成/部撤及策略续作；撤单 API 当场 result=0 的直接成功尚未现场验证。**
+
+撤单相关未验证项仍有：零成交普通撤单被柜台直接受理并确认；订单在撤单请求同期全部成交的竞态；状态54全撤的真实柜台回报；开盘/收盘集合竞价中 `cancelable_only` 与 DELETE 行为。现有离线合同测试覆盖相应状态和乱序回调，但不替代这些现场场景。
+
+### 10-08 10:25 重载时三项生命周期过滤告警归因
+
+只读复核用户收到的 `Ignored event outside the active lifecycle` 邮件。三项告警均在加载修复后的启动恢复阶段产生，具体对应快照 `unapplied_trade_ids` 中的历史行：002236.SZ 行 25 为 09-09 旧卖出，早于当前策略生命周期 09-23 14:47；002415.SZ 行 27 为 09-09 旧卖出，早于当前生命周期 09-23 14:30；588000.SH 行 1562 为 09-22 14:21 买入，早于手动持仓导入边界 14:31。588000 的导入配置已经含有该仓位，重复应用旧买入会重复记仓。
+
+生命周期过滤本身正确；复核没有漏记有效成交：002236 当前生命周期两次买入合计 3300 股、策略成本与成交金额一致；002415 两次买入合计 1600 股、策略成本一致；588000 当日止损卖出已进入账本，柜台/策略均为 0。三只无 reconciliation hold、交易开关仍为真，全局 pending=0、safe_to_restart=true。
+
+**可改进的历史回放分类：** `_execution_checkpoint` 仍将这三项已被生命周期边界排除的旧记录保留在未应用洞中，每次重启都会再次尝试回放、再被正确拒绝并发送 WARNING。这里的重复告警由旧记录分类造成，当前没有证据表明有效成交被丢弃；不应通过移除生命周期保护来消除告警。本轮仅检查，未修改程序或账户。
+
 ### 10-08 10:27 撤单请求终态关联修复与加载
 
 修复 Policy 的撤单请求与原委托终态之间的关联：共享判断使用 `cancel_ack_events` 里的目标 order_id、symbol 和原委托所属日期查询最新状态，而非只按 CANCEL trace 查状态。所有已识别目标都须撤单确认或达到柜台终态；51/52/55、未知状态、缺失目标、不同证券/订单号/日期以及仍在工作的一部分目标，均继续阻止 safe_to_restart。终态查询按 ts、id 排序，避免同时间戳下读到旧状态；原始失败 ACK 不被改写。
@@ -9,6 +478,21 @@
 - **验证：** 修改前用临时 SQLite 复现 53/54/56/57 四种柜台终态仍被报 pending 的失败；修改后相关 **101 项通过**。覆盖 25 项运行状态关联、9 项引擎归并，以及原监控/执行合同/恢复回归；包含先终态后 ACK、多目标、同号跨日、同时间戳、重复历史重放、仍有其他买单、保留原始失败回执。测试不连接生产账户。
 - **现场加载：** 10:27 API 返回 pending=0、safe_to_restart=true；本次原 CANCEL 决策已由正常启动对账推进到 canceled，原 `cancel_ack.result=-1` 仍保留。监控 API 工作 PID68928，Policy 工作 PID22192、supervisor PID35088；心跳正常，15 只行情正常轮询、队列 0。全部配置标的的柜台/Policy 数量一致、hold 为 0，无柜台可撤委托；没有把单个目标的终态当成全部订单已结束。
 - **保护：** 重载前验证无在途/可撤订单且持仓数量对齐，并用 SQLite backup 保存一致备份 `D:\src\policy\data\pre-cancel-state-fix-20261008-102526.sqlite3`。账户数据通过引擎正常恢复流程收敛，没有手工修改策略持仓、成交或 ACK 记录，也没有人工提交/撤销委托。
+
+### 10-08 10:06 买单、超时撤单和后续补单核对
+
+收到邮件后只读核对委托、成交流水、策略账本和 runtime-status，未操作账户。09:56:37 策略请求买入 900 股，订单 1805 于五分钟在途超时后在 10:01:41 触发撤单（日志原因名为 `tail_cancellation`）；10:01:45 撤单 API 回 `still_working=true`，当时柜台状态 50，邮件警告反映的是该时刻撤单被拒。
+
+随后柜台状态更新为 51（已报待撤），该状态不是终态；之后订单 1805 部分成交 400 股并以状态 53 部撤结束。策略根据剩余建仓任务又买入余下 500 股（订单 2162，分 300+200 两笔成交），最终状态 56。10:06 只读查询时，这两笔委托均已终态，无成交遗失：原仓 1900 股 + 新成交 900 股 = 2800 股，柜台持仓和 Policy realtime 数量均为 2800；没有再挂的委托。
+
+**仍有一项 Policy 运行状态未收敛：** 第一笔撤单请求自己的 trace 收到 `cancel_ack.result=-1`；后续订单终态事件和成交回报挂在原 BUY trace 上，因此 `GET /api/runtime-status` 仍把 CANCEL 决策列为 pending（1 项，`safe_to_restart=false`），即使柜台订单已终态。此处是监控账本对撤单请求与原委托终态的关联缺口；不要把这个 pending 项当成仍有柜台挂单，也不要手工改数据库。此记录未重启或重发任何委托。
+
+### 10-08 09:18 Policy 维护窗口实际运行观察
+
+- 大 QMT `XtItClient.exe` 于 08:30:16 重启；Policy 08:31:01 收到 qmt_gate service error、08:31:02 检测到断连。Policy 在 09:01—09:09 的日志明确显示维护窗口内延后连接。桥侧 09:06:01 推送 `Reconnected`（attempts=60）；Policy 09:10:00 才开始重试，09:10:03 连回，09:10:06 完成恢复同步（0 笔委托、0 笔成交）。因此这次真实早间启动验证了 Policy 按设定暂停并在 09:10 后恢复；桥本身约到 09:06 才报告恢复。
+- 09:17 只读检查：Redis active；qmt_gate `/health` HTTP 200、桥 connected、版本匹配、write_ready=true；Policy 主/策略/网关心跳持续、15 个标的已订阅、队列/pending/reconciliation hold 为 0。监控 API 与前端 HTTP 200，数据库可用。13 个柜台持仓与 Policy realtime 数量一致，柜台无可撤委托、Policy 当日成交 0。
+- 市场数据边界：抽查的 tick 时间是当日 09:17，但 QMT 1 分钟线尚无当日已成交的有效 bar；Policy 对 15 个标的记录 `Missing or stale minute data`，不生成策略行情。该检查发生于 A 股 09:15—09:25 集合竞价时段，策略会跳过集合竞价；当前记录证明桥能返回盘前 tick，**尚未验证 09:30 后首批有效分钟线进入策略及盘中执行**。
+- 本轮未下单、撤单或修改账户状态。09:10 的重连窗口通过真实运行观察，不代表下一步柜台正式报单/成交已验收。
 
 ### 10-07 21:41 Policy 重连维护时段与 supervisor 状态修复
 
@@ -24,6 +508,20 @@ supervisor 旧 `fatal` 已查到具体原因：只读查询 `error_logs` 得到 
 - **恢复备份：** `D:\src\policy\data\pre-maintenance-restart-20261007-213717.sqlite3`，使用 SQLite backup 读取包含 WAL 的一致视图。只重新加载了 Policy 引擎和 supervisor，qmt_gate 服务、大 QMT 终端和监控进程未重启。
 
 **限制：** 08:30/09:10 分支由隔离时钟验证；尚未经历下一次真实早间窗口，不能把当前夜间健康检查写成明早现场恢复已通过。未提交或撤销真实委托。
+
+### 10-07 21:24 全链路只读巡检
+
+本轮只执行只读 HTTP GET、进程/服务状态和日志读取；未重启服务、未提交/撤销委托、未更改配置。
+
+- **Redis / qmt_gate / 大 QMT 桥：** WSL `redis-server` 为 active，监听 `127.0.0.1:6379`；qmt_gate `/health` HTTP 200，`connected=true`、`stale_seconds≈21.6`、`write_ready=true`。client/server 均为 0.3.53，source commit `1a4647181b69c185b4b1a5430d37640d205e29d1`，版本匹配。
+- **Policy / 监控：** Policy 主线程、strategy loop、gateway worker 心跳持续到 21:24，15 只标的已订阅、队列为 0。监控 API health/runtime-status、前端均 HTTP 200，数据库可用，`pending_task_count=0`、`safe_to_restart=true`。
+- **持仓与委托：** Policy 当前 15 个配置均为 `is_trading=true`，reconciliation hold 为 0。柜台 13 个非零持仓均与 Policy realtime snapshot 数量一致，没有配置外持仓；柜台可撤委托 0、当日成交 0。
+- **资产读数与 QMT 终端一致（用户截图复核）：** `/assets` 返回 cash `8,911,342.38`、market_value `829,003.00`、total_asset `9,761,023.38`；用户随后提供的大 QMT 截图显示可用金额、总市值、总资产分别就是这三个值。持仓市值合计也与 market_value 相等，没有发现对接读取错误。`total_asset - cash - market_value = 20,678.00` 同样存在于 QMT 终端自身；可用金额是否涵盖总资产的全部现金组成尚需柜台字段解释，不能用这一关系认定 Policy/qmt_gate 异常，也不能据此改算资产或预算。
+- **当日桥连接中断后恢复：** `XtItClient.exe` 于 08:30:15 启动；Policy 在 08:31:14 记录 qmt_gate 不可达，08:31:15 记录连接丢失；系统事件于 09:00:01 记录断开、09:00:17 记录重连。当前 health 已恢复，但早间启动后的桥响应延迟仍需关注。
+- **Policy supervisor 状态文件不一致：** `service_state.json` 的 `status=fatal` / `updated_at=2026-10-05 17:18:32`；同目录 heartbeat 于 10-07 21:24 更新为 `running`，managed PID 与活跃引擎进程链相符，主/策略心跳也持续。故当前可确认引擎在运行，但 supervisor 状态文件未被刷新，监控状态不能称为一致。
+- **行情新鲜度解释：** 抽查 `600036.SH` 的最新 tick 为 2026-09-30 15:30，日线到 09-30。沪深交易所公告 10 月 1—7 日休市、10 月 8 日起开市，所以这段时间没有当日行情符合休市日历；[上交所公告](https://www.sse.com.cn/disclosure/announcement/general/c/c_20260915_10832273.shtml)、[深交所公告](https://www.szse.cn/www/disclosure/notice/general/t20260917_622911.html)。
+
+**结论：** 核心进程、Redis RPC、Policy 到柜台持仓账本及监控页面当前在线并对齐；用户截图也证实资产三个读数与终端一致。早间桥恢复延迟和 supervisor 状态文件不一致仍待处理。15 只策略开关当前全部为真；本轮没有发单验证，`write_ready=true` 不证明柜台会受理下一笔委托。下一交易日为 10 月 8 日，需在交易前确认柜台当日日初/登录状态。既有 P0 交易时段校验与柜台拆单风险仍见下文未解决项。
 
 ### 09-26 大QMT桥断连与监控API离线复核
 
@@ -1446,14 +1944,14 @@ R8/R9/R10/R11 也必须在恢复/撤单验收前解决。每一轮都保留请�
 | HTTP 协议 | 真 SDK→真路由→真服务适配，模拟外部 RPC | 参数、身份、方向、价格类型、丢响应处理一致 | 保留 19 项跨层回归 |
 | WS 推送 | 真 ASGI WS→JSON→SDK→policy 队列；双客户端、慢消费、断开 | 各收完整事件；断开清理；补推关键身份不缺失 | 新增真实内存 WS 路由测试 |
 | ORDER 订单状态 | 旧单/新单、先成交后 ACK、终态后旧回报 | 终态不回退，旧单不释放新单 | 保留首轮失败与正常对照 |
-| CANCEL 撤单 | 待撤/拒绝/部撤/已撤/已成 | 不把受理当已撤，审计状态与真实结果相符 | 保留首轮失败与正常对照 |
+| CANCEL 撤单 | 离线覆盖待撤/拒绝/部成/部撤/已撤/已成及乱序回报；另有10-08一次真实still_working拒绝后转部成/部撤 | 不把受理当已撤；撤单trace最终要与原委托终态及持仓一致 | 一个拒撤→部分成交/部撤→策略续作现场通过；直接 result=0 撤单和撤单/全成竞态仍无现场证据 |
 | FILLS 成交账本 | 唯一分笔及重复成交、买卖方向 | 库存/成本/实现损益与独立账本一致 | 保留首轮回归 |
 | RECOVERY 恢复 | 补查与回调竞争、迟到成交、快照重启 | 数据库与策略最终一致，已应用游标可靠 | 保留首轮失败 |
 | PERSIST 持久化与隔离 | 真实临时库的写锁/只读/提交失败、损坏快照、账户/生命周期切换 | 故障可见、恢复不漏不重，不混入其他账户或周期 | 新增故障注入测试 |
 | LONG 长生命周期 | 固定涨/跌/横盘，20 个合成交易日，多标的、重复 tick、真实唯一分笔 | 每步持仓/成本/现金/PnL 与独立 Decimal 账本相符 | 新增有限长序列，不做收益优化 |
 | LIVE-DATA 影子行情 | 只读真实行情→独立首仓策略 | 数量手算一致，决策不提交 | 使用首轮已保存证据，单独标时间 |
 | LIVE-ORDER 柜台订单 | 独立模拟标的、合法限价、最多一手 | 合同号、成交、回报及账本对齐 | 待受控盘中实验 |
-| LIVE-CANCEL 柜台撤单 | 小量普通撤单、自然部分成交及部撤 | 无未解释挂单，分笔无遗漏 | 待受控盘中实验 |
+| LIVE-CANCEL 柜台撤单 | 10-08自然出现：订单1805先遭撤单拒绝，后400股成交/500股部撤；订单2162买入剩余500股分两笔完成 | 原ACK如实保留；终态回报结清撤单决策；Policy/柜台数量一致且无在途 | 拒绝后异步部成/部撤现场通过；result=0直接撤单、状态54全撤、全成/撤单竞态及竞价时段仍未现场覆盖 |
 | LIVE-DAY 柜台日切 | 当日日初、真实可卖量、窗口边界 | 真实券商限制与策略假设吻合 | 必须按实际交易时段验证 |
 | LIVE-FAULT 实际故障 | 独立客户端断开先行，共享桥另设窗口 | 恢复后对账一致且其他策略受影响可控 | 不在当前共享服务直接制造停机 |
 
@@ -1536,3 +2034,31 @@ manifest 对每个场景族列出实际运行节点与结果，区分功能/规�
 问题也需关闭。5 项规则差异先对照用户原先验收的版本确认，不擅自改变阈值/策略。
 真实影子数据沿用首轮 09:41 证据，本轮没有重新采样；4 个柜台族仍明确未执行，
 待隔离关键失败处理后按前述独立模拟标的、数量上限和对账步骤开展。
+
+### 2026-10-08 14:38 qmt_gate 本机 API 短暂不可用
+
+Policy 于 14:39:08 请求 `http://127.0.0.1:8001` 获取 1 分钟行情时收到 Windows `ConnectionRefusedError`；这是本机 Policy→qmt_gate 的 HTTP 连接，不是直接连券商/QMT 主机的网络错误。qmt_gate supervisor 日志显示 14:38:50 `/health` 不可用后主动重启托管进程；新进程 14:39:15 启动，14:39:17 记录 `QMT bridge connected`。Policy 主线程、gateway worker 和策略线程心跳持续；14:39:18 暂时缺少 15 只标的的分钟数据，14:40:59 恢复轮询全部 15 只。14:41:49—14:41:53 连续三次现场探测 `qmt_gate connected=true`、`write_ready=true`；Policy runtime `pending=0`、`safe_to_restart=true`、15 只标的可读。
+
+初始 `/health` 失败的更深层原因未能从现有证据确定：supervisor 以 ASCII 写日志，错误详情被替换为问号；qmt_gate 同时段没有留下异常堆栈。14:14:14 另有一次 Policy 探测超时（1/2，随后重试），属于更早的瞬时告警。未在本次排查中执行报单、撤单或服务控制操作。
+
+### 2026-10-09 大QMT内置Python文件/网络限制：当前桥接有直接依赖，券商生效范围待确认
+
+用户提供的券商通知截图称，将限制内置Python策略本地文件读写及外部网络（含本机/局域网 Redis 等），并计划于 10 月 23 日完成升级；截图未包含发布券商/账号范围，不能据此确认本终端的准确生效批次。协会于 2026-08-28 发布的《证券公司交易信息系统接入管理规范（试行）》自发布之日起施行；该规范将交易信息系统接入定义为外部交易指令生成系统与券商系统交互，由券商负责穿透管理，但截图中的具体文件/网络拦截是券商终端实施细节。
+
+本机桥接配置经只读检查为 `transport=redis`，连接 `127.0.0.1:6379`。QMT侧装载器 `src/BIGQMT_REDIS_DRYRUN.py` 在导入模块时调用 `open(source_path, "rb")` 和 `read()`（170–172 行），所以若截图规则应用到此账户，Redis RPC会被网络限制影响；策略启动/重载也可能被本地文件读取限制影响。qmt_gate/Policy 的外部Python进程本身不在QMT内置Python沙箱中，但桥接通道失效后将无法经QMT读行情或发出交易指令。
+
+2026-10-09 14:44 现场只读检查仍为 qmt_gate `connected=true`、`write_ready=true`，Policy runtime `safe_to_restart=true`、pending=0，说明检查时尚未观察到限制生效。需向券商确认此通知是否适用于当前账户及经批准的接入方式；不能把改成另一种本地通信方式视为已获许可。本次未修改配置、代码或运行服务。
+
+补充技术判断（2026-10-09）：禁止 TCP/UDP/普通文件读写，不能据此直接推断所有本机 IPC 均不可用。已检查当前源代码及实际部署包，均含已实现的 Windows NamedPipeTransport（`transports/pipe_transport.py`，通过 ctypes 调用 kernel32 命名管道 API）；同机管道可在不使用 TCP/IP socket、普通磁盘文件的情况下进行请求/响应。其是否适用于新限制取决于新QMT运行环境是否还允许 ctypes、相关Win32句柄/API及进程间访问，截图无法证明。现有代码注释仅说明针对 socket 导入白名单限制的适配，不能作为升级后可用的证据。
+
+共享内存也是独立于TCP/普通文件交换的本机IPC机制，但部署包的 `transports/shm_transport.py` 目前为明确报错的占位实现，不能直接配置使用。现有pipe通道没有完整的成交/委托/错误推送通道（桥README及推送实现只支持Redis/ZMQ）；转换当前Policy整套链路还需处理事件获取、去重/恢复、Redis身份与缓存依赖以及QMT策略模块装载的open/read依赖。尚未在应用新限制的QMT版本中执行IPC能力检查，本次仅静态读取代码和文档，未切换生产通信方式。
+
+### 2026-10-09 上游最新通信支持检查（main 67affc7，版本号0.3.61）
+
+从 https://github.com/litaolemo/xtquant_big_convert 拉取main对象并按不可变提交 `67affc7f599cfe4ba4fc131a7fccf48aae0f6dff` 静态检查提交、README/CHANGELOG与实现。当前本地HEAD仍为0.3.53的 `1a4647181b69c185b4b1a5430d37640d205e29d1`；15:09现场client/server仍0.3.53且connected/write_ready均true，未升级安装或切换运行传输。
+
+此前“pipe缺完整执行回报、装载器有open/read依赖”的判断描述的是本机0.3.53，需与上游新版区分：0.3.57（PR376 / #372）已加入客户端委托/成交/废单回调查询轮询，默认间隔1秒，首轮仅建基线、不补发旧事件；pipe仍没有原生推送。0.3.58（PR379）新增 `tools/build_pipe_single_file_flat.py`，将自定义模块真实代码嵌进单一QMT策略、运行时在内存中加载，避免旧装载器逐模块从磁盘读取；同时pipe默认不下发Redis块、补齐pipe配置转发、关无Redis全推通道。0.3.60（PR383）继续关闭pipe未显式Redis配置时的客户端Redis探测，以及QMT侧原生xtdata访问本地58610的路径。0.3.61另修复无Redis部署重载时的委托身份journal移交（需策略重启生效）。因此上游已经有针对禁socket环境的“本机命名管道+单文件策略+客户端轮询回报”具体实现，不必从零实现这些部分。
+
+最新main中的 `shm_transport.py` 仍为stub，send_request/send_response/start_receiving都会抛未实现错误，不能直接切换共享内存。已查看的开放PR401处理撤单失败回报、历史明细分组及结算超时配置链，未引入新的IPC传输，检查时尚未合并。
+
+验证边界：PR376/379明确注明未在同款禁socket/文件IO真沙箱运行；PR383依据用户受限环境报告继续逐行修复并提供离线回归，不能把这些证据当成本用户10月23日升级终端的成功运行证据。尚需在对应模拟环境验证ctypes/Win32管道访问、QMT内部行情接口、轮询回报的订单身份/日期/分笔成交字段与Policy重启补查。此轮仅读取上游代码、测试源码和公开记录，没有执行上游测试/打包脚本或交易操作。

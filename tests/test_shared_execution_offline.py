@@ -1,0 +1,526 @@
+"""Exercise the real shared dispatch path with a synthetic broker adapter."""
+
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from pathlib import Path
+from threading import Event
+from datetime import datetime
+import tempfile
+import time
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from qmt_bridge.app.services.shared_account import (
+    AccountBlocked, OpeningHolding, SharedAccountLedger,
+)
+from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator, StrategyOrder
+
+
+class FakeBroker:
+    def __init__(self, *, raises=False, waits=None):
+        self.calls = []
+        self.raises = raises
+        self.waits = waits
+        self.orders = []
+        self.trades = []
+        self.cancels = []
+
+    def get_assets(self):
+        return SimpleNamespace(cash=9126098.2)
+
+    def get_positions(self):
+        shares = {"600036.SH": 1000}
+        for trade in self.trades:
+            code = trade["stock_code"]
+            delta = trade["traded_volume"] * (1 if trade["side"] == "BUY" else -1)
+            shares[code] = shares.get(code, 0) + delta
+        return [{"account_id": "broker-mock", "stock_code": code, "volume": qty,
+                 "can_use_volume": max(0, qty), "market_value": max(0, qty*4)}
+                for code, qty in shares.items()]
+
+    def get_instrument_detail(self, security):
+        return {"IsTrading": True, "InstrumentStatus": 0, "VolumeMultiple": 1, "UpStopPrice": 4.828, "DownStopPrice": 0.01}
+
+    def get_tick_data(self, security):
+        return {"time": int(time.time() * 1000), "lastPrice": 4.385, "openInt": 13, "stockStatus": 3}
+
+    def submit_order(self, request):
+        self.calls.append(request)
+        if self.waits is not None:
+            self.waits.wait(timeout=2)
+        if self.raises:
+            raise TimeoutError("RPC uncertain; broker may execute later")
+        return 713
+
+    def query_orders(self, cancelable_only=False):
+        return list(self.orders)
+
+    def query_trades(self):
+        return list(self.trades)
+
+    def cancel_order(self, order_id):
+        self.cancels.append(str(order_id))
+        return 0
+
+
+@pytest.fixture()
+def make_coordinator():
+    with tempfile.TemporaryDirectory() as folder:
+        ledger = SharedAccountLedger(Path(folder) / "shared.sqlite", "broker-mock")
+        ledger.initialize(
+            {"policy": 50_000_000, "etf_probe": 50_000_000},
+            912_609_820,
+            (OpeningHolding("600036.SH", "policy", 1000, 1000),),
+            observed_at=time.time(),
+        )
+        ledger.register_security("510300.SH", "ETF", "etf_probe")
+        ledger.set_trading(True)
+
+        def make(broker=None):
+            b = broker or FakeBroker()
+            # Offline tests are deliberately allowed to run on weekends.
+            return ledger, b, SharedOrderCoordinator(ledger, broker=b,
+                                                      require_market_session=False)
+
+        yield make
+
+
+def buy(req="a", price="4.00", shares=100):
+    return StrategyOrder(req, "510300.SH", shares, 23, price, "5")
+
+
+def test_one_order_ack_still_unknown_until_complete_broker_reconciliation(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    status = sender.submit("etf_probe", buy())
+    assert status["status"] == "UNKNOWN"
+    assert status["provisional_order_id"] == "713"
+    assert len(broker.calls) == 1
+    assert broker.calls[0].direction.value == 23
+    assert broker.calls[0].strategy_id == "etf_probe"
+    assert ledger.intent_view(status["intent_id"])["provisional_ack"] == "713"
+    with pytest.raises(AccountBlocked):
+        ledger.settle(status["intent_id"], 0)
+
+
+def test_repeated_identical_request_never_reaches_broker_twice(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    first = sender.submit("etf_probe", buy())
+    second = sender.submit("etf_probe", buy())
+    assert second["intent_id"] == first["intent_id"]
+    assert second["sent_again"] is False
+    assert len(broker.calls) == 1
+
+
+def test_different_request_for_same_security_is_blocked_while_unknown(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    sender.submit("etf_probe", buy("first"))
+    with pytest.raises(AccountBlocked):
+        sender.submit("etf_probe", buy("second"))
+    assert len(broker.calls) == 1
+
+
+def test_different_security_and_strategy_can_trade_without_double_spend(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    ledger.register_security("510500.SH", "ETF", "etf_probe")
+    first = sender.submit("etf_probe", buy("one"))
+    second = sender.submit("etf_probe", StrategyOrder(
+        "two", "510500.SH", 100, 23, "4.00", "5"))
+    third = sender.submit("policy", StrategyOrder(
+        "three", "600036.SH", 100, 24, "40.00", "5"))
+    assert len({first["intent_id"], second["intent_id"], third["intent_id"]}) == 3
+    assert len(broker.calls) == 3
+    assert ledger.view("etf_probe")["reserved_cash"] == "810"
+    assert ledger.view("policy")["reserved_cash"] == "0"
+
+
+def test_exception_or_transport_timeout_does_not_release_reservation(make_coordinator):
+    ledger, broker, sender = make_coordinator(FakeBroker(raises=True))
+    result = sender.submit("etf_probe", buy())
+    assert result["status"] == "UNKNOWN"
+    assert ledger.view("etf_probe")["reserved_cash"] == "405"
+    assert sender.submit("etf_probe", buy())["sent_again"] is False
+    assert len(broker.calls) == 1
+
+
+def test_http_wait_timeout_thread_continues_but_cannot_duplicate(make_coordinator):
+    unblock = Event()
+    ledger, broker, sender = make_coordinator(FakeBroker(waits=unblock))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        slow = pool.submit(sender.submit, "etf_probe", buy())
+        with pytest.raises(FutureTimeout):
+            slow.result(timeout=0.08)
+        # The first submission may still be executing on the broker side.
+        next_response = sender.submit("etf_probe", buy())
+        assert next_response["sent_again"] is False
+        unblock.set()
+        slow.result(timeout=2)
+    assert len(broker.calls) == 1
+
+
+def test_market_buy_admitted_only_with_broker_max_exposure(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    result = sender.submit("etf_probe", buy(price="0"))
+    assert result["status"] == "UNKNOWN"
+    assert broker.calls[0].price == 0.0
+    assert ledger.view("etf_probe")["reserved_cash"] == "488"
+
+
+@pytest.mark.parametrize("offset_seconds", (-121, 20))
+def test_peer_price_rejects_stale_or_future_exchange_tick(make_coordinator, offset_seconds):
+    class BadTimestamp(FakeBroker):
+        def get_tick_data(self, security):
+            return {"time": int((time.time() + offset_seconds) * 1000),
+                    "lastPrice": 4.385, "openInt": 13, "stockStatus": 3}
+
+    ledger, broker, sender = make_coordinator(BadTimestamp())
+    with pytest.raises(AccountBlocked, match="stale tick"):
+        sender.submit("etf_probe", buy(price="0"))
+    assert not broker.calls
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+
+
+def test_quote_arriving_after_initial_session_clock_is_valid(make_coordinator):
+    class LaterTick(FakeBroker):
+        def get_tick_data(self, security):
+            time.sleep(.03)
+            return {"time": int(time.time() * 1000), "lastPrice": 4.385, "openInt": 13, "stockStatus": 3}
+
+    ledger, broker, sender = make_coordinator(LaterTick())
+    result = sender.submit("etf_probe", buy(price="0"))
+    assert result["status"] == "UNKNOWN"
+    assert len(broker.calls) == 1
+
+
+def test_broker_response_is_not_permissions_for_cross_owned_stock(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    bad = StrategyOrder("q", "600036.SH", 100, 24, "40.00", "5")
+    with pytest.raises(AccountBlocked):
+        sender.submit("etf_probe", bad)
+    assert not broker.calls
+
+
+def test_cannot_submit_more_than_50_wan_with_much_more_physical_cash(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    with pytest.raises(AccountBlocked):
+        sender.submit("etf_probe", buy(shares=200000))
+    assert not broker.calls
+
+
+def test_transport_broker_cash_query_failure_never_reserves_or_submits(make_coordinator):
+    class BrokenBroker(FakeBroker):
+        def get_assets(self):
+            raise TimeoutError("asset query down")
+    ledger, broker, sender = make_coordinator(BrokenBroker())
+    from qmt_bridge.app.services.shared_account import AdmissionRejected
+    with pytest.raises(AdmissionRejected) as rejected:
+        sender.submit("etf_probe", buy())
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+    assert ledger.intent_view(rejected.value.intent_id)["local_rejection"]
+    assert not broker.calls
+
+
+def test_broker_asset_observation_does_not_rebase_after_unknown(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    sender.submit("etf_probe", buy())
+    with pytest.raises(AccountBlocked):
+        ledger.broker_observation(912_609_820, observed_at=time.time()+1, reconciled=True)
+
+
+def test_broker_identity_missing_refuses_before_order_submission(make_coordinator):
+    class UnidentifiedBroker(FakeBroker):
+        def get_positions(self):
+            return [{"stock_code":"600036.SH","volume":1000,"can_use_volume":1000}]
+    ledger, broker, sender = make_coordinator(UnidentifiedBroker())
+    with pytest.raises(AccountBlocked, match="identity"):
+        sender.submit("etf_probe", buy())
+    assert not broker.calls
+
+
+def test_unexplained_external_working_broker_order_blocks_cash_rebase(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    broker.orders = [{"order_id":"outside-1", "order_status":50,
+                      "order_remark":"manual-direct"}]
+    with pytest.raises(AccountBlocked, match="external order"):
+        sender.submit("etf_probe", buy())
+    assert not broker.calls
+
+
+def test_idle_broker_can_rebase_only_after_reconciliation(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    ledger.broker_observation(100, observed_at=time.time())
+    time.sleep(.015)
+    # Fresh broker still has abundant unused cash, no local or external orders.
+    result = sender.submit("etf_probe", buy())
+    assert result["status"] == "UNKNOWN"
+    assert len(broker.calls) == 1
+
+
+def test_unsafe_broker_reply_stays_unknown(make_coordinator):
+    class NoIdBroker(FakeBroker):
+        def submit_order(self, order):
+            self.calls.append(order)
+            return -1
+    ledger, broker, sender = make_coordinator(NoIdBroker())
+    x = sender.submit("etf_probe", buy())
+    assert x["status"] == "UNKNOWN"
+    assert "provisional_order_id" not in x
+    assert ledger.view("etf_probe")["reserved_cash"] == "405"
+
+
+def _broker_order(broker, *, volume=100, filled=0, status=50, side="BUY", security="510300.SH"):
+    stamp = int(time.time())
+    row = {
+        "order_id": "713", "stock_code": security,
+        "order_remark": broker.calls[0].order_remark,
+        "side": side, "order_type": 23 if side == "BUY" else 24,
+        "order_volume": volume, "traded_volume": filled,
+        "order_status": status, "order_time": stamp,
+    }
+    broker.orders = [row]
+    return row
+
+
+def _broker_trade(broker, *, quantity=100, price=4, side="BUY", fee=5,
+                  trade_id="deal1", security="510300.SH"):
+    trade = {
+        "order_id": "713", "stock_code": security,
+        "side": side, "order_type": 23 if side == "BUY" else 24,
+        "order_remark": broker.calls[0].order_remark,
+        "traded_volume": quantity, "traded_price": price,
+        "traded_amount": quantity * price,
+        "commission": fee, "traded_id": trade_id,
+        "traded_time": int(time.time()),
+    }
+    broker.trades.append(trade)
+    return trade
+
+
+def test_refresh_full_fill_settles_at_broker_fee(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, status=56, filled=100)
+    _broker_trade(broker)
+    result = sender.refresh("etf_probe", intent)
+    assert result["state"] == "DONE"
+    assert result["reconciled"] is True
+    view = ledger.view("etf_probe")
+    assert view["accounting_cash"] == "499595"
+    assert view["reserved_cash"] == "0"
+    assert view["positions"][0]["quantity"] == 100
+    # State is stable and accounting must not apply a completed fill twice.
+    assert ledger.intent_view(intent)["filled"] == 100
+
+
+def test_native_qmt_subcent_commissions_are_aggregated_before_rounding(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, status=56, filled=100)
+    _broker_trade(broker, quantity=40, price=4,
+                  fee=2.28018, trade_id="native-deal-A")
+    _broker_trade(broker, quantity=60, price=4,
+                  fee=1.14030, trade_id="native-deal-B")
+    assert sender.refresh("etf_probe", intent)["state"] == "DONE"
+    # QMT native sum 2.28018 + 1.14030 = 3.42048, posted as 3.42.
+    # Rounding each fill upward would incorrectly post 3.44.
+    assert ledger.view("etf_probe")["accounting_cash"] == "499596.58"
+
+
+def test_refresh_partial_working_does_not_release_reserve(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    order = _broker_order(broker, status=55, filled=40)
+    _broker_trade(broker, quantity=40, fee=2.5)
+    partial = sender.refresh("etf_probe", intent)
+    assert partial["reason"] == "BROKER_ORDER_STILL_WORKING"
+    assert ledger.view("etf_probe")["reserved_cash"] == "245"
+    _broker_trade(broker, quantity=60, fee=2.5, trade_id="deal2")
+    order["order_status"] = 56
+    order["traded_volume"] = 100
+    final = sender.refresh("etf_probe", intent)
+    assert final["state"] == "DONE"
+    assert ledger.view("etf_probe")["accounting_cash"] == "499595"
+
+
+def test_refresh_order_terminal_but_trade_missing_does_not_settle(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, status=56, filled=100)
+    result = sender.refresh("etf_probe", intent)
+    assert result["reason"] == "FRESH_ORDER_TRADE_MISMATCH"
+    assert ledger.view("etf_probe")["reserved_cash"] == "405"
+
+
+def test_refresh_missing_commission_keeps_order_and_money_reserved(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, status=56, filled=100)
+    trade = _broker_trade(broker)
+    trade["commission"] = None
+    result = sender.refresh("etf_probe", intent)
+    assert result["reason"] == "BROKER_FEE_UNKNOWN"
+    assert ledger.intent_view(intent)["state"] == "ACTIVE"
+
+
+def test_cancel_is_strategy_owned_and_not_a_settlement(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker)
+    sender.refresh("etf_probe", intent)
+    with pytest.raises(AccountBlocked):
+        sender.cancel("policy", intent)
+    request = sender.cancel("etf_probe", intent)
+    assert request["confirmed"] is False
+    assert broker.cancels == ["713"]
+    assert ledger.view("etf_probe")["reserved_cash"] == "405"
+    with pytest.raises(AccountBlocked):
+        sender.cancel("etf_probe", intent)
+    broker.orders[0]["order_status"] = 54
+    result = sender.refresh("etf_probe", intent)
+    assert result["state"] == "DONE"
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+
+
+def test_other_instrument_with_own_remark_causes_identity_conflict(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, security="600036.SH")
+    with pytest.raises(AccountBlocked):
+        sender.refresh("etf_probe", intent)
+    assert ledger.view("etf_probe")["reserved_cash"] == "405"
+
+
+def test_fee_budget_shortfall_retains_reservation(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    _broker_order(broker, status=56, filled=100)
+    _broker_trade(broker, fee=10)
+    with pytest.raises(AccountBlocked):
+        sender.refresh("etf_probe", intent)
+    assert ledger.view("etf_probe")["reserved_cash"] == "5"
+
+
+def test_broker_query_failure_cannot_release_reserve(make_coordinator):
+    class BrokenQuery(FakeBroker):
+        fail_query = False
+
+        def query_orders(self, cancelable_only=False):
+            if self.fail_query:
+                raise TimeoutError("broker query unavailable")
+            return super().query_orders(cancelable_only)
+    ledger, broker, sender = make_coordinator(BrokenQuery())
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    broker.fail_query = True
+    with pytest.raises(TimeoutError):
+        sender.refresh("etf_probe", intent)
+    assert ledger.intent_view(intent)["state"] == "UNKNOWN"
+
+
+def test_policy_sell_proceeds_are_owned_but_not_spendable_before_fee_tax_close(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    result = sender.submit("policy", StrategyOrder(
+        "policy-sell-1", "600036.SH", 100, 24, "41.00", "30",
+        order_remark="POLICY:SELL:600036.SH|tid=policy-sell-1",
+    ))
+    intent = result["intent_id"]
+    _broker_order(broker, side="SELL", security="600036.SH",
+                  status=56, filled=100)
+    _broker_trade(broker, price=41, side="SELL", security="600036.SH",
+                  quantity=100, fee=5)
+    progress = sender.refresh("policy", intent)
+    assert progress["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    account = ledger.view("policy")
+    assert account["accounting_cash"] == "504100"
+    assert account["unsettled_sale_proceeds"] == "4100"
+    assert account["available_cash"] == "500000"
+    assert account["positions"][0]["quantity"] == 900
+    ledger.register_security("601888.SH", "STOCK", "policy")
+    with pytest.raises(AccountBlocked):
+        sender.submit("policy", StrategyOrder(
+            "must-not-use-gross-sale", "601888.SH", 1000, 23, "501.00", "50"))
+
+
+def test_policy_sell_terminal_zero_fills_cancel_releases_shares_without_tax(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("policy", StrategyOrder(
+        "no-sale-cancel", "600036.SH", 100, 24, "41.00", "30",
+        order_remark="POLICY:SELL:600036.SH|tid=no-sale-cancel",
+    ))["intent_id"]
+    order = _broker_order(broker, side="SELL", security="600036.SH",
+                          status=50, filled=0)
+    assert sender.refresh("policy", intent)["reason"] == "BROKER_ORDER_STILL_WORKING"
+    assert ledger.view("policy")["positions"][0]["sellable"] == 900
+    assert sender.cancel("policy", intent)["confirmed"] is False
+    assert ledger.view("policy")["positions"][0]["sellable"] == 900
+    order["order_status"] = 54  # authentic terminal cancellation, zero executed
+    result = sender.refresh("policy", intent)
+    assert result["state"] == "DONE"
+    assert result["reconciled"] is True
+    view = ledger.view("policy")
+    assert view["accounting_cash"] == "500000"
+    assert view["unsettled_sale_proceeds"] == "0"
+    assert view["positions"][0]["quantity"] == 1000
+    assert view["positions"][0]["sellable"] == 1000
+    assert ledger.has_pending_intents() is False
+    assert sender.refresh("policy", intent)["reason"] == "ALREADY_SETTLED"
+
+
+def test_policy_partially_filled_then_cancelled_still_requires_full_stock_sell_fee(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("policy", StrategyOrder(
+        "partial-sale-cancel", "600036.SH", 100, 24, "41.00", "30",
+        order_remark="POLICY:SELL:600036.SH|tid=partial-sale-cancel",
+    ))["intent_id"]
+    _broker_order(broker, side="SELL", security="600036.SH",
+                  status=53, filled=40)
+    _broker_trade(broker, price=41, side="SELL", security="600036.SH",
+                  quantity=40, fee=5, trade_id="partial-sale")
+    current = sender.refresh("policy", intent)
+    assert current["reason"] == "STOCK_SELL_TAX_UNVERIFIED"
+    assert current["state"] != "DONE"
+    view = ledger.view("policy")
+    assert view["accounting_cash"] == "501640"
+    assert view["unsettled_sale_proceeds"] == "1640"
+    assert view["available_cash"] == "500000"
+    assert view["positions"][0]["quantity"] == 960
+    # Cancellation of the unfilled remainder is NOT permission to spend
+    # credited proceeds before actual full sell fee evidence arrives.
+    assert view["positions"][0]["sellable"] == 960
+    assert ledger.has_pending_intents() is True
+
+
+def test_market_peer_order_preserves_price_zero_with_verified_price_cap(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    order = StrategyOrder("peer", "510300.SH", 100, 23, "0", "5", send_price="0")
+    result = sender.submit("etf_probe", order)
+    assert result["status"] == "UNKNOWN"
+    assert broker.calls[0].price == 0.0
+    # 4.828 upper price is rounded *up* to 4.83 for the reservation,
+    # without silently changing the QMT peer-price order.
+    assert ledger.view("etf_probe")["reserved_cash"] == "488"
+
+
+def test_peer_price_refuses_stale_tick_or_absent_exchange_cap(make_coordinator):
+    class StaleBroker(FakeBroker):
+        def get_tick_data(self, security):
+            return {"time": (time.time()-600)*1000, "lastPrice": 4.385}
+    ledger, broker, sender = make_coordinator(StaleBroker())
+    with pytest.raises(AccountBlocked):
+        sender.submit("etf_probe", StrategyOrder("stale", "510300.SH", 100, 23, "0", "5"))
+    assert not broker.calls
+
+    class NoBand(FakeBroker):
+        def get_instrument_detail(self, security):
+            return {"IsTrading": True, "UpStopPrice": 0.0}
+    ledger, broker, sender = make_coordinator(NoBand())
+    with pytest.raises(AccountBlocked):
+        sender.submit("etf_probe", StrategyOrder("no-band", "510300.SH", 100, 23, "0", "5"))
+    assert not broker.calls
+
+
+def test_etf_three_decimal_limit_price_is_not_modified(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    result = sender.submit("etf_probe", buy("mils", price="4.385"))
+    assert result["status"] == "UNKNOWN"
+    assert broker.calls[0].price == 4.385
+    assert ledger.view("etf_probe")["reserved_cash"] == "444"
