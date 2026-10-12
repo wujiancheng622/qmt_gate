@@ -10,6 +10,14 @@
 
 已检查管理进程日志、当前/历史引擎日志和最近Windows应用事件；未取得退出堆栈，不能判定由今日共享改造、费额修复、主机或其他原因引起。启动器未重定向进程stdout/stderr，是本次根因取证的限制；本轮未为添加诊断而再次重启服务。另发现supervisor last_alive_unix较明确本地ISO时间偏移8小时，本轮心跳年龄按ISO与Asia/Shanghai计算，不能用负年龄宣称健康。现场记录保存在忽略目录data/native_fee_tail_20261012/night-heartbeat-2249.json。明日继续T+1/轮动，并关注是否再次异常退出；此异常已恢复但未根治，不将跨日验收标成完成。
 
+### 23:15继续调查及诊断缺口修复
+
+用户确认没有手动停止，但不确定是否存在其他进程操作。进一步找到实际上一轮归档logs/history/20260525_194951：主线程心跳最后22:22:27，网关心跳22:22:33，策略心跳22:22:50、RSS56.3MB、queue_size0；该轮费用refresh正常，没有MEM-GUARD/Unhandled exception/正常停机记录。56.3MB这一采样不能解释成内存超过1024MB保护阈值或证明没有稍后瞬时变化。看门狗管理的是cmd.exe启动器，批处理传回Python命令退出码；其exit_code=1可以是未捕获异常或外部终止，不能据此称Windows原生崩溃。未检出同期Application/System崩溃记录或Python/cmd的WER报告；Security进程退出及TaskScheduler同期记录未取得可用证据，未审计终止者，外部终止仍不能排除。此前只读调查未定位到这份完整运行归档，本次已复制保全到忽略目录data/native_fee_tail_20261012/crash_2223。
+
+确认的取证缺口是：启动器未保存stderr/stdout；Loguru动态文件格式缺少{exception}，logger.exception也不会输出完整堆栈；归档目录使用Windows文件创建时间，实际日期始终落在20260525_194951，重复启动会把前一轮同名文件覆盖。已最小修复：启动器追加保存两类输出并启用Python faulthandler/无缓冲输出；文件日志附带异常堆栈；目录碰撞时采用新目录，保留以前归档。仅诊断改动，不改变退出恢复策略、投资规则或账户数据；不能追回此前没有捕获的stderr，也不能将此次诊断修复当作22:23退出原因修复。
+
+6项隔离功能验证通过，覆盖两次真实Python未捕获异常的退出码1/追加堆栈/faulthandler、异常日志堆栈和归档碰撞保留，并验证既有看门狗非所有者保护。23:13:53有控制地停止Policy，23:14:09加载恢复；QMT/ETF/网关未重启，没有盘外报撤单。23:15核对Policy资产持续写入、pending0、成交124、可用582958.29/费用预算199.06及ETF499559.87保持，新增3条已知旧生命周期提醒、无新ERROR。诊断文件已创建，原生崩溃/外部强杀不保证都能产生Python堆栈；根因继续标UNKNOWN，明日关注复发。专项XML在data/shared_implementation_20261012/crash-diagnostics.xml，加载核对在crash_2223/after_diagnostics_reload.json。
+
 <a id="native-fee-tail-alert-20261012"></a>
 
 ## 2026-10-12 21:35：夜间重复告警源于成交费用float尾差，已修复并恢复
