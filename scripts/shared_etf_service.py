@@ -91,6 +91,18 @@ def action(view: dict, winner: str) -> tuple[str, str] | None:
     return "SELL", current["security"]
 
 
+def confirmed_zero_cancel(progress: dict | None, side: str, code: str, day: str) -> bool:
+    """Only a fully bound, zero-fill cancellation permits one new attempt."""
+    if not progress or (progress.get("strategy_id") != OWNER
+                        or progress.get("state") != "DONE" or progress.get("filled") != 0
+                        or progress.get("side") != side or progress.get("security") != code
+                        or progress.get("trade_day") != day or progress.get("quantity") != 100):
+        return False
+    children = progress.get("children", [])
+    return bool(children) and sum(c.get("quantity", 0) for c in children) == 100 and all(
+        c.get("status") == 54 and c.get("reported_filled") == 0 for c in children)
+
+
 def save(path: Path, state: dict) -> None:
     state["heartbeat"] = datetime.now(ZONE).isoformat()
     tmp = path.with_suffix(".tmp")
@@ -175,12 +187,13 @@ async def run(args) -> None:
                 state["account"] = view
                 state["pending"] = pending["intents"]
                 last = state.get("last_submission", {}).get("intent_id")
+                last_progress = None
                 state["last_order_pending"] = any(r["intent_id"] == last for r in pending["intents"])
                 # Clear current fault indicators only after a successful
                 # authenticated reconciliation, never on a clock-only wait.
                 if last and not state["last_order_pending"]:
-                    progress = await client.get_strategy_order(OWNER, token, last)
-                    state["last_submission"]["status"] = progress["state"]
+                    last_progress = await client.get_strategy_order(OWNER, token, last)
+                    state["last_submission"]["status"] = last_progress["state"]
                 if state.get("last_error"):
                     state["last_recovered_error"] = state.pop("last_error")
                 state["consecutive_failures"] = 0
@@ -189,7 +202,12 @@ async def run(args) -> None:
                     clock_time(9,35) <= now.time() < clock_time(11,25)
                     or clock_time(13,5) <= now.time() < clock_time(14,40))
                 state["status"] = "RUNNING" if in_session else "WAITING_SESSION"
-                if in_session and not pending["intents"] and day not in state["completed_days"]:
+                if state.get("operator_hold_reason"):
+                    # A discovered accounting discrepancy survives process
+                    # restarts. Continue reads/recovery, but never send a new
+                    # order until an operator has reconciled and cleared it.
+                    state["status"] = "WAITING_OPERATOR_REVIEW"
+                elif in_session and not pending["intents"] and day not in state["completed_days"]:
                     calendar = await client.get_trading_calendar("SH", day, day)
                     if day not in calendar:
                         raise RuntimeError("exchange calendar does not confirm the day")
@@ -209,6 +227,15 @@ async def run(args) -> None:
                     if planned:
                         side, code = planned
                         key = f"etfsvc:{day}:{side}:{code}"
+                        if confirmed_zero_cancel(last_progress, side, code, day):
+                            prior = last_progress.get("request_id")
+                            if prior == key:
+                                key += ":retry1"
+                            elif prior == key + ":retry1":
+                                state.update(status="STOPPED_KNOWN_UNFILLED",
+                                             last_error="confirmed zero-fill retry exhausted; operator required")
+                                save(path, state)
+                                return
                         # Persist exact economics before HTTP; a lost response
                         # can only replay this same request, never a new price.
                         body = state["requests"].get(key)
@@ -219,13 +246,22 @@ async def run(args) -> None:
                             price = Decimal(str(quote))
                             step = Decimal(str(detail["PriceTick"]))
                             price = (price / step).to_integral_value() * step
+                            retry_market = key.endswith(":retry1")
+                            worst_price = Decimal(str(detail["UpStopPrice"])) if retry_market else price
                             if (not price.is_finite() or price <= 0 or price*100 > MAX_NOTIONAL and side == "BUY"
                                     or price*100 + 10 > Decimal(view["available_cash"]) and side == "BUY"):
                                 raise RuntimeError("test order exceeds its 1000 CNY size or cash ceiling")
+                            if (not worst_price.is_finite() or worst_price <= 0
+                                    or side == "BUY" and (worst_price*100 > MAX_NOTIONAL
+                                        or worst_price*100+10 > Decimal(view["available_cash"]))):
+                                raise RuntimeError("bounded retry exceeds the authoritative price/cash ceiling")
                             body = {"request_id":key,"stock_code":code,"volume":100,
                                     "direction":23 if side == "BUY" else 24,
-                                    "limit_price":str(price),"fee_ceiling":"10",
+                                    "limit_price":"0" if retry_market else str(price),"fee_ceiling":"10",
                                     "order_remark":f"ETFS:{day}:{side}:{code}"}
+                            if retry_market:
+                                body["send_price"] = "0"
+                                body["order_remark"] += ":retry1"
                             state["requests"][key] = body
                             save(path,state)
                         try:
@@ -235,8 +271,7 @@ async def run(args) -> None:
                             state["completed_days"].append(day)
                         else:
                             state["last_submission"] = reply
-                            if side == "BUY":
-                                state["completed_days"].append(day)
+                            # An ACK/UNKNOWN is not a completed buy or rotation.
                     elif any(p["quantity"] > 0 for p in view["positions"]):
                         if any(p["quantity"] > 0 and p["security"] == winner for p in view["positions"]):
                             state["completed_days"].append(day)

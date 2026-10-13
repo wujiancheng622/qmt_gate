@@ -1,5 +1,124 @@
 # 迁移验证记录
 
+<a id="shared-opening-20261013"></a>
+
+## 2026-10-13 09:31—10:40：T+1与卖单撤销已验证，修复跨日成交编号；完整ETF轮动仍未通过
+
+仅模拟账户8880656477/模拟终端。盘前002236总量/可卖3500、510300总量/可卖100已确认，原事实保留。R5未接入；没有真实资金交易授权。
+
+### 实际交易及恢复结果
+
+1. **Policy SELL零成撤销通过。** 持久请求t113-sellcancel-07a2f23be3c0，经policy认证入口提交002236 SELL100、17.04，中心ad03eaa6d9ae450ea9a04ff1208cc546/柜台995。撤单ACK为confirmed=false；09:33:16.370补查确认子单54/成交0/DONE/预留0，持仓及可卖恢复3500。末尾GET曾409，响应体未保全，不能把原因确定为并发；随后认证GET恢复200且无持久阻断，未发送替代单。现金变化含同期自然BUY，不能用“现金应不变”的错误断言否定撤单结果。
+2. **Policy自然BUY及真实分笔成交。** 601888订单972：300×50.09与200×50.10，订单998：100×50.04；新增600股、成交额30051、中心按订单聚合费用5.26+1.05=6.31。当前601888总量1000/可卖400、cost_total50683、p_probe51.58、p_cost50.683、预算49317。Policy账面553100.04、可用552900.98、旧股票费用预算199.06；ETF此前499559.87未受Policy成交影响。观察到300/200两条成交，**没有捕获55状态后部分成交撤销**，不能将其标成该场景通过。
+3. **ETF首SELL零成撤销及有界新尝试。** 原请求etfsvc:20261013:SELL:510300.SH、限价4.316，柜台1060在90秒等待后撤销，54/DONE/零成。旧服务会无限回放同一已结束请求，实际不会再发送但轮动停滞。修复后仅在同策略/同日/同证券/100股/完全绑定54且零成被确认时创建一次retry1；UNKNOWN不得换身份。10:21一次运行发送retry1，柜台2318/中心6cfb0a1888bd4c3ba0daf852fda87c4d于10:21:19成交100×4.315、金额431.50、终态56，510300数量0。此次没有买入510500。
+
+### 跨日成交编号冲突：已修复并恢复真实服务
+
+新成交50008483/50008484与9月9日511260旧行4/5同号。原trade_events全局traded_id唯一索引阻止新记录，且持久行查询按全局ID拿到了旧证券行；策略已正常应用，但历史缺两条，旧checkpoint pending_applied_keys保留id别名。09:48在柜台无工作单、Policy无在途时暂停Policy/ETF；QMT/网关始终运行。一致备份保留。
+
+Policy engine索引和持久行查询改为证券+实际成交日+成交ID；新应用key为fill:YYYYMMDD:证券:成交ID，checkpoint标fill_key_version=2。旧已应用id别名通过相同证券、快照之前的已知回报迁移，唯一映射只补存不重复应用；同证券跨日别名不唯一时保持原持仓/成本，持久保存歧义阻断，第二次重启仍不放行。不删历史行、不调整原经济量。
+
+先用一致备份clone验证：125→127、15只快照经济字段未变，无完整性阻断。随后真实库只使用认证中心已接纳的3条事件，经真实XtGateway归一化后调用持久化，不执行策略再次应用；仅新增缺失2条，原9月两行及所有快照字节不变。10:16恢复Policy，10:21现场checkpoint为v2、pending_applied_keys空、legacy_fill_ambiguity=false，成交127、持仓1000/cost50683、可用552900.98未变，pending0，无券商工作单。
+
+初次clone harness错误地直接送原始Unix回报给期待SDK归一化HHMMSS的引擎，导致fallback时间落在快照后而重复应用500；**仅隔离clone发生、未作用真实库**。纠正为使用真实SDK一次归一化后重新验证通过，失败clone保留。Policy SELL脚本末尾409、ETF首单零成、错误harness与全Ruff历史警告均保留，不以最终通过掩盖过程失败。
+
+### 新发现：ETF完整费用与柜台现金尚不一致
+
+这笔2318的DEAL手续费0.12945，中心按0.13扣账并标DONE，ETF账面/可用499991.24。但卖出前后柜台可用9194992.83→9195419.33，只增426.50；431.50−426.50=5.00，与成交手续费不一致。此区间唯一新增成交为2318，无Policy新成交。
+
+进一步只读query_account_infos：账户m_dCommission=6.440160000000001，恰等于当日三笔Policy成交与ETF成交所报手续费之和；m_dFrozenCash/m_dFrozenCommission/m_dSellWaitMoney均0。POSITION_STATISTICS费用字段未提供这笔ETF的完整结算凭证。**这排除了“当前明确显示冻结手续费”的解释，仍不能证明5元就是实收完整费用。** 原生账户总额字段本身也有历史不一致记录；最低佣金、模拟资金口径或未暴露结算字段均只是待证假设。
+
+因此**不认定ETF费用已完整核实，也不认定整个轮动闭环通过**。未以现金差额猜费、补税、改经济历史或强制结算；未派发下一笔BUY。仅在ETF测试服务新增持久operator_hold_reason，正常认证查询继续，状态WAITING_OPERATOR_REVIEW，重启也保持暂停新报单；10:40已启动查询实例PID81424并确认心跳。这是测试服务的检查暂停，**不是中央账本已经修复费用完整性**。中心旧DONE/0.13仍是当前实现事实，后续必须处理完整费用证据及已结算记录差异，再判断能否恢复；Policy正常运行，正式R5继续不接。
+
+### 定向验证与选择性重测
+
+- Policy新6项与bridge/recovery39项共45通过，另真实共享SDK/ASGI消费者7通过，共52；旧索引迁移保留历史、同ID跨日/跨证券、已应用旧pending补存、歧义连续两次重启及新版跨日重用均有直接断言。
+- ETF32项通过：确认零成撤销唯一retry、重复启动精确重放、已用retry再次零成后停止、BUY UNKNOWN不标完成、持久检查暂停连续重启不报单等。实际retry SELL已成交100，未扩大数量。
+- 基础Ruff E9/F63/F7/F82、Policy新测试完整Ruff、Python机械量化静态检查与diff检查通过；完整既有文件Ruff仍有历史风格/旧导入问题，未宣称全量静态检查零告警。没有重复执行无关策略回归。
+- **需针对新代码重测/继续观察：** 后续自然同证券跨日同成交ID与重连（定向离线覆盖，不主动制造真实成交ID）；ETF完整费证据和现金差异处理后的SELL→BUY及终态/费用/隔离。已证T+1解禁、002236零成撤销/释放及历史迁移不重复。
+- **仍未覆盖：** 自然55状态部成后撤销、撤单与成交竞争、完整股票卖出费税、整个ETF轮动、正式R5。原22:23退出及昨日10余分钟延迟根因仍未知；今天没有异常退出复发证据。
+
+原始事实在忽略目录data/preopen_20261013和data/crossday_repair_20261013（after_policy_reload.json、receipt-backfill.json、clone-recovery-normalized.json、etf_retry_sell.json、native-fee-evidence.json）；测试XML data/shared_implementation_20261012/{crossday-fill-policy,etf-known-cancel}.xml。账号配置、数据库、运行状态不提交。提交只选本次源码/测试/HANDOFF及本记录；不包含其他模型的monitor/AGENTS变更和既有临时脚本。
+
+### 本次差异自审：实现通过项与整体未验收分开
+
+审计模式：DIFF
+
+识别模块：execution, live。强制规则：QSA-08,09,10,11,14,15,16,17,18,35,36,37,40,60,61,62,63,64,65,66,67,68,69,70,71,72。扩展规则：QSA-EXT-11,12,13,16,17,22,24,25,26,37,38,41,47,48。
+
+规则来源：核心层 QSA-01..72（视频衍生，冻结）+ 扩展层 QSA-EXT-01..52（独立复核）。审计者独立性声明：本模型同时写修复、测试并看过预期，属于自审；没有新独立评审通过的证据。未出现模块：本DIFF未改AI信号/研究/数据预处理/因子/权重/回测/绩效/搜索；检查git diff、engine持久化/恢复、shared_etf_service下单与tests，不能将未涉及模块视作整个PROJECT已通过。A/B/D/F/G/H组本DIFF不产生研究结论，C/E/I/J执行相关规则逐条如下。
+
+模块映射：原生Broker→shared_execution准入/已接纳事件→XtGateway归一化→Policy持久历史/恢复；ETF既有signal不变→日期限定目标→认证intent→柜台→中心仓位/费用→服务读取与检查暂停。配置/引擎矩阵：enforced/模拟ID及终端→shared_etf_service.run运行前检查；policy/etf_probe token→真实认证入口；ETF100股/1000元→订单前MAX_NOTIONAL/worst_price校验；两次绑定请求→run持久化和唯一retry1，在实际2318体现。研究/WFO/回测不在此次diff；不能将执行路径通过代替投资有效性。
+
+四时间审计：日线事件时间为10-13之前收盘，可用时间为盘前读取，信号完成时间在请求持久化前，最早可交易时间为当日合法连续交易。6个已完成日线在盘前读取，今天未完成日线排除；ETF原09:35发送/09:37零成撤销、retry10:21:14发送/10:21:19成交；Policy自然成交09:32:19与09:33:16，回报已应用、历史10:16前只补存。信号完成与真实可成交价不倒置；静态检查不等于运行批准。
+
+选择漏斗与数据复用：收益参数候选0、盈利选优0，固定执行方案1；9月9日旧记录用于冲突事实、10-13回报用于实现失败定位和修复，不作为独立OOS收益确认。无绩效分布/收益排名/最优收益声称；工程定向测试迭代不冒充投资盲测。
+
+发现：**HIGH/RED（工程记账一致性），QSA-69、QSA-EXT-12：** shared_execution.refresh的非Policy SELL按DEAL费用直接DONE，真实etf_retry_sell.json与native-fee-evidence.json尚不能证完整费用。最小修正首先暂停后续ETF新报单（已做）；下一步需可信结算来源/完整性合同与旧DONE差异处理，不能按现金差额猜算。证伪：若可靠逐委托结算证据证明0.12945完整且解释额外现金差异，可排除此费字段完整性担忧；否则必须修并定向重测。**HIGH/RED已修：** Policy全局成交ID丢历史，测试同号跨日、clone及真实经济不变已核验；**MEDIUM/GREEN已修：** ETF已零成撤销请求不再派发的运行停滞，明确终态后最多retry1。
+
+规则覆盖表：
+
+| 规则 | 状态 | 证据 | 判断 |
+| --- | --- | --- | --- |
+| QSA-08 | NOT APPLICABLE | 本DIFF未构建历史撮合/回测；shared_etf_service.py直接查询柜台 | 不声称历史收益 |
+| QSA-09 | NOT APPLICABLE | 本节固定工程请求；收益参数候选0 | 非投资研究假设 |
+| QSA-10 | PASS | 本节费用差异与etf_retry_sell.json | 不把最低佣金假设当结论 |
+| QSA-11 | PASS | tests/test_crossday_fill_identity.py; tests/test_shared_etf_service.py | 歧义/UNKNOWN/重启/耗尽等反例 |
+| QSA-14 | PASS | 本节时间谱系; baseline.json; etf_retry_sell.json | 输入早于真实发送 |
+| QSA-15 | PASS | shared_etf_service.py pick与真实发送顺序 | 未用未来报价制造成交 |
+| QSA-16 | NOT APPLICABLE | git diff只有执行/持久化；无公告数据 | 无公告输入 |
+| QSA-17 | PASS | test_completed_momentum_is_hand_computable_and_order_independent | 排除当天未完成bar |
+| QSA-18 | PASS | etf_retry_sell.json中的10:21:14/10:21:19 | 实际成交晚于执行决定 |
+| QSA-35 | NOT APPLICABLE | git diff无回测代码；本节配置消费 | 非研究引擎比较 |
+| QSA-36 | PASS | git diff engine.py/execution_state.py/shared_etf_service.py | 用户授权的执行修复 |
+| QSA-37 | PASS | 本节retry声明; shared_etf_service.py | 改执行方式未归为信号盈利 |
+| QSA-40 | NOT APPLICABLE | 本节收益候选0、无收益声明 | 非绩效报告 |
+| QSA-60 | UNCERTAIN | 本节独立性声明 | 自审，独立审计未完成 |
+| QSA-61 | PASS | 本节路由和逐行覆盖表 | 未静默略去已涉及执行风险 |
+| QSA-62 | PASS | 本节HIGH/RED发现及证伪/修正 | 风险、证据、追加核验齐全 |
+| QSA-63 | PASS | etf_retry_sell.json; native-fee-evidence.json; shared_execution.py refresh | 定位具体差异 |
+| QSA-64 | PASS | 8880656477和模拟终端; shared_etf_service.py | R5/真实资金未接 |
+| QSA-65 | UNCERTAIN | baseline.json与实际提交/成交时刻 | 有现场时刻，完整延迟统计未覆盖 |
+| QSA-66 | UNCERTAIN | 实际4.315×100; etf_retry_sell.json | 费用差异及滑点统计未闭环 |
+| QSA-67 | PASS | readiness.json; SELL995; ETF2318; shared_execution.py | 本轮实际制度检查；不扩展到回测 |
+| QSA-68 | PASS | test_zero_cancel_creates_one_distinct_bounded_attempt; test_accounting_review_hold_survives_restart_without_an_order | UNKNOWN不换身份、仅一retry、持久暂停 |
+| QSA-69 | FAIL | etf_retry_sell.json:431.50/426.50/0.12945; shared_execution.py refresh | 中心DONE不代表完整账款核实 |
+| QSA-70 | PASS | test_zero_cancel_creates_one_distinct_bounded_attempt | 重启精确复用持久请求 |
+| QSA-71 | PASS | shared_etf_service.py MAX_NOTIONAL、volume100及worst_price | 重试价格上限与现金校验 |
+| QSA-72 | PASS | docs/verification-log.md本节未覆盖清单与暂停状态 | 未以AI或通过项代替全部验收 |
+| QSA-EXT-11 | PASS | operator_hold_reason; test_accounting_review_hold_survives_restart_without_an_order | 新差异触发持久停止新报单 |
+| QSA-EXT-12 | FAIL | native-fee-evidence.json与etf_retry_sell.json | 源费用/柜台现金/中心结算不一致 |
+| QSA-EXT-13 | PASS | shared_etf_service.py OWNER和模拟ID检查; 真实认证入口 | 只测试模拟，R5未接 |
+| QSA-EXT-16 | PASS | 本节独立性声明 | 显式披露本模型为作者 |
+| QSA-EXT-17 | PASS | 本节A—J范围与逐行表 | DIFF范围一致 |
+| QSA-EXT-22 | PASS | shared_etf_service.py raw tick、PriceTick、UpStopPrice | 原始价、真实限价字段 |
+| QSA-EXT-24 | PASS | 本节DIFF未涉及模块和git diff | 未将PROJECT义务缺席当通过 |
+| QSA-EXT-25 | PASS | 本节最终FAIL | 由逐行FAIL聚合 |
+| QSA-EXT-26 | PASS | 本节逐行表 | PASS/FAIL均有定位 |
+| QSA-EXT-37 | NOT APPLICABLE | 本DIFF未改pick; 固定日期执行目标 | 无边界排名换手优化结论 |
+| QSA-EXT-38 | PASS | 本节HIGH/RED和MEDIUM/GREEN | 工程身份/费用问题未以调参掩盖 |
+| QSA-EXT-41 | PASS | 盘前3500/3500与100/100; shared_execution.py | T+1、整手、时段、真实限价 |
+| QSA-EXT-47 | PASS | Policy552900.98/ETF499991.24分离; baseline.json及etf_retry_sell.json | 独立账户容量保护，费用准确性另FAIL |
+| QSA-EXT-48 | NOT APPLICABLE | shared_etf_service.py action仅已有100股现券BUY/SELL | 无卖空/衍生端 |
+
+**总评：FAIL（完整费用/ETF轮动未通过），不能接R5或真实资金。** 已修复的身份持久化/有限重试与检查暂停可选择性提交；这不代表整体验收完成。已运行检查：Policy52、ETF32、clone/真实经济不变、认证恢复、基础Ruff/静态/diff。未运行检查：新收益回测、自然部成撤销与完整费税；上述UNCERTAIN中的独立审计和完整延迟/滑点仍保留。
+
+<a id="shared-preopen-20261013"></a>
+
+## 2026-10-13 09:12—09:22：盘前准备完成，真实T+1可卖额度已解禁
+
+用户要求赶在开盘前准备今天剩余验收。本轮只做柜台/认证共享GET、只读SQL及真实已完成日线计算，没有报撤单、改规则、重启服务或制造故障。09:12柜台与共享视图均为002236.SZ总量3500/可卖3500、510300.SH总量100/可卖100；昨日新增200股和ETF100股的盘前解禁已观察，数量及Policy成交124不变。该事实不能替代盘中卖出、终态、费用和轮动闭环。Policy可用582958.29、股票费用预算199.06、ETF499559.87，无工作柜台单和Policy在途任务；全费用仍未冒充已确认。
+
+网关与策略服务当前健康，实际Policy PID69744昨夜未再次退出，独立诊断没有新异常。08:31:11/12维护窗口有桥不可达/连接丢失，09:10:04恢复交界出现一次持仓查询不可用；09:12健康、持仓、资产和共享视图已成功，不能把已恢复告警说成当前故障，也不把昨天10余分钟未定根因事件解释为已根治。交易日历确认20261013。ETF服务盘外WAITING_SESSION、失败次数0、旧错误归档，持续心跳正常。
+
+09:17盘前真实报价openInt12/stockStatus2；实际协调器时段检查在本地拒绝，未创建拒单或触达柜台。认证GET缺token/错策略token均403，访问另一策略意图404。两只ETF的价格单位、乘数、停牌字段及6个已完成日线已读取；真实信号仍偏向510300，本次已授权的日期限定执行场景转至510500，信号与测试目标分开记录，不宣称该强制轮动有策略盈利意义。独立ETF原服务计划09:35以后自行送单，不另启发送者。
+
+Policy SELL100零成撤销计划已在忽略目录持久化唯一request_id，尚未选价/提交。盘中须在无竞争工作单/任务、真实持仓与可卖量一致、连续交易状态和新鲜报价通过后，选定合法高限价并持久化完整请求；若涨停附近无法合理争取零成则跳过。不变更数量制造部分成交，意外成交记录实际结果，不补反向交易。只撤确认归属的当日单，撤单ACK不当成终态，14:56:30后不新启测试。
+
+原跟进t-1已更新为北京时间09:30/09:45、14:30/14:45、15:30/15:45并保留今天结束边界；首次沿用本地小时更新被调度器判无未来时间，改用UTC对应小时后更新成功并反算核对，未新增重复任务。后续先观察开盘与现有ETF09:35轮动，09:45核验费用/终态/跨策略隔离并按条件补SELL撤销。正常无重要变化保持安静，完成后停用；正式R5保持未接入。
+
+盘前真实数据、读权限结果、历史信号及未提交计划分别保存于data/preopen_20261013/baseline.json、readiness.json、policy_sell_cancel_manifest.json；不重跑昨日不受影响的回归或把未观察到的自然部分成交写成已验收。
+
 <a id="policy-exit-evidence-20261013"></a>
 
 ## 2026-10-13 00:11：用户授权补齐退出定位机制，已加载被动快照与系统转储
