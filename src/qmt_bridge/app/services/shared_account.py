@@ -138,6 +138,7 @@ class SharedAccountLedger:
             db.execute("BEGIN IMMEDIATE")
             if not initializing:
                 self._control(db)
+                self._ensure_fee_schema(db)
             yield db
             db.commit()
         except BaseException:
@@ -268,6 +269,19 @@ class SharedAccountLedger:
         return row
 
     @staticmethod
+    def _ensure_fee_schema(db: sqlite3.Connection) -> None:
+        # Missing historical DONE metadata is deliberately NOT inferred from
+        # today's DEAL fields: those values may not be the fees already booked.
+        db.execute("""CREATE TABLE IF NOT EXISTS fee_accounting (
+            intent_id TEXT PRIMARY KEY REFERENCES intents(intent_id),
+            booked_cents INTEGER, final_cents INTEGER,
+            source_id TEXT, source_key TEXT UNIQUE, receipt_json TEXT, booking_source TEXT
+        )""")
+        db.execute("""INSERT OR IGNORE INTO fee_accounting(intent_id,booked_cents,final_cents)
+            SELECT intent_id,CASE WHEN state='DONE' AND filled>0 THEN NULL ELSE 0 END,
+                CASE WHEN state='DONE' AND filled=0 THEN 0 ELSE NULL END FROM intents""")
+
+    @staticmethod
     def _observation_token(db: sqlite3.Connection) -> tuple:
         """An optimistic read guard, not a broker timestamp or file signature.
 
@@ -283,6 +297,7 @@ class SharedAccountLedger:
             "SELECT intent_id,state,filled,remaining_reserve,send_done,child_set_verified "
             "FROM intents ORDER BY intent_id",
             "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM fills",
+            "SELECT * FROM fee_accounting ORDER BY intent_id",
         ))
 
     def observation_token(self) -> tuple:
@@ -341,6 +356,8 @@ class SharedAccountLedger:
                 old_body["local_rejection"] = reason
                 db.execute("UPDATE intents SET state='DONE',remaining_reserve=0,request_body=? WHERE intent_id=?",
                            (json.dumps(old_body), intent_id))
+                db.execute('UPDATE fee_accounting SET booked_cents=0,final_cents=0 WHERE intent_id=?',
+                           (intent_id,))
             else:
                 body = json.dumps({"submission": submission, "local_rejection": reason})
                 db.execute("""INSERT INTO intents(intent_id,strategy_id,request_id,request_body,
@@ -348,6 +365,8 @@ class SharedAccountLedger:
                     created_at,order_remark) VALUES(?,?,?,?,?,?,?,0,0,0,'DONE',?,?,?)""",
                            (intent_id, strategy, request_id, body, security, side, quantity,
                             trade_day, time.time(), remark))
+                db.execute('INSERT INTO fee_accounting(intent_id,booked_cents,final_cents) VALUES(?,0,0)',
+                           (intent_id,))
             return {"intent_id": intent_id, "request_id": request_id, "state": "DONE", "provisional_ack": None,
                     "local_rejection": reason}
 
@@ -373,8 +392,8 @@ class SharedAccountLedger:
         ).fetchone()[0]
 
     @staticmethod
-    def _sale_fee_reserve(db: sqlite3.Connection, strategy: str) -> int:
-        """Terminal sales retain a fee budget, rather than all sold principal.
+    def _terminal_fee_reserve(db: sqlite3.Connection, strategy: str, side: str) -> int:
+        """Terminal executions retain an unconfirmed fee budget.
 
         No fee is booked or declared final here. A missing/invalid budget or
         fees already above it retains all proceeds until reconciliation.
@@ -382,16 +401,27 @@ class SharedAccountLedger:
         """
         reserved = 0
         for intent in db.execute(
-                "SELECT intent_id,fee_cap_cents FROM intents WHERE strategy_id=? "
-                "AND side='SELL' AND state='SELL_SETTLEMENT_PENDING'", (strategy,)):
+                "SELECT i.intent_id,i.fee_cap_cents,f.booked_cents FROM intents i "
+                "JOIN fee_accounting f ON f.intent_id=i.intent_id WHERE i.strategy_id=? "
+                "AND i.side=? AND i.state IN ('DONE','SELL_SETTLEMENT_PENDING') "
+                "AND i.filled>0 AND f.final_cents IS NULL", (strategy,side)):
             rows = db.execute("SELECT amount_cents,commission_raw FROM fills WHERE intent_id=?",
                               (intent['intent_id'],)).fetchall()
             gross = sum(row['amount_cents'] for row in rows)
             fee = sum((Decimal(row['commission_raw'] or '0') for row in rows), Decimal(0))
             cap = intent['fee_cap_cents']
-            reserved += (max(gross, rounded_broker_fee_cents(fee))
-                         if cap <= 0 or rounded_broker_fee_cents(fee) > cap else cap)
+            booked = intent['booked_cents'] or 0
+            reserved += max(0, (max(gross, rounded_broker_fee_cents(fee), booked)
+                         if cap <= 0 or rounded_broker_fee_cents(fee) > cap or booked > cap else cap) - booked)
         return reserved
+
+    @staticmethod
+    def _sale_fee_reserve(db: sqlite3.Connection, strategy: str) -> int:
+        return SharedAccountLedger._terminal_fee_reserve(db,strategy,'SELL')
+
+    @staticmethod
+    def _buy_fee_reserve(db: sqlite3.Connection, strategy: str) -> int:
+        return SharedAccountLedger._terminal_fee_reserve(db,strategy,'BUY')
 
     @staticmethod
     def _closed_buy_execution(db: sqlite3.Connection, intent: sqlite3.Row) -> bool:
@@ -502,7 +532,8 @@ class SharedAccountLedger:
                                      (strategy,)).fetchone()[0]
                 uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
                 sale_fees = self._sale_fee_reserve(db, strategy)
-                if reserve > min(acct["cash_cents"] - pending - uncleared_sales - sale_fees,
+                buy_fees = self._buy_fee_reserve(db, strategy)
+                if reserve > min(acct["cash_cents"] - pending - uncleared_sales - sale_fees - buy_fees,
                                  ctrl["headroom"], ctrl["broker_available"]):
                     raise AccountBlocked("strategy or global broker cash insufficient")
                 db.execute("UPDATE control SET headroom=headroom-? WHERE id=1", (reserve,))
@@ -515,6 +546,7 @@ class SharedAccountLedger:
                 VALUES(?,?,?,?,?,?,?,?,?,?, 'PREPARED', ?,?,?)""",
                        (intent_id, strategy, request_id, body, security, side, quantity,
                         price_cap_cents, fee_cap_cents, reserve, trade_day, time.time(), remark))
+            db.execute("INSERT INTO fee_accounting(intent_id,booked_cents) VALUES(?,0)", (intent_id,))
         return intent_id
 
     def claim_dispatch(self, intent_id: str) -> bool:
@@ -531,6 +563,13 @@ class SharedAccountLedger:
                     or not security or security["blocked"]
                     or security["owner"] != intent["strategy_id"]):
                 raise AccountBlocked("account or instrument no longer permits dispatch")
+            if intent['side'] == 'BUY':
+                cash = db.execute('SELECT cash_cents FROM strategies WHERE strategy_id=?',
+                                  (intent['strategy_id'],)).fetchone()[0]
+                held = db.execute('SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=?',
+                                  (intent['strategy_id'],)).fetchone()[0]
+                if cash < held + self._unsettled_sale_proceeds(db, intent['strategy_id']) + self._sale_fee_reserve(db, intent['strategy_id']) + self._buy_fee_reserve(db, intent['strategy_id']):
+                    raise AccountBlocked('strategy cash no longer backs prepared orders and fee budgets')
             return db.execute("UPDATE intents SET state='DISPATCHING' WHERE intent_id=? AND state='PREPARED'",
                               (intent_id,)).rowcount == 1
 
@@ -920,35 +959,183 @@ class SharedAccountLedger:
             return True
 
     def settle(self, intent_id: str, fee_cents: int) -> bool:
-        """Release only after all child orders are terminal and fills reconcile."""
+        """Trusted in-process seam; callers must possess complete fee evidence.
+
+        Strategy HTTP routes never expose this operation. Native DEAL fees
+        use close_native_execution instead and cannot finalize accounting.
+        """
         if type(fee_cents) is not int or fee_cents < 0:
             raise ValueError("explicit verified fee required")
         with self._transaction() as db:
+            return self._settle_fee(db, intent_id, fee_cents)
+
+    @staticmethod
+    def _terminal_children(db: sqlite3.Connection, intent: sqlite3.Row) -> list[sqlite3.Row]:
+        children = db.execute('SELECT * FROM children WHERE intent_id=?', (intent['intent_id'],)).fetchall()
+        if (not children or not intent['send_done'] or not intent['child_set_verified']
+                or sum(c['quantity'] for c in children) != intent['quantity']):
+            raise AccountBlocked('broker child set not independently proven complete')
+        total = 0
+        for child in children:
+            executed = db.execute('SELECT COALESCE(SUM(quantity),0) FROM fills WHERE intent_id=? '
+                                  'AND trade_day=? AND exchange=? AND broker_order_id=?',
+                                  (intent['intent_id'],child['trade_day'],child['exchange'],child['broker_order_id'])).fetchone()[0]
+            if child['status'] not in (53,54,56,57) or executed != child['reported_filled']:
+                raise AccountBlocked('terminal/fill mismatch; cannot release')
+            total += executed
+        if total != intent['filled']:
+            raise AccountBlocked('parent/fill mismatch; cannot release')
+        return children
+
+    def close_native_execution(self, intent_id: str, native_fee_cents: int) -> bool:
+        """Book DEAL's provisional amount once, retaining unconfirmed budget."""
+        if type(native_fee_cents) is not int or native_fee_cents < 0:
+            raise ValueError('invalid provisional fee')
+        with self._transaction() as db:
             intent = self._intent(db, intent_id)
-            if intent["state"] == "DONE":
+            if intent['state'] == 'DONE':
                 return False
-            if fee_cents > intent["fee_cap_cents"]:
-                raise AccountBlocked("actual fee exceeds conservative reserve; reconcile")
-            children = db.execute("SELECT * FROM children WHERE intent_id=?", (intent_id,)).fetchall()
-            if not children or not intent["send_done"] or not intent["child_set_verified"]:
-                raise AccountBlocked("broker child set not independently proven complete")
-            for child in children:
-                executed = db.execute("SELECT COALESCE(SUM(quantity),0) FROM fills WHERE trade_day=? AND exchange=? AND broker_order_id=?",
-                                      (child["trade_day"],child["exchange"],child["broker_order_id"])).fetchone()[0]
-                if child["status"] not in (53,54,56,57) or executed != child["reported_filled"]:
-                    raise AccountBlocked("terminal/fill mismatch; cannot release")
-            db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?",
-                       (fee_cents,intent["strategy_id"]))
-            if intent["side"] == "BUY":
-                released = intent["remaining_reserve"] - fee_cents
+            self._terminal_children(db, intent)
+            if native_fee_cents > intent['fee_cap_cents']:
+                raise AccountBlocked('native fee exceeds conservative reserve; reconcile')
+            if intent['side'] == 'BUY':
+                # Release unspent order principal, keep the entire agreed fee
+                # budget globally; strategy-level hold deducts booked fees.
+                released = intent['remaining_reserve'] - intent['fee_cap_cents']
                 if released < 0:
-                    raise AccountBlocked("missing cash reserve for fees")
-                db.execute("UPDATE control SET headroom=headroom+? WHERE id=1", (released,))
-            elif intent["state"] != "SELL_SETTLEMENT_PENDING":
-                db.execute("UPDATE instruments SET sellable=sellable+? WHERE security=?",
-                           (intent["quantity"]-intent["filled"],intent["security"]))
+                    raise AccountBlocked('missing cash reserve for fees')
+                db.execute('UPDATE control SET headroom=headroom+? WHERE id=1', (released,))
+            elif intent['state'] != 'SELL_SETTLEMENT_PENDING':
+                db.execute('UPDATE instruments SET sellable=sellable+? WHERE security=?',
+                           (intent['quantity']-intent['filled'],intent['security']))
+            db.execute('UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?',
+                       (native_fee_cents,intent['strategy_id']))
+            db.execute("UPDATE fee_accounting SET booked_cents=?,booking_source='NATIVE_DEAL' WHERE intent_id=?",
+                       (native_fee_cents,intent_id))
             db.execute("UPDATE intents SET state='DONE',remaining_reserve=0 WHERE intent_id=?", (intent_id,))
             return True
+
+    def retain_closed_buy_fee_budget(self, intent_id: str) -> None:
+        """Unknown DEAL fees keep a recovery cursor, without unused principal."""
+        with self._transaction() as db:
+            intent = self._intent(db,intent_id)
+            if intent['side'] != 'BUY' or intent['state'] == 'DONE':
+                raise AccountBlocked('not an unsettled buy')
+            self._terminal_children(db,intent)
+            released = intent['remaining_reserve']-intent['fee_cap_cents']
+            if released < 0:
+                raise AccountBlocked('missing cash reserve for fees')
+            db.execute('UPDATE control SET headroom=headroom+? WHERE id=1',(released,))
+            db.execute('UPDATE intents SET remaining_reserve=? WHERE intent_id=?',
+                       (intent['fee_cap_cents'],intent_id))
+
+    def _settle_fee(self, db: sqlite3.Connection, intent_id: str, fee_cents: int) -> bool:
+        intent = self._intent(db, intent_id)
+        fee = db.execute('SELECT * FROM fee_accounting WHERE intent_id=?', (intent_id,)).fetchone()
+        if fee['final_cents'] is not None:
+            if fee['final_cents'] != fee_cents:
+                raise AccountBlocked('final fee conflicts with prior settlement')
+            return False
+        if fee['booked_cents'] is None:
+            raise AccountBlocked('legacy booked fee unknown; explicit migration required')
+        if fee['receipt_json'] is not None and json.loads(fee['receipt_json'])['fee_cents'] != fee_cents:
+            raise AccountBlocked('final fee conflicts with recorded settlement evidence')
+        if fee_cents > intent['fee_cap_cents']:
+            raise AccountBlocked('actual fee exceeds conservative reserve; reconcile')
+        self._terminal_children(db, intent)
+        delta = fee_cents - fee['booked_cents']
+        db.execute('UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?',
+                   (delta,intent['strategy_id']))
+        if intent['side'] == 'BUY':
+            released = (max(0,intent['fee_cap_cents']-fee['booked_cents']) - delta
+                        if intent['state'] == 'DONE' else intent['remaining_reserve']-delta)
+            if released < 0:
+                raise AccountBlocked('missing cash reserve for fees')
+            db.execute('UPDATE control SET headroom=headroom+? WHERE id=1', (released,))
+        elif intent['state'] not in ('DONE','SELL_SETTLEMENT_PENDING'):
+            db.execute('UPDATE instruments SET sellable=sellable+? WHERE security=?',
+                       (intent['quantity']-intent['filled'],intent['security']))
+        db.execute('UPDATE fee_accounting SET booked_cents=?,final_cents=? WHERE intent_id=?',
+                   (fee_cents,fee_cents,intent_id))
+        db.execute("UPDATE intents SET state='DONE',remaining_reserve=0 WHERE intent_id=?", (intent_id,))
+        return True
+
+    def record_legacy_booked_fee(self, intent_id: str, fee_cents: int, *, evidence_id: str) -> bool:
+        """Operator migration of a known prior debit; never changes cash/fills."""
+        if type(fee_cents) is not int or fee_cents < 0 or not isinstance(evidence_id,str) or not evidence_id.strip():
+            raise ValueError('explicit prior booked fee and evidence required')
+        with self._transaction() as db:
+            intent = self._intent(db, intent_id)
+            if intent['state'] != 'DONE' or not intent['filled'] or fee_cents > intent['fee_cap_cents']:
+                raise AccountBlocked('not an eligible legacy fee migration')
+            fee = db.execute('SELECT * FROM fee_accounting WHERE intent_id=?', (intent_id,)).fetchone()
+            if fee['booked_cents'] is not None:
+                if fee['booked_cents'] == fee_cents and fee['booking_source'] == evidence_id:
+                    return False
+                raise AccountBlocked('legacy fee migration conflicts with recorded accounting')
+            db.execute('UPDATE fee_accounting SET booked_cents=?,booking_source=? WHERE intent_id=?',
+                       (fee_cents,evidence_id,intent_id))
+            return True
+
+    def confirm_final_fee(self, intent_id: str, receipt: dict) -> bool:
+        """Trusted backend only: bind a complete broker settlement to children.
+
+        An adapter/operator must authenticate the source before invoking this
+        seam. Cash deltas, amount-only screenshots and rate estimates are not
+        such a source. No strategy-facing endpoint accepts receipts.
+        """
+        required = {'source_id','source_kind','account_id','trade_day','security','side',
+                    'children','gross_cents','net_cash_cents','fee_cents'}
+        if (not isinstance(receipt,dict) or set(receipt) != required
+                or receipt.get('source_kind') != 'BROKER_ORDER_SETTLEMENT'
+                or not isinstance(receipt.get('source_id'),str) or not receipt['source_id'].strip()
+                or any(type(receipt.get(k)) is not int for k in ('gross_cents','net_cash_cents','fee_cents'))
+                or receipt['fee_cents'] < 0 or receipt['gross_cents'] <= 0
+                or not isinstance(receipt.get('children'),list) or not receipt['children']):
+            raise ValueError('complete identified broker settlement required')
+        with self._transaction() as db:
+            intent = self._intent(db,intent_id)
+            children = self._terminal_children(db,intent)
+            expected_children = sorted([{'trade_day':c['trade_day'],'exchange':c['exchange'],
+                                         'broker_order_id':c['broker_order_id']} for c in children],
+                                       key=lambda c:(c['trade_day'],c['exchange'],c['broker_order_id']))
+            if (any(not isinstance(c,dict) or set(c) != {'trade_day','exchange','broker_order_id'}
+                    or any(not isinstance(v,str) or not v for v in c.values()) for c in receipt['children'])
+                    or sorted(receipt['children'],key=lambda c:(c['trade_day'],c['exchange'],c['broker_order_id'])) != expected_children
+                    or receipt['account_id'] != self.broker_account or receipt['trade_day'] != intent['day']
+                    or receipt['security'] != intent['security'] or receipt['side'] != intent['side']):
+                raise AccountBlocked('settlement identity does not match account/order')
+            gross = db.execute('SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?',(intent_id,)).fetchone()[0]
+            net = (gross if intent['side']=='SELL' else -gross) - receipt['fee_cents']
+            if receipt['gross_cents'] != gross or receipt['net_cash_cents'] != net:
+                raise AccountBlocked('settlement gross/net/fee disagree with accepted fills')
+            material = json.dumps({**receipt,'children':expected_children},sort_keys=True,allow_nan=False)
+            source_key = json.dumps([self.broker_account,intent['day'],receipt['source_kind'],receipt['source_id']])
+            prior = db.execute('SELECT intent_id,receipt_json,final_cents FROM fee_accounting WHERE source_key=?',
+                               (source_key,)).fetchone()
+            if prior:
+                if prior['intent_id'] == intent_id and prior['receipt_json'] == material:
+                    if prior['final_cents'] is not None:
+                        return False
+                else:
+                    raise AccountBlocked('settlement source reused or revised')
+            fee = db.execute('SELECT final_cents,source_id FROM fee_accounting WHERE intent_id=?',(intent_id,)).fetchone()
+            if (fee['source_id'] is not None and not prior) or fee['final_cents'] is not None:
+                raise AccountBlocked('order already has a final fee source')
+            over_budget = receipt['fee_cents'] > intent['fee_cap_cents']
+            if over_budget:
+                # Identity, economics, source uniqueness and execution have
+                # already been checked. Commit the safety block and exact
+                # evidence before raising outside this transaction; raising
+                # here would roll back the block and permit more orders.
+                db.execute('UPDATE control SET blocked=1 WHERE id=1')
+            else:
+                changed = self._settle_fee(db,intent_id,receipt['fee_cents'])
+            db.execute('UPDATE fee_accounting SET source_id=?,source_key=?,receipt_json=? WHERE intent_id=?',
+                       (receipt['source_id'],source_key,material,intent_id))
+            if not over_budget:
+                return changed
+        raise AccountBlocked('actual fee exceeds conservative reserve; account blocked; reconcile')
 
     def broker_observation(self, available_cents: int, *, observed_at: float,
                            reconciled: bool = False, expected_token: tuple | None = None) -> None:
@@ -966,6 +1153,10 @@ class SharedAccountLedger:
                 raise AccountBlocked("cannot rebase cash with unknown/pending orders")
             headroom = (available_cents if reconciled and not ctrl["blocked"]
                         else min(ctrl["headroom"],available_cents))
+            if reconciled and not ctrl['blocked']:
+                fee_hold = sum(self._sale_fee_reserve(db,r[0]) + self._buy_fee_reserve(db,r[0])
+                               for r in db.execute('SELECT strategy_id FROM strategies'))
+                headroom = max(0, headroom-fee_hold)
             db.execute("UPDATE control SET broker_available=?,headroom=?,observed_at=? WHERE id=1",
                        (available_cents,headroom,observed_at))
 
@@ -1033,7 +1224,9 @@ class SharedAccountLedger:
                 if (old["source"],old["destination"],old["amount_cents"],old["reason"]) != (source,destination,amount_cents,reason):
                     raise AccountBlocked("transfer idempotency conflict")
                 return False
-            if db.execute("SELECT COUNT(*) FROM intents WHERE state!='DONE' AND strategy_id IN (?,?)",(source,destination)).fetchone()[0]:
+            if db.execute("SELECT COUNT(*) FROM intents i JOIN fee_accounting f ON f.intent_id=i.intent_id "
+                          "WHERE (i.state!='DONE' OR f.final_cents IS NULL) AND i.strategy_id IN (?,?)",
+                          (source,destination)).fetchone()[0]:
                 raise AccountBlocked("cannot transfer around pending orders")
             owners = db.execute("SELECT strategy_id,cash_cents FROM strategies WHERE strategy_id IN (?,?)",(source,destination)).fetchall()
             amounts = {r["strategy_id"]:r["cash_cents"] for r in owners}
@@ -1054,15 +1247,17 @@ class SharedAccountLedger:
             held = db.execute("SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=? AND state!='DONE'",(strategy,)).fetchone()[0]
             uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
             sale_fees = self._sale_fee_reserve(db, strategy)
+            buy_fees = self._buy_fee_reserve(db, strategy)
             positions = [{"security":r["security"],"quantity":r["quantity"],"sellable":r["sellable"],"blocked":bool(r["blocked"])}
                          for r in db.execute("SELECT * FROM instruments WHERE owner=? ORDER BY security",(strategy,))]
             return {
                 "strategy_id":strategy,"asset_type":acct["asset_type"],
                 "accounting_cash":amount(acct["cash_cents"]),
-                "reserved_cash":amount(held + sale_fees),
+                "reserved_cash":amount(held + sale_fees + buy_fees),
                 "reserved_sale_fees":amount(sale_fees),
+                "reserved_buy_fees":amount(buy_fees),
                 "unsettled_sale_proceeds":amount(uncleared_sales),
-                "available_cash":amount(max(0,acct["cash_cents"]-held-uncleared_sales-sale_fees)),
+                "available_cash":amount(max(0,acct["cash_cents"]-held-uncleared_sales-sale_fees-buy_fees)),
                 "positions":positions,"broker_account_verified":True,
                 "broker_observation_at":control["observed_at"],
                 "blocked":bool(control["blocked"]),
@@ -1102,15 +1297,19 @@ class SharedAccountLedger:
             if not db.execute("SELECT 1 FROM strategies WHERE strategy_id=?", (strategy,)).fetchone():
                 raise AccountBlocked("unknown strategy")
             return [dict(row) for row in db.execute(
-                "SELECT intent_id,request_id,security,side,day,state FROM intents "
-                "WHERE strategy_id=? AND state!='DONE' ORDER BY created_at,intent_id",
+                "SELECT i.intent_id,i.request_id,i.security,i.side,i.day,i.state, "
+                "(i.state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')) AS execution_pending, "
+                "(f.final_cents IS NOT NULL) AS fees_confirmed FROM intents i "
+                "JOIN fee_accounting f ON f.intent_id=i.intent_id "
+                "WHERE i.strategy_id=? AND (i.state!='DONE' OR f.final_cents IS NULL) ORDER BY i.created_at,i.intent_id",
                 (strategy,),
             )]
 
     def has_pending_intents(self) -> bool:
         with self._transaction() as db:
             self._control(db)
-            return bool(db.execute("SELECT 1 FROM intents WHERE state!='DONE' LIMIT 1").fetchone())
+            return bool(db.execute("SELECT 1 FROM intents i JOIN fee_accounting f ON f.intent_id=i.intent_id "
+                                   "WHERE i.state!='DONE' OR f.final_cents IS NULL LIMIT 1").fetchone())
 
     def has_pending_execution(self) -> bool:
         """Fee-only terminal sales cannot hide a still-working broker order."""
@@ -1124,6 +1323,7 @@ class SharedAccountLedger:
         with self._transaction() as db:
             row=self._intent(db,intent_id)
             body = json.loads(row["request_body"])
+            fee = db.execute('SELECT * FROM fee_accounting WHERE intent_id=?',(intent_id,)).fetchone()
             return {"intent_id":row["intent_id"],"strategy_id":row["strategy_id"],
                     "request_id":row["request_id"],"security":row["security"],
                     "state":row["state"],"side":row["side"],"quantity":row["quantity"],
@@ -1131,5 +1331,12 @@ class SharedAccountLedger:
                     "provisional_ack":row["provisional_ack"],
                     "order_remark":row["order_remark"],
                     "trade_day":row["day"],"fee_cap_cents":row["fee_cap_cents"],
+                    "execution_pending":row['state'] not in ('DONE','SELL_SETTLEMENT_PENDING'),
+                    "fees_confirmed":fee['final_cents'] is not None,
+                    "fee_status":('CONFIRMED' if fee['final_cents'] is not None else
+                                  'BUDGET_EXCEEDED' if fee['source_id'] is not None else
+                                  'LEGACY_BOOKED_UNKNOWN' if fee['booked_cents'] is None else 'UNCONFIRMED'),
+                    "booked_fee_cents":fee['booked_cents'],"final_fee_cents":fee['final_cents'],
+                    "fee_source_id":fee['source_id'],
                     "local_rejection":body.get("local_rejection") if isinstance(body, dict) else None,
                     "children":[dict(k) for k in db.execute("SELECT trade_day,exchange,broker_order_id,quantity,status,reported_filled FROM children WHERE intent_id=? ORDER BY broker_order_id",(intent_id,))]}

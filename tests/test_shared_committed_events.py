@@ -176,7 +176,9 @@ def test_explicit_old_schema_upgrade_and_done_backfill_do_not_rebook_economics(m
     assert ledger.upgrade_event_schema() == [intent]
     assert ledger.upgrade_event_schema() == [intent]
     assert ledger.view("etf_probe") == before
-    assert sender.refresh("etf_probe",intent)["reason"] == "REPLAY_BACKFILLED"
+    result = sender.refresh("etf_probe",intent)
+    assert result['reason'] == 'FINAL_FEE_UNCONFIRMED'
+    assert not result['fees_confirmed']
     assert not ledger.needs_event_backfill(intent)
     assert ledger.view("etf_probe") == before
     assert len(sender.scoped_events("etf_probe")["trades"]) == 1

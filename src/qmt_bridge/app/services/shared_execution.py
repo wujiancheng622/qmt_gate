@@ -366,7 +366,8 @@ class SharedOrderCoordinator:
             raise AccountBlocked("another strategy owns this order")
         settled_backfill = intent["state"] == "DONE"
         if settled_backfill and not self.ledger.needs_event_backfill(intent_id):
-            return {**intent, "reconciled": True, "reason": "ALREADY_SETTLED"}
+            return {**intent, "reconciled": intent['fees_confirmed'],
+                    "reason": "ALREADY_SETTLED" if intent['fees_confirmed'] else 'FINAL_FEE_UNCONFIRMED'}
         # Recovery must still work when another instrument has an unrelated
         # inventory break. Only new-order admission performs global reconciliation.
         self._check_broker_identity_and_positions(reconcile=False)
@@ -430,8 +431,10 @@ class SharedOrderCoordinator:
                                       child_id, status, reported, event=row)
         if settled_backfill:
             complete = not self.ledger.needs_event_backfill(intent_id)
-            return {**self.ledger.intent_view(intent_id), "reconciled": complete,
-                    "reason": "REPLAY_BACKFILLED" if complete else "REPLAY_MATERIAL_PENDING"}
+            view = self.ledger.intent_view(intent_id)
+            return {**view, "reconciled": complete and view['fees_confirmed'],
+                    "reason": ("FINAL_FEE_UNCONFIRMED" if complete and not view['fees_confirmed']
+                               else "REPLAY_BACKFILLED" if complete else "REPLAY_MATERIAL_PENDING")}
         total_fee_raw, known_fee = self.ledger.fill_fee_summary(intent_id)
         if any(fresh_fills.get(item[1], 0) != item[4] for item in ours):
             return {**self.ledger.intent_view(intent_id), "reconciled": False,
@@ -459,8 +462,11 @@ class SharedOrderCoordinator:
                 self.ledger.close_sell_execution(intent_id)
                 result = {**self.ledger.intent_view(intent_id), "reconciled": False}
             total_fee = rounded_broker_fee_cents(total_fee_raw)
-            if result["filled"] and (not known_fee or total_fee <= 0):
-                return {**result, "reason": "BROKER_FEE_UNKNOWN"}
+            if result['filled'] and (not known_fee or total_fee <= 0):
+                if intent['side'] == 'BUY':
+                    self.ledger.retain_closed_buy_fee_budget(intent_id)
+                return {**self.ledger.intent_view(intent_id), 'reconciled': False,
+                        'reason': 'BROKER_FEE_UNKNOWN'}
             # Stock SELLS with actual fills may also incur taxes absent
             # from QMT DEAL commission; don't book only its partial fee.
             # A verified terminal sale with ZERO fills incurs no stock sale
@@ -471,8 +477,17 @@ class SharedOrderCoordinator:
                     self.ledger.set_blocked()
                     raise AccountBlocked("stock sale fees exceed reserved budget; reconcile")
                 return {**result, "reason": "STOCK_SELL_FEE_RESERVED"}
-            self.ledger.settle(intent_id, total_fee)
-            return {**self.ledger.intent_view(intent_id), "reconciled": True}
+            if not result['filled']:
+                self.ledger.settle(intent_id, 0)
+                return {**self.ledger.intent_view(intent_id), "reconciled": True}
+            # DEAL commission is provisional for BUYs and ETFs too: observed
+            # simulation settlement uses a different fee basis/minimum.
+            if total_fee > intent['fee_cap_cents']:
+                self.ledger.set_blocked()
+                raise AccountBlocked('native fees exceed reserved budget; reconcile')
+            self.ledger.close_native_execution(intent_id, total_fee if known_fee else 0)
+            return {**self.ledger.intent_view(intent_id), "reconciled": False,
+                    "reason": 'FINAL_FEE_UNCONFIRMED'}
         return {**result, "reason": "BROKER_ORDER_STILL_WORKING"}
 
     def cancel(self, strategy: str, intent_id: str) -> dict:

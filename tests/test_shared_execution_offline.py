@@ -296,14 +296,15 @@ def _broker_trade(broker, *, quantity=100, price=4, side="BUY", fee=5,
     return trade
 
 
-def test_refresh_full_fill_settles_at_broker_fee(make_coordinator):
+def test_refresh_full_fill_books_provisional_broker_fee_without_finalizing(make_coordinator):
     ledger, broker, sender = make_coordinator()
     intent = sender.submit("etf_probe", buy())["intent_id"]
     _broker_order(broker, status=56, filled=100)
     _broker_trade(broker)
     result = sender.refresh("etf_probe", intent)
     assert result["state"] == "DONE"
-    assert result["reconciled"] is True
+    assert result["reconciled"] is False
+    assert result['fees_confirmed'] is False
     view = ledger.view("etf_probe")
     assert view["accounting_cash"] == "499595"
     assert view["reserved_cash"] == "0"
