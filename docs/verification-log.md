@@ -12,6 +12,10 @@
 
 根任务于08:34经sky.launch_app只打开已核实路径D:/国金QMT交易端模拟/bin.x64/XtItClient.exe，新PID30832；没有停止旧QMT或改服务/配置。当前登录页账号8880656477、密码为空，已请求用户在本机输入密码并登录，不向模型发送凭据；另询问08:24—08:26是否有人重启/退出，回复待定。此时不重复启动终端、不替换密码、不另起桥/ETF发送者；登录后接续检查原BIGQMT_GATE。恢复动作和逐项阻断状态已保存login-recovery-0834.json、progress.json。其它已通过T+1事实保留，不能因本次断连自动重发旧单。
 
+**08:45状态更新：** 用户尚未回复；本机模拟终端/登录窗口、XtItClient/XtClient进程及更新进程均已不在，08:34打开的密码空登录页已消失。最新终端主日志在08:39记录CLoginDialog.checkUpdate与CUpdateHelper.startInstall，准备启动userdata内既有模拟安装包XtItClient_x64_gjzqqmt_moni_2.1.19.100_2.1.19.100.exe install；安装包文件原mtime为8月14日。只能确认自动更新尝试，不能确认安装执行完成、版本变更或因此退出，也不能据此改写08:24—25较早退出的归因。根任务没有点击安装、改配置或继续循环启动。/health仍connected=false/write_ready=false，Policy127/在途0及ETF hold保持。当前需要用户从平常的模拟终端入口重新打开并登录，再复核原桥；原登录操作请求仍待回复，无需反复提示或猜填密码。事实保存在health-0845.json、login-update-0845.json及progress.json。
+
+**另确认未修复的账号就绪保护缺口：** 部署桥query_account_status以缓存ACCOUNT.m_Enable映射正常，SDK连接后的on_account_status也为合成状态；gate health/write_ready检查本地ping/桥身份/配置，不等于柜台登录成功。官方[account_callback定义与示例](https://dict.thinktrader.net/innerApi/callback_function.html#account-callback-资金账号状态变化主推)中m_Enable=True与m_strStatus=准备登录同时存在，证明不能用启用标志替代登录。昨天保存的真实ACCOUNT有m_strStatus=登录成功、m_strTradingDate=20261013，但它是历史证据，不可用于今天放行。当前桥未接account_callback；query_account_infos虽可读原始状态/交易日，也不能将查询时间当缓存生成时间。最小修复需区分bridge_connected与broker_login_status，接入绑定账号/交易日/会话的原生状态，断线/重连UNKNOWN、非成功/缺可信新鲜证据拒新发；不能靠合成ONLINE修复。此轮仅静态取证和设计，未改桥/SDK/配置，也未以本地健康恢复发送。该缺口单列未修复，不据其认定已发生错单或串账；后续恢复须核实真实柜台登录，R5/真实资金继续不接入。
+
 <a id="shared-preopen-20261014"></a>
 
 ## 2026-10-14 08:00—08:07：新增600股T+1核验，取得13日真实流水，准备盘中客户端工具
