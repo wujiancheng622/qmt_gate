@@ -14,6 +14,14 @@
 
 实际SDK查询SH的20261014—20261014日历暂返回[]，健康仍正常；首个包含日历的复合readiness断言失败，随后保存原始结果而未放宽检查。GUI数据日期也仍13日。等开盘前再复核今日日历/新鲜行情；当前工具不允许绕过日历发送。详见m05-sdk-readiness.json、m05_offline_result.json、m05_evidence.jsonl及progress.json。M06/M07待盘中自然条件，M08待收盘；旧退出/断连根因、600660历史差异仍未据此解决。
 
+### 08:15—08:20补充：日历边界定位与独立事件观察器
+
+日历11次只读查询保存calendar-read-probe.json及calendar-native-rpc.json：SH/SZ当天calendar和historical trading_dates均空，13—14范围只含13，全年查询也截止13，原始RPC最后交易日20261013。HTTP参数未把14转换掉。部署适配器get_trading_calendar在原生SDK不可用时可回退ContextInfo.get_trading_dates；该接口返回股票K线交易日期，不能证明尚未进入K线历史的14日休市。[官方接口定义](https://dict.thinktrader.net/innerApi/data_function.html#contextinfo-get-trading-dates-获取交易日信息)说明end_date缺省为当前bar时间、返回K线周期列表。本次走回退还是原生假日数据不足尚无来源标记，不能断言；现有来源均不足以确认今日。保持拒单，不用weekday补日期、不自动download或重启QMT，09:00及每次送单前复核自然数据更新。
+
+M06/M07的独立只读m06_event_observer.py已准备：完整WS提示与接收时间保存JSONL，旧日/当日/日期未知或冲突分别标记，55/53只是待核验提示；每15秒GET原生订单。独占锁拒第二实例，最长3小时，只有独立客户端退出与本地证据写入，没有POST/refresh/服务控制或生产库写入。9项离线保存/筛选/退出检查和3项锁/CLI边界共12项通过；初版fake提前结束漏判修正后复核通过。08:18实际5秒健康/持仓/订单读取和独立WS连接/关闭成功、收到0事件，观察进程已退出。证据m06_offline_checks.json、m06_lock_bound_checks.json及m06-events-081812-eaaf22.jsonl。
+
+按既有heartbeat窗口**09:15**启动唯一隐藏观察实例--seconds 9000（至11:45），下午**13:00**确认旧实例已结束后再启动9000秒（至15:30）；不另建发送者。先检查m06_observer_state.json/实际PID/文件锁，避免重复实例，保存启动PID。WS不能据其判归属/修改账本或宣布部分成交、撤单竞争通过，仍须对照中心已接纳事实和柜台。M05的唯一请求仍PREPARED_NO_PRICE、发送0。进度保存progress.json，费用可靠关联资料仍待证，已请求用户向模拟QMT支持核实13日1018/1019/1020对应合同及最终费用；其他测试继续。
+
 <a id="shared-test-plan-20261014"></a>
 
 ## 2026-10-14定时执行清单：盘前准备、盘中补缺、收盘对账
