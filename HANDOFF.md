@@ -1,5 +1,7 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-14 11:25独立只读pipe demo通过：** 上游0.3.65固定0aca9d5单文件经补齐窄名单/模拟账号边界/stdout日志，在用户模型交易实盘模式下实际7项RPC全成功，cash9195420.33、原生8持仓、510300当前tick可读。54项server/loader及11项client离线通过，权限控制未关闭，未报撤单/改账/迁移现有服务。原t-1仍PAUSED，旧网关connected=false、Policy127/六项最终费待证/ETF hold保持，R5不接。推送/交易/跨日和正式迁移未通过，不能把此demo称整体验收。详见[只读实际结果](docs/verification-log.md#readonly-pipe-demo-20261014)、data/demo_pipe_20261014/native-result-summary.json/progress.json；GBK原源码/UTF8复制文本内容一致。
+
 > **2026-10-14 09:23桥初始化被FileIO拒绝：** 用户已解锁，模拟8880656477/日期14可见。09:11原BIGQMT_GATE启动实报PermissionError:Foribdden FileIO，桥false而Redisactive；不再反复要求解锁/登录或重复启动原桥。只确认FileIO受限，不能扩大为所有网络/IPC禁用。当前0.3.53加载器依赖读取外部模块，需要核对终端支持及券商允许的兼容方式，不能关闭安全控制或自动升级/换传输凑测试。真实试验发送0、ETF hold保留；最新事实见docs/verification-log.md首条及data/preopen_20261014/bridge-fileio-denial-0923.json/progress.json。
 
 > **2026-10-14 09:12用户已登录：** 模拟QMT新PID34104/窗口8880656477已出现，用户确认打开流水；不要再要求密码或重复开终端。桥connected=false，BIGQMT_GATE待接续；工具当前显示Windows锁屏，已请求用户解锁桌面后由根任务核对并启动原桥。未能读取QMT控件前不输入，不绕登录/旧入口。进度data/preopen_20261014/progress.json、user-login-0912.json；真实试验发送0，ETF hold仍在。

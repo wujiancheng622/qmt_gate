@@ -1,5 +1,31 @@
 # 迁移验证记录
 
+<a id="readonly-pipe-demo-20261014"></a>
+
+## 2026-10-14 11:21—11:25：0.3.65单文件命名管道只读demo实际通过
+
+用户重装模拟QMT、删除原桥模型后明确授权先用上游最新方案做demo；原共享账户定时验收t-1按此前“等我消息”请求保持PAUSED，未恢复生产交易。用户提供的本终端10-13通知明确测试账号在13日16:00—18:00调整文件读写/网络功能，与14日FileIO拒绝相符；第三张网上通知属于其它券商，不能据它确认本账户全部具体权限。此次不关闭权限控制，不用底层接口读取被拒普通文件，不退旧端或试探真实资金。
+
+从上游main固定0aca9d5ac15f5cce3a44e24e6acd0bb100aaae77（0.3.65，10-13发布）提取隔离源码，原D:/src/xtquant_big_convert HEAD仍0.3.53、既有venv/网关/Policy及账本未升级。上游#409已增加pipe原生执行事件推送；不能继续沿用0.3.61“只能轮询”的整体判断，但现成flat模板仍强制quote_push=False。此demo沿用False，仅验证RPC，不声称推送通过。
+
+QMT_RO_PIPE_DEMO基于最新版flat builder生成完整单文件，绑定模拟8880656477、独立管道qmt_ro_demo_20261014_8880656477。补齐实际runtime rpc_block中的7canonical窄名单和字面allow_order_methods=False，拒下载/reload/板块修改/订阅及错账户参数；原生SDK网络路径/Redis/全推缓存/下载队列关闭，日志改stdout-only。启动前若存在其它bigqmt模块则拒绝替换，不停止已有桥。没有导入旧私有配置/凭据。原文件GBK，UTF8文本副本仅用于复制到QMT编辑器，Unicode内容一致，保留#coding:gbk。
+
+50项实际内嵌handler/runtime假适配器及4项实际loader离线检查通过；独立客户端11项离线边界通过。审阅者最初将普通包__init__启动链误套到flat loader，认为会探旧私有配置；根任务指出根包提前return并用实际loader复核：加载23个server模块，无xtquant_compat/私有配置/open/socket调用，撤回该假阳性并保存修订。修正候选审计为CONDITIONAL PASS，仅允许已授权独立只读原生试用，40条规则结构检查通过；不是生产安全签字。
+
+用户11:21:33在**模型交易、实盘运行模式、模拟账号8880656477**启动新模型（未勾独立Python）；日志显示transport=pipe、rpc_service=running、100ms timer节奏。11:22:56实际隔离客户端7请求全部成功，报单关闭由ping返回allow_order_methods=False核实；请求/应答身份均匹配。Qt模型运行显示本身不计通过，外部实际查询才是链路证据。
+
+| 实际查询 | 结果 |
+| --- | --- |
+| ping／版本 | pong=True，账号8880656477，0.3.65；QMT内置Python3.6.8 |
+| 原始账户信息／状态 | 仅1条账户；m_strAccountID=8880656477，m_strTradingDate=20261014，m_strStatus=登录成功；状态接口仍由m_Enable映射，不能当连续登录新鲜证明 |
+| 资金 | cash9195420.33，与今早日终流水末余额相同；不由此自动分摊费用 |
+| 持仓 | 8条原生持仓；601888总量/可卖1000，0022363500；600660原历史未归属差异未修，不计全面对账通过 |
+| 510300.SH行情 | 11:22:56，价格4.336，真实盘口/时间字段可读；不据此报单 |
+
+本轮7请求延迟0.336—100.698ms（仅一次各查询的读延迟，不是统计SLA）。服务端package_dir为内嵌模块的虚拟__file__路径，不代表已把包写入该目录。演示没有报撤单、确认最终费或调整成本；Policy仍127条，fee_accounting6项待结及ETF hold保持。旧网关/Policy链路connected=false，未迁移至pipe，也未自动接R5。原生推送、下单撤单、异常断线/跨日恢复、正式共享系统迁移和最终手续费仍未验证，不能把只读demo升级为完整验收。
+
+源码、构建器、独立客户端、测试和原始响应均在忽略目录data/demo_pipe_20261014；client-run-readonly-20261014-112256.json及native-result-summary.json保存7项真实结果，敏感key字段已遮蔽。独立环境不构造socket、不读取旧Redis配置。此轮结果仅说明当前终端正常接口允许这条单文件＋本机pipe只读路径，不证明全部权限限制解除或其它账户/模式可用。
+
 **用户官方编辑器源码已确认：** BIGQMT_GATE包装第10行确为exec(compile(open(_e,"rb").read(),_e,"exec"),globals(),globals())，第9行已打印_e指向BIGQMT_REDIS_DRYRUN.py。因此本次FileIO拒绝可明确关联包装的普通文件读取，而不再仅凭下层加载器猜测。后续模块读文件和日志文件也须兼容，不能只删包装open就声称全桥已修。冻结pipe设计/候选静态缺口已保存在data/preopen_20261014/bridge-compat-design.json及compatibility_candidate/static-feasibility.json；部署.53的54份源只在外部Python编译通过，尚未内存导入或沙箱验证，没有可启动候选部署。
 
 准备qmt_readonly_import_probe.py，外部编译和AST检查仅包含正常json/socket/redis/types/marshal导入与print/type调用；不改导入器/白名单，不构造socket/Redis客户端，不调用ContextInfo/交易/显式文件读取，不变安全设置。正常导入会由原生控制判断是否允许，不能绕行；模块自己的初始化行为不由静态AST证明。诊断模型须独立于原桥、仅模拟8880656477，用户可通过官方编辑器运行并展示策略日志。此时原生权限测试尚未运行，import成功也不能代表网络连接、内存装载或完整兼容通过。进度仍发送0，ETF hold保留。
