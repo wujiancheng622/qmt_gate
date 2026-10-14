@@ -1,0 +1,66 @@
+--- a/src/bigqmt_signal_trader/adapters/market_bigqmt.py
++++ b/src/bigqmt_signal_trader/adapters/market_bigqmt.py
+@@ -699,9 +699,9 @@
+         writing ~/.xtquant/*/xtdata.cfg. Callers must therefore be ready for
+         the SDK call itself to raise "无法连接行情服务" and fall back.
+         """
++        if not self.native_xtdata_enabled:
++            return None
+         if self._native_xtdata is None:
+-            if not self.native_xtdata_enabled:
+-                return None
+             self._native_xtdata = _load_native_xtdata()
+         return self._native_xtdata
+ 
+--- a/src/bigqmt_signal_trader_strategy.py
++++ b/src/bigqmt_signal_trader_strategy.py
+@@ -759,7 +759,8 @@
+     )
+     handlers = BigQmtRpcHandlers(
+         account_id=account_id,
+-        market_data=BigQmtMarketDataProvider(context_info, qmt_api=qmt_api),
++        market_data=BigQmtMarketDataProvider(context_info, qmt_api=qmt_api,
++            native_xtdata_enabled=_config_bool(rpc_config.get("native_xtdata_enabled"), transport_name != "pipe")),
+         position_provider=BigQmtPositionProvider(
+             get_trade_detail_data_func=qmt_api.get("get_trade_detail_data"),
+             account_type=config.get("account_type", "STOCK"),
+@@ -890,6 +891,10 @@
+         return _rpc_service
+     _rpc_service = _build_rpc_service(context_info, app, config)
+     if _rpc_service is not None:
++        flag = getattr(getattr(_rpc_service.handlers, "market_data", None), "native_xtdata_enabled", None)
++        app_flag = getattr(getattr(app, "market_data", None), "native_xtdata_enabled", None)
++        if flag is not False or app is not None and app_flag is not False:
++            raise RuntimeError("Core probe native providers are not hard-disabled before service start")
+         _rpc_service.start()
+         if _quote_subscription_service is not None:
+             try:
+@@ -1239,11 +1244,14 @@
+     print("[bigqmt_signal_trader] init ok")
+ 
+     # 启动时自动诊断：检测服务状态 + 关键函数绑定，方便发现问题
+-    _diag_startup(ContextInfo, config)
+-    try:
+-        _start_context_warmup(ContextInfo, config)
+-    except Exception as exc:
+-        _log_startup_error("context warmup failed to start: %s" % exc)
++    print("[QMT_RO_PIPE_CORE] build=core-no-native-v3 auto_data_probes=False")
++    provider = getattr(getattr(_rpc_service, "handlers", None), "market_data", None)
++    native_flag = getattr(provider, "native_xtdata_enabled", None)
++    print("[QMT_RO_PIPE_CORE] actual_rpc_native_enabled=%r" % (native_flag,))
++    app_flag = getattr(getattr(app, "market_data", None), "native_xtdata_enabled", None)
++    print("[QMT_RO_PIPE_CORE] actual_app_native_enabled=%r" % (app_flag,))
++    if native_flag is not False or app is not None and app_flag is not False:
++        raise RuntimeError("Core probe native providers are not hard-disabled")
+     return app
+ 
+ 
+@@ -1483,7 +1491,7 @@
+     if market_data is None:
+         from bigqmt_signal_trader.adapters.market_bigqmt import BigQmtMarketDataProvider
+ 
+-        market_data = BigQmtMarketDataProvider(context_info, qmt_api=dict(config.get("qmt_api") or {}))
++        market_data = BigQmtMarketDataProvider(context_info, qmt_api=dict(config.get("qmt_api") or {}), native_xtdata_enabled=False)
+     try:
+         from bigqmt_signal_trader.download_jobs import pump_download_jobs
+ 
