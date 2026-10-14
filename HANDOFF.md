@@ -1,5 +1,7 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-14 09:23桥初始化被FileIO拒绝：** 用户已解锁，模拟8880656477/日期14可见。09:11原BIGQMT_GATE启动实报PermissionError:Foribdden FileIO，桥false而Redisactive；不再反复要求解锁/登录或重复启动原桥。只确认FileIO受限，不能扩大为所有网络/IPC禁用。当前0.3.53加载器依赖读取外部模块，需要核对终端支持及券商允许的兼容方式，不能关闭安全控制或自动升级/换传输凑测试。真实试验发送0、ETF hold保留；最新事实见docs/verification-log.md首条及data/preopen_20261014/bridge-fileio-denial-0923.json/progress.json。
+
 > **2026-10-14 09:12用户已登录：** 模拟QMT新PID34104/窗口8880656477已出现，用户确认打开流水；不要再要求密码或重复开终端。桥connected=false，BIGQMT_GATE待接续；工具当前显示Windows锁屏，已请求用户解锁桌面后由根任务核对并启动原桥。未能读取QMT控件前不输入，不绕登录/旧入口。进度data/preopen_20261014/progress.json、user-login-0912.json；真实试验发送0，ETF hold仍在。
 
 > **2026-10-14 08:35新阻断：** 08:15模拟柜台网络EOF/10054及登录失败，08:24—25终端清理退出；08:31本地桥也断，原生查询503。Policy/网关仍运行、成交127/在途0，没有崩溃或升级证据，退出操作者未知。根任务08:34已只打开原模拟XtItClient，新PID30832停在账号8880656477密码空的登录页，已请求用户本机登录；不要重复开终端或发送订单，登录后复核原桥/当日日历及持仓。见[新异常与恢复等待](docs/verification-log.md#simulation-login-outage-20261014)、data/preopen_20261014/progress.json。此前08:18本地WS健康不代表柜台仍登录。ETF hold不清，R5不接。
