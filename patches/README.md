@@ -145,3 +145,21 @@ subscription was removed cleanly; no new quote/trade frames were observed in
 the post-close check. No new order, cancellation, history preparation or normal
 strategy business ran during this validation. Financial dispatch and new
 execution callbacks after this refactor remain unverified.
+
+`src/qmt_bridge/core_broker.py` provides the external `.65` SDK `client.call`
+facade for the central coordinator. It maps the narrow cash-stock SDK aliases
+to canonical signed/read methods and preserves stable financial request IDs.
+It does not connect, read a key, start business loops or migrate the normal
+gateway. The existing coordinator still owns persistent intent and budgets.
+The facade preserves three bridge settlement timeout/not-found responses as
+uncertain exceptions rather than letting the SDK turn them into an explicit
+negative cancellation acknowledgment. It never retries them. A cancellation
+is complete only after authoritative terminal order and fill reconciliation.
+
+The first post-refactor working-order test verified one native submission,
+same-key suppression, and reconnection of only the controller's own RPC client.
+Cancellation reached the native terminal request/response path, but remained
+working in independent native queries; its closure has not passed. A separate
+offline reproduction also found an inherited upstream settlement-watch cache
+that can hide a fresher query. These are recorded as unresolved observations,
+not evidence of a successful cancel or permission to send another test order.
