@@ -73,3 +73,75 @@ are separate, unfinished checks.
 
 Account settings, credentials, order manifests, databases, and raw verification
 records are intentionally not included in this patch.
+
+## Stable core and external control
+
+`scripts/build_qmt_core.py` specializes the locally reviewed embedded baseline
+into a fixed, native-SDK-disabled pipe core. Its `--base` is the archived
+reviewed flat strategy, and `--tools-dir` is the pinned upstream build tools.
+Those local inputs and generated account/key-bearing bundles are not committed.
+Do not apply this builder to an arbitrary upstream version or an already
+specialized core. This remains separate from the normal pinned .53 deployment.
+
+QMT keeps native API binding, query/submit/cancel translation, execution and
+quote callbacks, pipe handling, short-lived request deduplication, and basic
+account/type/resource checks. The generated application container holds native
+adapters only: it has no signal source, strategy loop, strategy ledger, price
+selection, or allocation engine. The periodic callback only drains RPC and
+flushes native execution events. Existing callback publication is retained.
+
+The external coordinator owns strategy budgets, ownership, persistent order
+intent, fee reconciliation, business scheduling, and recovery. Test code and
+JSON parameters also run outside QMT. Changing a symbol, history window,
+adjustment flag, strategy rule, or test sequence therefore does not rebuild
+the QMT bundle. A change to native bindings or pipe protocol still does.
+
+`src/qmt_bridge/pipe_control.py` supplies a one-shot external transport adapter.
+Its constructor does no I/O; callers explicitly fetch and validate deployment
+metadata. Reads work without a control key. Submit/cancel and the nonfinancial
+`control_probe` require session-bound HMAC over all parameters and the RPC
+request ID, a short expiry and single-use nonce. Explicit `prepare_history`
+uses the same authentication and calls only the bound native
+`down_history_data` once for one security and a bounded daily/minute window.
+Its result does not certify data completeness; validate the subsequent bars.
+
+Only the existing central coordinator may own financial calls. The adapter is
+not a new strategy-facing trading endpoint and does not replace durable
+idempotency, budgets, trading-session checks or recovery. On timeout or a
+changed QMT session, reconcile the original intent before any new decision.
+The adapter never automatically retries or silently rebinds. SDK method aliases
+must be canonicalized by the external broker adapter; it is not yet a drop-in
+replacement for every upstream XtTrader method.
+
+For routine external query tests, `scripts/qmt_core_readonly.py` accepts an
+explicit method and a JSON parameter file. It only connects with `--live`;
+financial and arbitrary executable methods are always rejected. For example:
+
+```text
+python scripts/qmt_core_readonly.py --upstream-src /path/to/pinned/upstream/src --account-id 12345678 --pipe-name qmt_gate_core --method get_market_data_ex --params-file data/bar-params.json --output data/bar-result.json
+```
+
+Without `--live`, this validates the command without connecting. Results stay
+in ignored `data/`. `control_probe` additionally requires `--key-file`; the
+key is never written into test results. No trading or historical preparation
+is exposed by this read-only CLI.
+
+The bundle deliberately does not read external Python or execute supplied
+code. It requires a clean QMT session for core replacement. Offline tests
+exercise the actual generated loader, native adapter construction, callbacks,
+authorization and service dispatch with fake native I/O; these do not establish
+that QMT permits the added standard-library authentication functions. Verify
+the new deployment with queries and `control_probe` before financial use.
+
+The first stable-core deployment has now passed live named-pipe identity and
+nonfinancial HMAC checks, including refusal of a wrong key and a reused nonce.
+External JSON queries returned account/position data, existing order and trade
+records, closing ticks/five levels, prepared daily bars with `none` and `front`,
+and closing minute bars after explicitly enabling native subscription. Initial
+unsubscribed minute reads were empty; some returned minutes have zero volume,
+so they do not all establish actual trading activity. The daily window did not
+test a corporate-action boundary. The events pipe connected and an owned quote
+subscription was removed cleanly; no new quote/trade frames were observed in
+the post-close check. No new order, cancellation, history preparation or normal
+strategy business ran during this validation. Financial dispatch and new
+execution callbacks after this refactor remain unverified.
