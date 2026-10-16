@@ -23,6 +23,44 @@ def _day():
     return datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
 
 
+def validate_current_minute_read(params, day):
+    """Keep current-minute reads bounded; never infer an earlier history start."""
+    count = params.get("count")
+    if params.get("period") != "1m" or type(count) is not int or not 1 <= count <= 10:
+        raise PipeControlError("current 1m reads require count between 1 and 10")
+    if "stock_list" in params:
+        codes = params["stock_list"]
+        if (type(codes) is not list or not 1 <= len(codes) <= 10
+                or any(type(code) is not str or not code.strip() for code in codes)):
+            raise PipeControlError("current minute reads require between 1 and 10 explicit codes")
+    for name in ("start_time", "end_time"):
+        value = params.get(name, "")
+        text = "" if value is None else value
+        if (type(text) is not str or len(text) not in (0, 8, 14)
+                or text and (not text.isascii() or not text.isdigit() or text[:8] != day)):
+            raise PipeControlError("minute range must stay within the current Shanghai day")
+        if text:
+            try:
+                datetime.strptime(text, "%Y%m%d" if len(text) == 8 else "%Y%m%d%H%M%S")
+            except ValueError:
+                raise PipeControlError("invalid current minute boundary") from None
+    start, end = params.get("start_time") or "", params.get("end_time") or ""
+    if start and end and start.ljust(14, "0") > (end + "235959" if len(end) == 8 else end):
+        raise PipeControlError("minute window is reversed")
+    return params
+
+
+def _single_factor_day(params, today):
+    start, end = params.get("start_time"), params.get("end_time")
+    if (type(start) is not str or len(start) != 8 or not start.isascii()
+            or not start.isdigit() or start != end or start > today):
+        raise PipeControlError("factor reads require one explicit identical YYYYMMDD date")
+    try:
+        datetime.strptime(start, "%Y%m%d")
+    except ValueError:
+        raise PipeControlError("invalid single factor date") from None
+
+
 class _CoreClient(CoreRpcClient):
     """SDK normalization seam with explicit pipe selection and no retries."""
     transport_name = "pipe"
@@ -44,6 +82,14 @@ class _CoreClient(CoreRpcClient):
         if params is not None and type(params) is not dict:
             raise ValueError("SDK parameters must be an object")
         p = dict(params or {})
+        if method == "get_divid_factors":
+            _single_factor_day(p, self._provider._day_clock())
+        if method in ("get_market_data_ex", "get_market_data") and p.get("period") == "1m":
+            if self._provider._day_clock() != self.trade_day:
+                raise PipeControlError("minute provider day changed; create a reconciled reader")
+            validate_current_minute_read(p, self.trade_day)
+            if p.get("fill_data") is not False:
+                raise PipeControlError("minute padding is disabled; pass fill_data=False")
         if method == "get_instrument_detail":
             method = "get_instrument"
             p = {"stock_code": p.pop("code"), **p}
@@ -82,18 +128,57 @@ class _CoreClient(CoreRpcClient):
 
 
 class _DailyData:
-    """Reviewed SDK daily mapping, without cache/heal/formula/synthetic bars."""
-    def __init__(self, data):
-        self._data = data
+    """Daily/current-minute mapping without SDK heal/download fallback.
+
+    Count bounds the answer, not QMT ContextInfo's internal cache/subscription
+    fetch. Native bar subscriptions are owned by the running QMT strategy;
+    closing this provider only closes its RPC and execution-event resources.
+    """
+    def __init__(self, data, provider):
+        self._data, self._provider = data, provider
 
     def get_market_data_ex(self, **kwargs):
-        if kwargs.get("period", "1d") != "1d":
-            raise PipeControlError("only daily bars are enabled in this provider slice")
+        minute = kwargs.get("period", "1d") == "1m"
+        if minute:
+            validate_current_minute_read(kwargs, self._provider._day_clock())
+            if kwargs.get("fill_data") is not False:
+                raise PipeControlError("minute padding is disabled; pass fill_data=False")
+        elif kwargs.get("period", "1d") != "1d":
+            raise PipeControlError("only daily or bounded current 1m bars are enabled")
         for key in ("heal", "use_formula", "backfill_pre_close", "resynth_ongoing_multiday"):
             if kwargs.get(key, False) is not False:
                 raise PipeControlError("implicit data modification is disabled")
             kwargs[key] = False
-        return self._data.get_market_data_ex(**kwargs)
+        result = self._data.get_market_data_ex(**kwargs)
+        if minute and isinstance(result, dict):
+            for frame in result.values():
+                if not hasattr(frame, "iterrows") or len(frame) > kwargs["count"]:
+                    raise PipeControlError("minute response has an invalid shape or exceeds count")
+                for index, row in frame.iterrows():
+                    value = row.get("stime", row.get("time", index))
+                    if hasattr(index, "strftime"):
+                        observed = index.strftime("%Y%m%d")
+                    elif type(value) is str and len(value) in (8, 14) and value.isdigit():
+                        observed = value[:8]
+                    elif isinstance(value, (int, float)) and value >= 10**9:
+                        seconds = value / 1000 if value >= 10**12 else value
+                        observed = datetime.fromtimestamp(seconds, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+                    else:
+                        raise PipeControlError("minute response lacks a native date")
+                    if observed != self._provider._day_clock():
+                        raise PipeControlError("minute response contains another day")
+        return result
+
+    def get_divid_factors(self, stock_code, start_time="", end_time=""):
+        _single_factor_day(dict(start_time=start_time, end_time=end_time), self._provider._day_clock())
+        result = self._data.get_divid_factors(stock_code, start_time, end_time)
+        if not hasattr(result, "index"):
+            raise PipeControlError("single-date factor response has an invalid shape")
+        for value in result.index:
+            observed = value.strftime("%Y%m%d") if hasattr(value, "strftime") else str(value)
+            if observed != start_time:
+                raise PipeControlError("factor response contains another date")
+        return result
 
     def get_instrument_detail(self, stock_code):
         return self._data.get_instrument_detail(stock_code)
@@ -143,7 +228,7 @@ class CoreProvider:
         self.trader = sdk.BigQmtXtTrader(account_id=account_id, redis_config=config)
         self.trader.client = _CoreClient(self)
         self.account = sdk.StockAccount(account_id, "STOCK")
-        self.xtdata = _DailyData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)))
+        self.xtdata = _DailyData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)), self)
 
     @property
     def account_id(self):

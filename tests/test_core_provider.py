@@ -298,6 +298,67 @@ def test_read_data_disables_implicit_modification_and_minute_paths():
     p.stop()
 
 
+def test_current_minute_mapping_bounded_today_no_padding_or_hidden_calls():
+    import pandas as pd
+    p, t, c = make(); p.start(object())
+    calls = []
+    def data(**kwargs):
+        calls.append(kwargs)
+        return {"600875.SH":pd.DataFrame([{"close":22}],index=pd.to_datetime([DAY+"141500"]))}
+    p.xtdata._data.get_market_data_ex = data
+    result = p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    assert len(result["600875.SH"]) == 1 and len(calls)==1
+    assert all(calls[0][key] is False for key in ("heal","use_formula","backfill_pre_close","resynth_ongoing_multiday"))
+    p.stop()
+
+
+@pytest.mark.parametrize("changes", [
+    {"count":11},{"count":-1},{"count":True},{"count":0},{"fill_data":True},
+    {"start_time":"20261015"},{"end_time":"20261017"},
+    {"start_time":DAY+"145900","end_time":DAY+"093000"},
+    {"start_time":DAY+"246000"},{"stock_list":["x"]*11},
+    {"start_time":False},{"end_time":0},
+])
+def test_current_minute_rejects_before_sdk_or_rpc(changes):
+    p, t, c = make(); p.start(object())
+    args=dict(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    args.update(changes)
+    with pytest.raises(PipeControlError):
+        p.xtdata.get_market_data_ex(**args)
+    assert all(r["method"]=="get_deployment_info" for r in t.calls)
+    p.stop()
+
+
+def test_current_minute_rejects_cross_day_saved_response():
+    import pandas as pd
+    p, t, c = make(); p.start(object())
+    p.xtdata._data.get_market_data_ex = lambda **kw: {"600875.SH":pd.DataFrame([{"close":22}],index=pd.to_datetime(["20261015145900"]))}
+    with pytest.raises(PipeControlError,match="another day"):
+        p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    p.stop()
+
+
+@pytest.mark.parametrize("start,end", [("",""),("20250711",""),("","20250711"),
+    ("20250710","20250711"),("20260230","20260230"),("20261017","20261017")])
+def test_factor_scope_rejected_before_any_query(start,end):
+    p, t, c = make(); p.start(object())
+    with pytest.raises(PipeControlError):
+        p.xtdata.get_divid_factors("600036.SH",start,end)
+    with pytest.raises(PipeControlError):
+        p.trader.client.call("get_divid_factors",dict(stock_code="600036.SH",start_time=start,end_time=end))
+    assert all(r["method"]=="get_deployment_info" for r in t.calls)
+    p.stop()
+
+
+def test_factor_response_does_not_silently_accept_another_date():
+    import pandas as pd
+    p, t, c = make(); p.start(object())
+    p.xtdata._data.get_divid_factors = lambda *args: pd.DataFrame([{"interest":2.}],index=["20250710"])
+    with pytest.raises(PipeControlError,match="another date"):
+        p.xtdata.get_divid_factors("600036.SH","20250711","20250711")
+    p.stop()
+
+
 def test_financial_transport_error_is_single_attempt_and_disarms():
     p, t, c = make(); p.start(object()); p.arm_writes()
     t.error = TimeoutError("uncertain response")
@@ -362,7 +423,10 @@ class T:
   if m=='get_deployment_info':d=dict(bridge_family='qmt-gate-core-pipe-v1',core_protocol=1,native_sdk_enabled=False,business_in_qmt=False,version='0.3.65',source_commit=SOURCE_COMMIT,execution_authorization=dict(account_id=r['account_id'],auth_scheme='hmac-sha256-v1',auth_enabled=True,max_ttl=120,session_id='offline-session-123456789'))
   elif m=='get_asset':d={'cash':1000,'total_asset':2500,'frozen_cash':0,'market_value':1500}
   elif m=='get_instrument':d={'InstrumentName':'example'}
-  elif m=='get_market_data_ex':d={'600875.SH':{'__bigqmt_type__':'DataFrame','records':[{'stime':'20261015150000','open':21,'high':23,'low':20,'close':22,'volume':1000,'amount':22000}]}}
+  elif m=='get_market_data_ex':d={'600875.SH':{'__bigqmt_type__':'DataFrame','records':[{'stime':'20261016141500' if r['params'].get('period')=='1m' else '20261015150000','open':21,'high':23,'low':20,'close':22,'volume':1000,'amount':22000}]}}
+  elif m=='get_divid_factors':
+   assert r['params']['start_time']==r['params']['end_time']=='20250711'
+   d={'1752163200000':[2.,0,0,0,0,0,1.043252]}
   else:raise AssertionError(m)
   return json.dumps(dict(schema_version=1,request_id=r['request_id'],account_id=r['account_id'],method=m,ok=True,data=d)).encode()
  def _drop_client_handle(self):pass
@@ -387,9 +451,21 @@ assert p.trader.query_stock_asset(p.account).cash==1000
 assert p.xtdata.get_instrument_detail('600875.SH')['InstrumentName']=='example'
 data=p.xtdata.get_market_data_ex(stock_list=['600875.SH'],field_list=['open','high','low','close','volume','amount'],count=1,subscribe=False)
 frame=data['600875.SH'];assert len(frame)==1 and float(frame.iloc[0]['close'])==22
+minute=p.xtdata.get_market_data_ex(stock_list=['600875.SH'],period='1m',count=1,fill_data=False,subscribe=False)
+assert str(minute['600875.SH'].index[0]).startswith('20261016')
+factors=p.xtdata.get_divid_factors('600036.SH','20250711','20250711')
+assert len(factors)==1 and float(factors.iloc[0]['interest'])==2.
+# Prove the fixed server's single-day branch invokes ContextInfo directly;
+# its range expansion/download routes are forbidden test doubles.
+from bigqmt_signal_trader.adapters.market_bigqmt import BigQmtMarketDataProvider
+market=object.__new__(BigQmtMarketDataProvider);native=[]
+market._call_context=lambda name,*args:(native.append((name,args)) or {'day':[2,0,0,0,0,0,1]})
+market._expand_divid_factors=forbidden;market._download_daily_window=forbidden
+assert market.get_divid_factors('600036.SH','20250711','20250711')
+assert native==[('get_divid_factors',('600036.SH','20250711'))]
 c.cb('exec:order',dict(event_type='order',account_id='12345678',order_sys_id='sample',stock_code='600875.SH',volume=100,traded_volume=0,status=50,price=22,action='BUY',order_remark='original'))
 assert len(callback.orders)==1 and callback.orders[0].order_volume==100
-assert t.calls==['get_deployment_info','get_asset','get_instrument','get_market_data_ex']
+assert t.calls==['get_deployment_info','get_asset','get_instrument','get_market_data_ex','get_market_data_ex','get_divid_factors']
 p.stop()
 # Optional saved real native SELL sample; no identity/side/date is invented or
 # replaced. It remains offline replay, not another live acceptance case.

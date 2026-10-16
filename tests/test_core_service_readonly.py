@@ -172,9 +172,7 @@ def test_daily_query_and_supported_metadata_use_same_provider(make_service):
     lambda s: s.get_trading_calendar("SH", "20261015", "20261015"),
     lambda s: s.get_divid_factors("600875.SH"),
     lambda s: s.get_sector_list(),
-    lambda s: s.get_market_data("600875.SH", period="1m"),
     lambda s: s.get_market_data("600875.SH", download=True),
-    lambda s: s.get_market_data_ex(stock_list=["600875.SH"], period="1m"),
     lambda s: s.get_market_data_ex(stock_list=["600875.SH"], download=True),
 ])
 def test_unsupported_never_falls_back_or_swallows_download_error(make_service, call):
@@ -183,6 +181,47 @@ def test_unsupported_never_falls_back_or_swallows_download_error(make_service, c
     with pytest.raises(NotImplementedError):
         call(s)
     assert not made[0].xtdata.calls
+    s.stop()
+
+
+def test_current_minute_avoids_legacy_history_download_start_and_extra_count(make_service):
+    s, made = make_service; s.start()
+    s.get_market_data("600875.SH", period="1m", count=10)
+    s.get_market_data_ex(stock_list=["600875.SH"], period="1m", count=3,
+                         start_time=qmt_handler._today()+"093000")
+    first, second = made[0].xtdata.calls
+    assert first["start_time"] == "" and first["count"] == 10 and first["fill_data"] is False
+    assert second["start_time"] == qmt_handler._today()+"093000" and second["count"] == 3
+    assert second["fill_data"] is False
+    s.stop()
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"count": 11}, {"count": 0}, {"count": -1}, {"count": True},
+    {"count": 3, "start_time": "20261015"},
+    {"count": 3, "end_time": "20261015235959"},
+    {"count": 3, "start_time": False}, {"count": 3, "end_time": 0},
+])
+def test_current_minute_wrong_day_or_unbounded_is_rejected_before_data(make_service, kwargs):
+    s, made = make_service; s.start()
+    with pytest.raises(RuntimeError):
+        s.get_market_data_ex(stock_list=["600875.SH"], period="1m", **kwargs)
+    assert not made[0].xtdata.calls
+    s.stop()
+
+
+def test_service_single_day_factors_passes_exact_scope_and_requires_date(make_service):
+    s, made = make_service; s.start()
+    calls = []
+    def factors(code, start, end):
+        calls.append((code, start, end))
+        return pd.DataFrame([[2.,0,0,0,0,0,1.043252]], columns=["interest","stockBonus","stockGift","allotNum","allotPrice","gugai","dr"], index=pd.to_datetime(["2025-07-11"]))
+    made[0].xtdata.get_divid_factors = factors
+    with pytest.raises(ValueError, match="explicit single date"):
+        s.get_divid_factors("600036.SH")
+    data = s.get_divid_factors("600036.SH", date="20250711")
+    assert calls == [("600036.SH","20250711","20250711")]
+    assert data["count"] == 1 and data["index"] == ["20250711"] and data["rows"][0][0] == 2.
     s.stop()
 
 
