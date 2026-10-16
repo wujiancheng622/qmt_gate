@@ -1522,9 +1522,8 @@ class QMTService(XtQuantTraderCallback):
 
         xtdata = self._market_data_source("get_divid_factors")
         if self._uses_core_readonly():
-            if date is None:
-                raise ValueError("core factor reads require an explicit single date")
-            raw = xtdata.get_divid_factors(stock_code, date, date)
+            # One day, or the full native list when no date is given.
+            raw = xtdata.get_divid_factors(stock_code, date or "", date or "")
         elif date is not None:
             raw = xtdata.get_divid_factors(stock_code, date, date)
         else:

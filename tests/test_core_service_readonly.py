@@ -217,17 +217,16 @@ def test_core_invalid_resource_or_date_is_rejected_before_data(make_service, kwa
     s.stop()
 
 
-def test_service_single_day_factors_passes_exact_scope_and_requires_date(make_service):
+def test_service_factors_single_day_or_full_list(make_service):
     s, made = make_service; s.start()
     calls = []
     def factors(code, start, end):
         calls.append((code, start, end))
         return pd.DataFrame([[2.,0,0,0,0,0,1.043252]], columns=["interest","stockBonus","stockGift","allotNum","allotPrice","gugai","dr"], index=pd.to_datetime(["2025-07-11"]))
     made[0].xtdata.get_divid_factors = factors
-    with pytest.raises(ValueError, match="explicit single date"):
-        s.get_divid_factors("600036.SH")
+    s.get_divid_factors("600036.SH")
     data = s.get_divid_factors("600036.SH", date="20250711")
-    assert calls == [("600036.SH","20250711","20250711")]
+    assert calls == [("600036.SH","",""), ("600036.SH","20250711","20250711")]
     assert data["count"] == 1 and data["index"] == ["20250711"] and data["rows"][0][0] == 2.
     s.stop()
 

@@ -27,7 +27,14 @@ def _day():
 
 
 def _single_factor_day(params, today):
+    """One explicit day, or no dates at all (the full native list).
+
+    Both answer straight from QMT. A start/end range is refused: the core
+    expands ranges by scanning bars and may download history while doing so.
+    """
     start, end = params.get("start_time"), params.get("end_time")
+    if start in (None, "") and end in (None, ""):
+        return
     if (type(start) is not str or len(start) != 8 or not start.isascii()
             or not start.isdigit() or start != end or start > today):
         raise PipeControlError("factor reads require one explicit identical YYYYMMDD date")
@@ -136,8 +143,8 @@ class _CoreMarketData:
         _single_factor_day(dict(start_time=start_time, end_time=end_time), self._provider._day_clock())
         result = self._data.get_divid_factors(stock_code, start_time, end_time)
         if not hasattr(result, "index"):
-            raise PipeControlError("single-date factor response has an invalid shape")
-        for value in result.index:
+            raise PipeControlError("factor response has an invalid shape")
+        for value in (result.index if start_time else ()):
             observed = value.strftime("%Y%m%d") if hasattr(value, "strftime") else str(value)
             if observed != start_time:
                 raise PipeControlError("factor response contains another date")

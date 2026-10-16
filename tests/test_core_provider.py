@@ -366,7 +366,20 @@ def test_current_minute_bad_numeric_timestamp_still_rejected(value):
     p.stop()
 
 
-@pytest.mark.parametrize("start,end", [("",""),("20250711",""),("","20250711"),
+def test_factor_full_list_without_dates_is_passed_through():
+    import pandas as pd
+    p, t, c = make(); p.start(object())
+    seen = []
+    def factors(*args):
+        seen.append(args)
+        return pd.DataFrame([{"interest": 2.}, {"interest": 1.}], index=["20230711", "20250711"])
+    p.xtdata._data.get_divid_factors = factors
+    assert len(p.xtdata.get_divid_factors("600036.SH")) == 2
+    assert seen == [("600036.SH", "", "")]
+    p.stop()
+
+
+@pytest.mark.parametrize("start,end", [("20250711",""),("","20250711"),
     ("20250710","20250711"),("20260230","20260230"),("20261017","20261017")])
 def test_factor_scope_rejected_before_any_query(start,end):
     p, t, c = make(); p.start(object())
