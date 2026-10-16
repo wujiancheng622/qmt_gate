@@ -338,6 +338,29 @@ def test_current_minute_rejects_cross_day_saved_response():
     p.stop()
 
 
+def test_current_minute_numpy_integer_timestamp_remains_native_date():
+    import pandas as pd
+    import numpy as np
+    p, t, c = make(); p.start(object())
+    frame = pd.DataFrame({"time":np.array([1792134000000],dtype=np.int64),
+                          "volume":np.array([100],dtype=np.int64)})
+    assert isinstance(next(frame.iterrows())[1]["time"],np.int64)
+    p.xtdata._data.get_market_data_ex=lambda **kw:{"600875.SH":frame}
+    result=p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    assert result["600875.SH"]["time"].iloc[0]==1792134000000
+    p.stop()
+
+
+@pytest.mark.parametrize("value", [True,False,float('nan'),float('inf'),float('-inf'),0,-1])
+def test_current_minute_bad_numeric_timestamp_still_rejected(value):
+    import pandas as pd
+    p, t, c = make(); p.start(object())
+    p.xtdata._data.get_market_data_ex=lambda **kw:{"600875.SH":pd.DataFrame({"time":[value],"volume":[100]})}
+    with pytest.raises(PipeControlError):
+        p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    p.stop()
+
+
 @pytest.mark.parametrize("start,end", [("",""),("20250711",""),("","20250711"),
     ("20250710","20250711"),("20260230","20260230"),("20261017","20261017")])
 def test_factor_scope_rejected_before_any_query(start,end):

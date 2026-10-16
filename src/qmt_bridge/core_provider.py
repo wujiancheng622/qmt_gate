@@ -8,6 +8,8 @@ closed; construct a new provider only after reconciling outstanding intents.
 from __future__ import annotations
 
 from datetime import datetime
+import math
+from numbers import Real
 import threading
 from zoneinfo import ZoneInfo
 
@@ -160,7 +162,8 @@ class _DailyData:
                         observed = index.strftime("%Y%m%d")
                     elif type(value) is str and len(value) in (8, 14) and value.isdigit():
                         observed = value[:8]
-                    elif isinstance(value, (int, float)) and value >= 10**9:
+                    elif (isinstance(value, Real) and not isinstance(value, bool)
+                          and math.isfinite(value) and value >= 10**9):
                         seconds = value / 1000 if value >= 10**12 else value
                         observed = datetime.fromtimestamp(seconds, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
                     else:
