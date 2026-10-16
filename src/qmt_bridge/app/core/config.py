@@ -101,6 +101,40 @@ class Settings:
                 sys.path.insert(0, str(xtquant_dir))
                 logging.info(f"Added XTQUANT_PATH to sys.path: {xtquant_dir}")
 
+        # ============ 后端选择 ============
+        # legacy: 旧 0.3.53 Redis 桥（默认，行为不变）。
+        # core_readonly: 固定 .65 单文件核心经 pipe 只读接入；金融方法永关。
+        # core: 同一核心，带控制密钥；只允许经共享账户协调器报撤（须 enforced）。
+        # 必须在导入 bigqmt_signal_trader 之前定下来：同一进程里已缓存的 .53
+        # 模块不能半热切成 .65，所以这里把审过的 SDK 目录放到 sys.path 最前。
+        self.QMT_BACKEND = os.getenv("QMT_BACKEND", "legacy").strip().lower()
+        if self.QMT_BACKEND not in ("legacy", "core_readonly", "core"):
+            raise ValueError("QMT_BACKEND must be legacy/core_readonly/core")
+        self.QMT_CORE_SDK_PATH = os.getenv("QMT_CORE_SDK_PATH", "").strip()
+        self.QMT_CORE_PIPE_NAME = os.getenv("QMT_CORE_PIPE_NAME", "").strip()
+        self.QMT_CORE_KEY_FILE = os.getenv("QMT_CORE_KEY_FILE", "").strip()
+        if self.QMT_BACKEND == "core":
+            if not self.QMT_CORE_KEY_FILE or not Path(self.QMT_CORE_KEY_FILE).is_file():
+                raise ValueError("core backend requires an existing QMT_CORE_KEY_FILE")
+            if os.getenv("SHARED_ACCOUNT_MODE", "off").strip().lower() != "enforced":
+                raise ValueError("core backend writes only through SHARED_ACCOUNT_MODE=enforced")
+        if self.QMT_BACKEND in ("core_readonly", "core"):
+            sdk_dir = Path(self.QMT_CORE_SDK_PATH) if self.QMT_CORE_SDK_PATH else None
+            if sdk_dir is None or not (sdk_dir / "bigqmt_signal_trader" / "__init__.py").is_file():
+                raise ValueError("core_readonly requires QMT_CORE_SDK_PATH containing bigqmt_signal_trader")
+            if not self.QMT_CORE_PIPE_NAME:
+                raise ValueError("core_readonly requires an explicit QMT_CORE_PIPE_NAME")
+            # The SDK auto-loads a client config at import; never fall back to
+            # the repo-root legacy Redis config for the pipe core.
+            if not os.getenv("BIGQMT_CLIENT_CONFIG_MODULE", "").strip():
+                raise ValueError("core_readonly requires an explicit BIGQMT_CLIENT_CONFIG_MODULE")
+            if "bigqmt_signal_trader" in sys.modules:
+                raise RuntimeError("bridge SDK already imported; select QMT_BACKEND before import")
+            os.environ.update(BIGQMT_RPC_TRANSPORT="pipe", BIGQMT_REDIS_ENABLED="false",
+                              BIGQMT_FORMULA_ENABLED="false", BIGQMT_LOCAL_CACHE_ENABLED="false",
+                              BIGQMT_FULL_TICK_CACHE_ENABLED="false")
+            sys.path.insert(0, str(sdk_dir.resolve()))
+
         # MINI_QMT_PATH 通常指向 mini QMT 的用户数据目录。
         # 这里给了一个常见默认值，方便在标准部署环境中直接启动。
         self.MINI_QMT_PATH = os.getenv("MINI_QMT_PATH", r"C:/国金证券QMT交易端/userdata_mini")
@@ -206,6 +240,7 @@ class Settings:
         logging.info("QMT Bridge Configuration:")
         logging.info("  Account: %s", masked_account)
         logging.info("  Trading Enabled: %s", self.TRADING_ENABLED)
+        logging.info("  Backend: %s", self.QMT_BACKEND)
         logging.info("  Host: %s:%s", self.HOST, self.PORT)
         if self.XTQUANT_PATH:
             logging.info("  Xtquant Path: %s", self.XTQUANT_PATH)

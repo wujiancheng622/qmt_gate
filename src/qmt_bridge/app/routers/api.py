@@ -125,6 +125,10 @@ async def _call_api(fn, *args, **kwargs):
         # This compatibility error also derives from RuntimeError. Classify
         # caller input before the generic transport/server-failure handler.
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except NotImplementedError as e:
+        # Also a RuntimeError subclass: a capability the selected backend does
+        # not provide, not a server fault. Tell the caller so explicitly.
+        raise HTTPException(status_code=501, detail=str(e)) from e
     except RuntimeError as e:
         msg = str(e)
         if "redis rpc timeout" in msg.lower():

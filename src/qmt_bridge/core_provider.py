@@ -7,8 +7,9 @@ closed; construct a new provider only after reconciling outstanding intents.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import threading
+import uuid
 from zoneinfo import ZoneInfo
 
 from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_read,
@@ -65,9 +66,11 @@ class _CoreClient(CoreRpcClient):
             method = "get_instrument"
             p = {"stock_code": p.pop("code"), **p}
         elif method == "get_full_tick":
-            # Keep the provider deliberately narrow until this SDK path is
-            # explicitly integrated; no implicit market-wide fallback.
-            raise PipeControlError("tick SDK route is outside this provider slice")
+            # The core names this RPC get_ticks; explicit codes only, no
+            # whole-market tokens or type filters.
+            if set(p) != {"codes"}:
+                raise PipeControlError("tick reads take explicit codes only")
+            method = "get_ticks"
         financial = method in ("order_stock", "submit_order", "cancel_order_stock_sysid", "cancel_order")
         if self._readonly and (financial or method not in READ_METHODS):
             raise PipeControlError("read-only SDK client")
@@ -142,6 +145,14 @@ class _CoreMarketData:
 
     def get_instrument_detail(self, stock_code):
         return self._data.get_instrument_detail(stock_code)
+
+    def get_trading_calendar(self, market, start_time="", end_time=""):
+        # The coordinator confirms today is a session before any order.
+        return self._data.get_trading_calendar(market, start_time, end_time)
+
+    def get_full_tick(self, code_list):
+        # No market-wide fallback: missing codes stay missing.
+        return self._data.get_full_tick(list(code_list), market_fallback=False)
 
     def get_trading_dates(self, market, start_time, end_time, count=-1):
         return self._data.get_trading_dates(market, start_time, end_time, count)
@@ -336,6 +347,37 @@ class CoreProvider:
         # call the dispatcher once so normalization is identical and errors
         # are not silently swallowed by that upstream wrapper.
         self.trader._dispatch_event(raw)
+
+    def prepare_history(self, stock_code, period, start_time, end_time):
+        """Download history into the terminal cache; only on explicit request.
+
+        One signed call per native window (1d: 3660 days, 1m: 7 days), no
+        retry. Non-financial, so it needs the key but not armed writes.
+        """
+        span = {"1d": 3660, "1m": 7}.get(period)
+        if span is None:
+            raise NotImplementedError("the core prepares only 1d/1m history")
+        if self.read_only or not self._has_key:
+            raise NotImplementedError("history preparation needs the keyed core backend")
+        first = datetime.strptime(start_time, "%Y%m%d").date()
+        last = datetime.strptime(end_time, "%Y%m%d").date()
+        if first > last or end_time > self._day_clock():
+            raise ValueError("preparation dates must be ordered and not in the future")
+        with self._lock:
+            self._assert_open()
+            if not self._started:
+                raise PipeControlError("provider has not started and verified deployment")
+            # Downloads outlast the 4s query timeout; use a dedicated signer.
+            control = PipeControl(single_call_sender(self._transport), self._control._secret,
+                                  self.account_id, timeout_seconds=60)
+            control.fetch_deployment()
+            while first <= last:
+                stop = min(last, first + timedelta(days=span))
+                control.call("prepare_history", {
+                    "stock_code": stock_code, "period": period,
+                    "start_time": first.strftime("%Y%m%d"), "end_time": stop.strftime("%Y%m%d"),
+                }, request_id="prepare:" + uuid.uuid4().hex)
+                first = stop + timedelta(days=1)
 
     def arm_writes(self):
         """Root controller only, after its own pending-intent reconciliation."""

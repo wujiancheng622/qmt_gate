@@ -34,6 +34,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Set
 
+# Settings must load first: it selects the bridge SDK directory on sys.path.
+from ..core.config import settings
 from bigqmt_signal_trader import xtquant_compat as _bridge
 from bigqmt_signal_trader.xtquant_compat import (
     StockAccount,
@@ -41,7 +43,6 @@ from bigqmt_signal_trader.xtquant_compat import (
     XtQuantTraderCallback,
 )
 
-from ..core.config import settings
 from ...bar_queries import BAR_PERIODS
 from ..schemas.models import OrderRequest
 from .event_hub import EventHub
@@ -661,6 +662,19 @@ class QMTService(XtQuantTraderCallback):
         keyless CoreProvider for the supplied account/day on every invocation.
         No service is started here. HTTP/runtime configuration is unchanged.
         """
+        return cls._for_core(provider_factory, account_id, writable=False)
+
+    @classmethod
+    def for_core_writable(cls, *, provider_factory, account_id):
+        """Core service whose keyed provider is armed after each verified start.
+
+        Orders still go only through SharedOrderCoordinator; the HTTP layer
+        requires the enforced shared-account boundary for this backend.
+        """
+        return cls._for_core(provider_factory, account_id, writable=True)
+
+    @classmethod
+    def _for_core(cls, provider_factory, account_id, *, writable):
         if (not callable(provider_factory) or type(account_id) is not str
                 or not account_id.isascii() or not account_id.isdigit()):
             raise ValueError("explicit core factory and account identity required")
@@ -668,20 +682,43 @@ class QMTService(XtQuantTraderCallback):
         service.initialized = False
         service._core_provider_factory = provider_factory
         service._core_account_id = account_id
+        service._core_writable = writable
         service.__init__()
         return service
 
     def _uses_core_readonly(self):
+        # Historical name: true for every core-provider service, writable or not.
         return getattr(self, "_core_provider_factory", None) is not None
 
     def _new_core_provider(self):
         provider = self._core_provider_factory(account_id=self.account_id, trade_day=_today())
+        keyed = bool(getattr(self, "_core_writable", False))
         if (provider.account_id != self.account_id or provider.trade_day != _today()
-                or getattr(provider, "_has_key", None) is not False
+                or getattr(provider, "_has_key", None) is not keyed
+                or getattr(provider, "read_only", None) is keyed
                 or getattr(provider, "_armed", None) is not False):
             provider.stop()
-            raise RuntimeError("core service requires a keyless matching account/day provider")
+            raise RuntimeError("core service requires a keyless matching account/day provider"
+                               if not keyed else
+                               "core service requires a keyed matching account/day provider")
         return provider
+
+    def _arm_core_writes(self, provider):
+        """Arm a writable provider once its own event pipe is live.
+
+        Failure leaves writes closed (write_ready False); reads keep working.
+        Pending intents need no special step here: the coordinator never
+        resends a recorded request and keeps unresolved reservations.
+        """
+        if not getattr(self, "_core_writable", False) or not settings.TRADING_ENABLED:
+            return
+        deadline = time.monotonic() + 3
+        while not provider.events_ready() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        try:
+            provider.arm_writes()
+        except Exception as exc:
+            logger.error("Core writes stay closed: %s", exc)
 
     def _market_data_source(self, method):
         if not self._uses_core_readonly():
@@ -695,10 +732,19 @@ class QMTService(XtQuantTraderCallback):
 
     def _core_bar_query(self, period, count, start_time, end_time, download,
                         stock_list, dividend_type, fill_data, subscribe):
+        """Validate a core read; on explicit download=True, prepare history first.
+
+        Returns False (legacy path), True (core read) or "prepared" when the
+        caller only asked for preparation (count == 0, /data/download).
+        """
         if not self._uses_core_readonly():
             return False
         if download:
-            raise NotImplementedError("data preparation is a separate capability of this read-only adapter")
+            if not getattr(self, "_core_writable", False):
+                raise NotImplementedError("data preparation is a separate capability of this read-only adapter")
+            self._core_prepare(period, count, start_time, end_time, stock_list)
+            if count == 0:
+                return "prepared"
         from ...bar_queries import BarReadLimits, validate_bar_read
         params = dict(period=period, count=count, start_time=start_time,
                       end_time=end_time, stock_list=stock_list,
@@ -711,6 +757,31 @@ class QMTService(XtQuantTraderCallback):
             validate_bar_read(params, getattr(self._core_provider, "query_limits", BarReadLimits()))
         return True
 
+    def _core_prepare(self, period, count, start_time, end_time, stock_list):
+        """Explicit date window for the core's single-security preparation."""
+        if not self.connected:
+            raise RuntimeError("QMT not connected")
+        end = str(end_time or "")[:8] or _today()
+        if start_time:
+            start = str(start_time)[:8]
+        elif period == "1m":
+            start = end
+        else:
+            # count bars back; -1 (all) means the core's ten-year window.
+            days = 3660 if count is None or count < 0 else int(count) * 7 // 5 + 15
+            start = (datetime.strptime(end, "%Y%m%d") - timedelta(days=days)).strftime("%Y%m%d")
+        failures = []
+        for code in stock_list:
+            try:
+                self._core_provider.prepare_history(code, period, start, end)
+            except NotImplementedError:
+                raise
+            except Exception as exc:
+                logger.warning("prepare failed for %s (%s): %s", code, period, exc)
+                failures.append(exc)
+        if failures and len(failures) == len(stock_list):
+            raise failures[-1]
+
     def _start_core_readonly(self):
         try:
             self._core_provider.start(self)
@@ -718,6 +789,8 @@ class QMTService(XtQuantTraderCallback):
             if not self.connected:
                 raise RuntimeError("core read-only provider did not answer verified ping")
             self._refresh_deployment_info()
+            self._arm_core_writes(self._core_provider)
+            self._update_write_ready()
         except Exception:
             self.connected = False
             self._update_write_ready()
@@ -739,6 +812,7 @@ class QMTService(XtQuantTraderCallback):
                 if self._reconnect_stop.is_set():
                     return
                 self._refresh_deployment_info(candidate.trader)
+                self._arm_core_writes(candidate)
                 # The candidate has already validated actual core identity.
                 # Do not leave an old subscriber alongside the replacement.
                 with self._core_lifecycle_lock:
@@ -885,10 +959,21 @@ class QMTService(XtQuantTraderCallback):
         return info
 
     def _update_write_ready(self) -> bool:
-        if self._uses_core_readonly():
+        if self._uses_core_readonly() and not getattr(self, "_core_writable", False):
             self.write_ready = False
             self.write_block_reason = "explicit core read-only service; financial methods disabled"
             return False
+        if self._uses_core_readonly():
+            provider = self._core_provider
+            reasons = [reason for failed, reason in (
+                (not getattr(self, "connected", False), "bridge not connected"),
+                (not getattr(self, "bridge_version_match", False), "core identity mismatch"),
+                (not settings.TRADING_ENABLED, "TRADING_ENABLED=False"),
+                (not provider._armed or provider._latched, "core writes not armed"),
+            ) if failed]
+            self.write_ready = not reasons
+            self.write_block_reason = "; ".join(reasons)
+            return self.write_ready
         reasons = []
         if not getattr(self, "connected", False):
             reasons.append("bridge not connected")
@@ -906,8 +991,10 @@ class QMTService(XtQuantTraderCallback):
     def _assert_write_ready(self) -> None:
         """Fail closed for every order/cancel operation."""
 
-        if self._uses_core_readonly():
+        if self._uses_core_readonly() and not getattr(self, "_core_writable", False):
             raise RuntimeError("core read-only service does not permit financial methods")
+        if self._uses_core_readonly():
+            self._update_write_ready()  # provider may have disarmed since the last heartbeat
         if getattr(self, "write_ready", False):
             return
         raise RuntimeError(
@@ -1026,6 +1113,8 @@ class QMTService(XtQuantTraderCallback):
             alive = self.ping()
             if alive:
                 self.connected = True
+                if self._uses_core_readonly():
+                    self._update_write_ready()
                 self._poll_asset()
                 continue
             if self.connected:
@@ -1179,6 +1268,11 @@ class QMTService(XtQuantTraderCallback):
         xtdata = self._market_data_source("get_market_data_ex")
         core_query = self._core_bar_query(period, count, start_time, end_time, download,
                                           [stock_code], dividend_type, fill_data, subscribe)
+        if core_query == "prepared":
+            return {"stock_code": stock_code, "bars": [], "dividend_type": dividend_type,
+                    "fill_data": fill_data}
+        if core_query:
+            download = False  # already prepared by the core
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
@@ -1495,6 +1589,10 @@ class QMTService(XtQuantTraderCallback):
         xtdata = self._market_data_source("get_market_data_ex")
         core_query = self._core_bar_query(period, count, start_time, end_time, download,
                                           stock_list, dividend_type, fill_data, subscribe)
+        if core_query == "prepared":
+            return {}
+        if core_query:
+            download = False  # already prepared by the core
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
@@ -1925,5 +2023,35 @@ class QMTService(XtQuantTraderCallback):
             return False
 
 
+def _build_service():
+    """Construct the process-wide service for the configured backend.
+
+    core_readonly never falls back to the legacy trader: a wrong SDK version
+    or a missing pipe fails here or stays disconnected, but stays read-only.
+    """
+    if settings.QMT_BACKEND not in ("core_readonly", "core"):
+        return QMTService()
+    import bigqmt_signal_trader as package
+    from ...core_provider import SDK_VERSION, create_core_provider
+
+    sdk_root = Path(settings.QMT_CORE_SDK_PATH).resolve()
+    if (package.__version__ != SDK_VERSION
+            or sdk_root not in Path(package.__file__).resolve().parents):
+        raise RuntimeError("core backend loaded a bridge SDK other than the configured .65 directory")
+    pipe_name = settings.QMT_CORE_PIPE_NAME
+    writable = settings.QMT_BACKEND == "core"
+    secret = (Path(settings.QMT_CORE_KEY_FILE).read_text(encoding="ascii").strip()
+              if writable else None)
+    if writable and not secret:
+        raise RuntimeError("core backend key file is empty")
+
+    def factory(*, account_id, trade_day):
+        return create_core_provider(account_id=account_id, trade_day=trade_day,
+                                    pipe_name=pipe_name, secret=secret, read_only=not writable)
+
+    build = QMTService.for_core_writable if writable else QMTService.for_core_readonly
+    return build(provider_factory=factory, account_id=str(settings.ACCOUNT_ID))
+
+
 # 全局单例实例，供整个 FastAPI 服务共享。
-qmt_service = QMTService()
+qmt_service = _build_service()

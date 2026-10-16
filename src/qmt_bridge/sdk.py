@@ -141,8 +141,9 @@ class QMTClient:
                             payload = text
 
                         # 只对服务端 5xx 进行自动重试。
-                        # 4xx 通常意味着参数或业务错误，重试没有意义。
-                        if resp.status >= 500:
+                        # 4xx 通常意味着参数或业务错误，重试没有意义；
+                        # 501 是后端不具备该能力，同样不重试。
+                        if resp.status >= 500 and resp.status != 501:
                             raise _ServerRetryableError(resp.status, payload)
 
                         return resp.status, payload

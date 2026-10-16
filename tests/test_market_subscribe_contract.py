@@ -26,6 +26,22 @@ def test_invalid_bar_query_is_HTTP422_without_reaching_native_data(monkeypatch):
     assert "query budget" in response.json()["detail"]
 
 
+def test_unsupported_backend_capability_is_HTTP501(monkeypatch):
+    def tick(stock_code):
+        raise NotImplementedError("core read-only provider does not support get_full_tick")
+    def bars(*args, **kwargs):
+        raise NotImplementedError("data preparation is a separate capability of this read-only adapter")
+    monkeypatch.setattr(api, "qmt_service", SimpleNamespace(get_tick_data=tick, get_market_data=bars))
+    app = FastAPI(); app.include_router(api.router)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://offline") as http:
+            return (await http.get("/tick", params={"stock_code": "opaque"}),
+                    await http.get("/market_data", params={"stock_code": "opaque", "download": True}))
+    for response, text in zip(asyncio.run(run()), ("get_full_tick", "data preparation")):
+        assert response.status_code == 501
+        assert text in response.json()["detail"]
+
+
 @pytest.mark.parametrize("subscribe", [None, False, True])
 @pytest.mark.parametrize("batch", [False, True])
 def test_sdk_omits_none_and_preserves_explicit_subscription_without_mutation(subscribe, batch):

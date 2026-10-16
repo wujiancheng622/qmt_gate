@@ -517,3 +517,35 @@ print('ACTUAL_PROVIDER_OK')
                          capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-5000:]
     assert "ACTUAL_PROVIDER_OK" in run.stdout
+
+
+def test_prepare_history_splits_native_windows_and_signs_each_once():
+    p, t, c = make(day_clock=lambda: "20261016")
+    p.start(object())
+    p.prepare_history("600036.SH", "1d", "20111016", "20261015")
+    p.prepare_history("510300.SH", "1m", "20261001", "20261012")
+    prep = [r["params"] for r in t.calls if r["method"] == "prepare_history"]
+    windows = [(x["stock_code"], x["period"], x["start_time"], x["end_time"]) for x in prep]
+    assert windows == [("600036.SH", "1d", "20111016", "20211023"),
+                       ("600036.SH", "1d", "20211024", "20261015"),
+                       ("510300.SH", "1m", "20261001", "20261008"),
+                       ("510300.SH", "1m", "20261009", "20261012")]
+    assert all("__qmt_gate_auth__" in x for x in prep)
+    assert not p._armed  # preparation never arms financial writes
+    p.stop()
+
+
+@pytest.mark.parametrize("kwargs,args,error", [
+    (dict(secret=None, read_only=True), ("600875.SH", "1d", "20261001", "20261016"), NotImplementedError),
+    ({}, ("600875.SH", "5m", "20261001", "20261016"), NotImplementedError),
+    ({}, ("600875.SH", "1d", "20261016", "20261001"), ValueError),
+    ({}, ("600875.SH", "1d", "20261001", "20261019"), ValueError),
+])
+def test_prepare_history_refusals_send_nothing(kwargs, args, error):
+    p, t, c = make(**kwargs)
+    p.start(object())
+    before = len(t.calls)
+    with pytest.raises(error):
+        p.prepare_history(*args)
+    assert len(t.calls) == before
+    p.stop()

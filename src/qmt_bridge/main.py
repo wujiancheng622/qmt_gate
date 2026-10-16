@@ -107,6 +107,7 @@ async def health():
     last_ping = qmt_service.last_ping_at or 0.0
     return {
         "status": "ok",
+        "backend": settings.QMT_BACKEND,
         "connected": qmt_service.connected,
         "last_ping_at": last_ping or None,
         "stale_seconds": round(time.time() - last_ping, 3) if last_ping else None,
