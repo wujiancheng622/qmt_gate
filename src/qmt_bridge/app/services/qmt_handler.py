@@ -42,6 +42,7 @@ from bigqmt_signal_trader.xtquant_compat import (
 )
 
 from ..core.config import settings
+from ...bar_queries import BAR_PERIODS
 from ..schemas.models import OrderRequest
 from .event_hub import EventHub
 
@@ -323,7 +324,7 @@ _BARS_PER_TRADING_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
 
 # 桥真正认得的周期。实测确认：2d 每两个交易日一根、1w 对齐周末、1mon 对齐月末，
 # 都是真聚合，不是兜底。
-SUPPORTED_PERIODS = frozenset(_BARS_PER_TRADING_DAY) | {"1d", "2d", "1w", "1mon"}
+SUPPORTED_PERIODS = BAR_PERIODS
 
 
 def _validate_period(period: str) -> str:
@@ -692,27 +693,23 @@ class QMTService(XtQuantTraderCallback):
             raise NotImplementedError(f"core read-only provider does not support {method}")
         return data
 
-    def _core_current_minute(self, period, count, start_time, end_time, download, stock_list=None, dividend_type="none"):
+    def _core_bar_query(self, period, count, start_time, end_time, download,
+                        stock_list, dividend_type, fill_data, subscribe):
         if not self._uses_core_readonly():
             return False
-        if getattr(self._core_provider, "research_readonly", False):
-            from ...core_provider import validate_research_read
-            if download:
-                raise NotImplementedError("research reads never download or prepare data")
-            validate_research_read(dict(period=period,count=count,start_time=start_time,
-                end_time=end_time,stock_list=stock_list,dividend_type=dividend_type),_today())
-            # All explicitly scoped research bars bypass legacy start/count/
-            # download transformations, including daily bars.
-            return True
-        if download or period not in ("1d", "1m"):
-            raise NotImplementedError("core read-only supports daily or bounded current 1m reads without download")
-        if period == "1m":
-            from ...core_provider import validate_current_minute_read
-            validate_current_minute_read(dict(period=period, count=count,
-                start_time="" if start_time is None else start_time,
-                end_time="" if end_time is None else end_time), _today())
-            return True
-        return False
+        if download:
+            raise NotImplementedError("data preparation is a separate capability of this read-only adapter")
+        from ...bar_queries import BarReadLimits, validate_bar_read
+        params = dict(period=period, count=count, start_time=start_time,
+                      end_time=end_time, stock_list=stock_list,
+                      dividend_type=dividend_type, fill_data=fill_data,
+                      subscribe=subscribe)
+        validator = getattr(self._core_provider, "validate_bar_request", None)
+        if callable(validator):
+            validator(params)
+        else:
+            validate_bar_read(params, getattr(self._core_provider, "query_limits", BarReadLimits()))
+        return True
 
     def _start_core_readonly(self):
         try:
@@ -1163,7 +1160,7 @@ class QMTService(XtQuantTraderCallback):
             raise RuntimeError(f"QMT position data unavailable: {exc}") from exc
         return result
 
-    def get_market_data(self, stock_code: str, count: int = 10, start_time: str = None, end_time: str = None, download: bool = False, period: str = "1d", dividend_type: str = "front", fill_data: bool = True):
+    def get_market_data(self, stock_code: str, count: int = 10, start_time: str = None, end_time: str = None, download: bool = False, period: str = "1d", dividend_type: str = "front", fill_data: bool = True, subscribe=None):
         """获取单只证券行情，并整理为 JSON 友好的 bars 结构。
 
         走的是 `get_market_data_ex()` 而不是同名的 `get_market_data()`：后者在
@@ -1180,17 +1177,15 @@ class QMTService(XtQuantTraderCallback):
         """
 
         xtdata = self._market_data_source("get_market_data_ex")
-        core_minute = self._core_current_minute(period, count, start_time, end_time, download,
-                                               [stock_code], dividend_type)
-        if core_minute:
-            fill_data = False
+        core_query = self._core_bar_query(period, count, start_time, end_time, download,
+                                          [stock_code], dividend_type, fill_data, subscribe)
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
         end_time = _validate_time_str("end_time", end_time)
 
         # 分钟级别数据需要先下载历史数据
-        if period in ["1m", "5m"] and not download and not core_minute:
+        if period in ["1m", "5m"] and not download and not core_query:
             logger.info("%s data needs history; auto-enabling download for %s", period, stock_code)
             download = True
 
@@ -1221,12 +1216,13 @@ class QMTService(XtQuantTraderCallback):
             stock_list=[stock_code],
             period=period,
             # 分钟线光给 count 只取得到今天，见 _query_start_for
-            start_time=(start_time or "") if core_minute else _query_start_for(period, count, start_time or ""),
+            start_time=(start_time or "") if core_query else _query_start_for(period, count, start_time or ""),
             end_time=end_time if end_time else "",
             # 多要一根盖过分钟线切换的空窗，见 _fetch_count_for
-            count=count if core_minute else _fetch_count_for(count),
+            count=count if core_query else _fetch_count_for(count),
             dividend_type=dividend_type,
             fill_data=fill_data,
+            **({"subscribe": subscribe} if subscribe is not None else {}),
         )
 
         if data is None:
@@ -1472,7 +1468,7 @@ class QMTService(XtQuantTraderCallback):
             "count": len(rows),
         }
 
-    def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True, download: bool = False):
+    def get_market_data_ex(self, field_list: List[str] = None, stock_list: List[str] = None, period: str = "1d", start_time: str = "", end_time: str = "", count: int = -1, dividend_type: str = "front", fill_data: bool = True, download: bool = False, subscribe=None):
         """获取批量行情，并转换成按股票分组的 JSON 结构。
 
         返回结构示意：
@@ -1497,10 +1493,8 @@ class QMTService(XtQuantTraderCallback):
         """
 
         xtdata = self._market_data_source("get_market_data_ex")
-        core_minute = self._core_current_minute(period, count, start_time, end_time, download,
-                                               stock_list, dividend_type)
-        if core_minute:
-            fill_data = False
+        core_query = self._core_bar_query(period, count, start_time, end_time, download,
+                                          stock_list, dividend_type, fill_data, subscribe)
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
@@ -1513,7 +1507,7 @@ class QMTService(XtQuantTraderCallback):
             return {}
 
         # 分钟线光给 count 取不到今天以外的数据，替调用方补一个起点。
-        query_start = start_time if core_minute else _query_start_for(period, count, start_time)
+        query_start = start_time if core_query else _query_start_for(period, count, start_time)
 
         # 默认不逐只预下载：大 QMT 的下载要占用策略主线程，一次批量查询里对每只
         # 标的各发一次下载会把主线程按住很久（实测单只 1m 要 5~13 秒）。终端已经
@@ -1542,9 +1536,10 @@ class QMTService(XtQuantTraderCallback):
             start_time=query_start,
             end_time=end_time,
             # 同上，多要一根盖过分钟线切换的空窗
-            count=count if core_minute else _fetch_count_for(count),
+            count=count if core_query else _fetch_count_for(count),
             dividend_type=dividend_type,
             fill_data=fill_data,
+            **({"subscribe": subscribe} if subscribe is not None else {}),
         )
         if data is None:
             raise RuntimeError("QMT batch market data unavailable")

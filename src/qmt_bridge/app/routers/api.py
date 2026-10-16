@@ -323,13 +323,15 @@ async def get_market_data(
     period: str = "1d",
     dividend_type: str = "front",
     fill_data: bool = True,
+    subscribe: Optional[bool] = None,
 ):
     """获取单只证券行情。
 
     这是最常用的行情接口之一，会直接落到 `qmt_service.get_market_data()`。
     """
 
-    return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type, fill_data)
+    options = {} if subscribe is None else {"subscribe": subscribe}
+    return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type, fill_data, **options)
 
 
 @router.get("/tick")
@@ -647,12 +649,15 @@ class BatchMarketDataRequest(BaseModel):
     # 分钟线只有终端下载过的标的才查得到。首次对一批新标的取分钟线时打开它
     # 预热一次（每只 5~13 秒，别在常规轮询里开）。
     download: bool = False
+    # None retains the backend default; explicit True/False must not be lost.
+    subscribe: Optional[bool] = None
 
 
 @router.post("/market_data/batch")
 async def get_market_data_batch(request: BatchMarketDataRequest):
     """批量获取行情，返回更适合 JSON 消费的结构。"""
 
+    options = {} if request.subscribe is None else {"subscribe": request.subscribe}
     return await _call_api(
         qmt_service.get_market_data_ex,
         request.field_list,
@@ -664,6 +669,7 @@ async def get_market_data_batch(request: BatchMarketDataRequest):
         request.dividend_type,
         request.fill_data,
         request.download,
+        **options,
     )
 
 

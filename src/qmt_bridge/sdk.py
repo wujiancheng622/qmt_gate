@@ -353,8 +353,9 @@ class QMTClient:
         dividend_type: str = "front",
         fill_data: bool = True,
         download: bool = False,
+        subscribe: Optional[bool] = None,
     ) -> Dict:
-        """获取历史 K 线数据。"""
+        """获取历史K线；subscribe=None保留后端默认，显式布尔值原样传递。"""
 
         params = {
             "stock_code": code,
@@ -368,6 +369,8 @@ class QMTClient:
             params["start_time"] = start_time
         if end_time:
             params["end_time"] = end_time
+        if subscribe is not None:
+            params["subscribe"] = str(subscribe).lower()
         status, data = await self._request_json_with_retry("GET", "/market_data", params=params)
         if status != 200:
             raise RuntimeError(f"get_kline failed: {data}")
@@ -395,6 +398,7 @@ class QMTClient:
         dividend_type: str = "front",
         fill_data: bool = True,
         download: bool = False,
+        subscribe: Optional[bool] = None,
     ) -> Dict:
         """批量获取行情数据。
 
@@ -424,6 +428,8 @@ class QMTClient:
             "fill_data": fill_data,
             "download": download,
         }
+        if subscribe is not None:
+            payload["subscribe"] = subscribe
         status, data = await self._request_json_with_retry("POST", "/market_data/batch", json=payload)
         if status != 200:
             raise RuntimeError(f"get_market_data_batch failed: {data}")

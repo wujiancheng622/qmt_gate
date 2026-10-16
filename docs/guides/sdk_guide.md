@@ -327,33 +327,32 @@ print(json.dumps(assets.model_dump(), indent=2, ensure_ascii=False))
 # print(json.dumps(assets))
 ```
 
-### 5.6 新管道核心的显式研究读取
+### 5.6 通用行情查询与长历史
 
-研究取数与策略当前分钟轮询采用不同的范围。默认核心适配仍只开放当前日有界分钟；显式设置 `research_readonly=True` 后，支持以下研究读取：
+qmt_gate是公共基础服务。Policy、ETF、研究和回测使用同一行情合同；不按用途划定不同历史能力。当天、10根、半年只是某次调用或验收范围，不是服务的固定业务限制。
 
-| 项目 | 显式研究范围 |
-| --- | --- |
-| 日线 | `1d`，任意历史日期，但单段跨度不超过3660天 |
-| 分钟 | `1m`、`5m`，最近六个日历月，单段跨度不超过7天 |
-| 数量 | `count=-1`读取指定小窗，或`1..5000`；最多4个明确证券 |
-| 复权 | `none`、`front`、`back`、`front_ratio`、`back_ratio` |
-| 缺数据 | 返回真实空结果；不会自动下载、补价、扩大日期或换复权模式 |
+- 日期、周期、复权、`count`及`fill_data`保持调用方语义，不擅自加一根或推算更早起点。
+- `subscribe=None`表示省略、沿用原生默认；`True/False`明确传到底层。批量历史读取建议显式`False`，避免建立原生常驻行情订阅。
+- 当前适配识别已有API的九个周期，以及`none/front/back/front_ratio/back_ratio`五种复权。未知周期明确拒绝，防止底层静默退化成日线。
+- `count=-1`须明确起止；10年、15年等完整区间由外部适配自动拆成原生可接受的小页，再按原生时间标签合并。重叠数据不一致时失败，不静默选择某一版本。
+- 分页不证明数据完整。上市前、停牌、缺缓存和权限问题仍需分别核实；原生空结果、零量额以及等差复权可能出现的负值原样保留，不替换成其他价格。
 
-此模式必须无控制密钥，不能启用报撤单；强制关闭填充、订阅、隐式修复及公式回退。它要求已准备好的原生数据，不能用空结果证明券商不提供该历史，也不能把一次准备返回成功当作数据已齐。更长区间由外部调用方明确分段并核对日期覆盖、重复和缺失。
+`BarReadLimits`配置单次工作量：最大证券数、正count、每小页跨度、计划请求数和整个逻辑请求的累计行数。默认值匹配当前部署core的能力，可以收紧；提高预算不能越过当前桥的真实上限，也不会扩大券商数据权限。`count=-1`的返回数量不受原生正count5000上限约束，而受独立的累计行数预算保护。
 
-下面直接使用qmt_gate服务类。调用前须显式选择已验证的0.65客户端源码；不要为了此示例覆盖旧服务依赖。
+只读是一项权限，不是另一种数据产品。下面使用同一公共服务类；调用前须显式选择已验证的0.65客户端源码，不要覆盖旧服务依赖。
 
 ```python
 import os
 from functools import partial
+from qmt_bridge.bar_queries import BarReadLimits
 from qmt_bridge.core_provider import create_core_provider
 from qmt_bridge.app.services.qmt_handler import QMTService
 
 factory = partial(
     create_core_provider,
     pipe_name=os.environ["QMT_CORE_PIPE_NAME"],
-    secret=None,
-    research_readonly=True,
+    read_only=True,
+    query_limits=BarReadLimits(max_requests=128, max_response_rows=100000),
 )
 service = QMTService.for_core_readonly(
     provider_factory=factory, account_id=os.environ["QMT_ACCOUNT_ID"]
@@ -361,14 +360,17 @@ service = QMTService.for_core_readonly(
 try:
     service.start()
     bars = service.get_market_data(
-        "510300.SH", period="1d", count=-1,
-        start_time="20260115", end_time="20260121",
-        dividend_type="back_ratio", fill_data=False, download=False,
+        "600036.SH", period="1d", count=-1,
+        start_time="20110101", end_time="20251231",
+        dividend_type="back_ratio", fill_data=False,
+        subscribe=False, download=False,
     )
 finally:
     service.stop()
 ```
 
-已有HTTP/SDK的`get_kline`、`get_market_data_batch`字段保持一致，但默认常驻HTTP服务尚未自动切换到此研究实例。隔离实例的SDK／原HTTP路由接线验证不等于默认服务已迁移。
+HTTP/SDK的`get_kline`、`get_market_data_batch`同样支持可选`subscribe`，不改变旧的缺省请求形状。默认常驻HTTP尚未自动切换到上述实例，隔离路由接线验证不等于运行服务已经迁移。短期兼容参数`research_readonly`仅是`read_only`权限别名，不再改变任何查询范围。
 
-R5研究价格实际使用`back_ratio`（等比后复权），成交估值使用`none`。二者不得互换；当前供应商复权快照也不等于历史时点可见的数据版本。支持这种价格读取，不代表R5原抓取器的`download=True`、全历史分红查询和上市资料流程已经迁移。
+数据准备与读取分开。当前无key管道读取实例不支持`download=True`，会明确拒绝；不会在读取中隐式下载或修补缺数。全范围分红等后端尚缺的能力也明确报告，不能因为通用接口设计而声称原生已经支持。
+
+R5因子价格使用原生`back_ratio`，成交估值使用`none`，这是R5自身的价格选择；公共服务不替调用方选口径。当前供应商复权快照也不等于历史时点可见版本。完整R5抓取器的数据准备、全历史分红和上市资料流程仍须独立适配。

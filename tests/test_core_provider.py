@@ -95,9 +95,13 @@ class Trader:
 class Data:
     def __init__(self, client):
         self.client = client
+        self.calls = []
 
     def get_market_data_ex(self, **kwargs):
-        return kwargs
+        import pandas as pd
+        self.calls.append(kwargs)
+        return {code:pd.DataFrame([{"close":22.0,"time":1792134000000}],
+            index=pd.to_datetime(["20261016150000"])) for code in kwargs.get("stock_list",[])}
 
 
 SDK = SimpleNamespace(BigQmtXtTrader=Trader, BigQmtXtData=Data,
@@ -284,13 +288,14 @@ def test_foreign_event_never_reaches_sdk_and_latches_writes():
     p.stop()
 
 
-def test_read_data_disables_implicit_modification_and_minute_paths():
+def test_read_data_disables_hidden_modification_but_preserves_bar_scope():
     p, t, c = make()
     p.start(object())
-    kwargs = p.xtdata.get_market_data_ex(stock_list=["600875.SH"], count=3)
+    p.xtdata.get_market_data_ex(stock_list=["600875.SH"], count=3)
+    kwargs = p.xtdata._data.calls[-1]
     assert all(kwargs[k] is False for k in
                ("heal", "use_formula", "backfill_pre_close", "resynth_ongoing_multiday"))
-    for options in ({"heal": True}, {"use_formula": True}, {"period": "1m"}):
+    for options in ({"heal": True}, {"use_formula": True}, {"period": "7m"}):
         with pytest.raises(PipeControlError):
             p.xtdata.get_market_data_ex(**options)
     with pytest.raises(PipeControlError):
@@ -313,13 +318,13 @@ def test_current_minute_mapping_bounded_today_no_padding_or_hidden_calls():
 
 
 @pytest.mark.parametrize("changes", [
-    {"count":11},{"count":-1},{"count":True},{"count":0},{"fill_data":True},
-    {"start_time":"20261015"},{"end_time":"20261017"},
+    {"count":5001},{"count":-1},{"count":True},{"count":0},{"fill_data":"True"},
+    {"period":"7m"},{"subscribe":0},
     {"start_time":DAY+"145900","end_time":DAY+"093000"},
-    {"start_time":DAY+"246000"},{"stock_list":["x"]*11},
+    {"start_time":DAY+"246000"},{"stock_list":["x"]*21},
     {"start_time":False},{"end_time":0},
 ])
-def test_current_minute_rejects_before_sdk_or_rpc(changes):
+def test_general_bar_invalid_query_rejects_before_sdk_or_rpc(changes):
     p, t, c = make(); p.start(object())
     args=dict(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
     args.update(changes)
@@ -329,12 +334,12 @@ def test_current_minute_rejects_before_sdk_or_rpc(changes):
     p.stop()
 
 
-def test_current_minute_rejects_cross_day_saved_response():
+def test_general_reader_keeps_native_historical_labels_without_today_assumption():
     import pandas as pd
     p, t, c = make(); p.start(object())
     p.xtdata._data.get_market_data_ex = lambda **kw: {"600875.SH":pd.DataFrame([{"close":22}],index=pd.to_datetime(["20261015145900"]))}
-    with pytest.raises(PipeControlError,match="another day"):
-        p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    result=p.xtdata.get_market_data_ex(stock_list=["600875.SH"],period="1m",count=1,fill_data=False)
+    assert result["600875.SH"].index[0].strftime("%Y%m%d")=="20261015"
     p.stop()
 
 

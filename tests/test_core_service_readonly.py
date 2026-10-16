@@ -8,6 +8,7 @@ from qmt_bridge.app.services import qmt_handler
 from qmt_bridge.app.services.qmt_handler import QMTService
 from qmt_bridge.app.schemas.models import Direction, OrderRequest
 from qmt_bridge.core_provider import SOURCE_COMMIT
+from qmt_bridge.bar_queries import BarReadLimits, validate_bar_read
 
 ACCOUNT = "12345678"
 
@@ -81,6 +82,7 @@ class Provider:
     def __init__(self, account_id, trade_day):
         self.account_id, self.trade_day = account_id, trade_day
         self._has_key = self._armed = False
+        self.query_limits = BarReadLimits()
         self.started = False
         self.alive = True
         self.info = info()
@@ -97,6 +99,9 @@ class Provider:
     def _check_deployment(self):
         if not self.alive:
             raise RuntimeError("changed boot or disconnected")
+
+    def validate_bar_request(self, params):
+        return validate_bar_read(params, self.query_limits)
 
     def stop(self):
         self.stops += 1
@@ -184,25 +189,27 @@ def test_unsupported_never_falls_back_or_swallows_download_error(make_service, c
     s.stop()
 
 
-def test_current_minute_avoids_legacy_history_download_start_and_extra_count(make_service):
+def test_core_bars_preserve_caller_flags_dates_and_exact_count(make_service):
     s, made = make_service; s.start()
-    s.get_market_data("600875.SH", period="1m", count=10)
-    s.get_market_data_ex(stock_list=["600875.SH"], period="1m", count=3,
-                         start_time=qmt_handler._today()+"093000")
+    s.get_market_data("600875.SH", period="15m", count=11,fill_data=True,subscribe=True)
+    s.get_market_data_ex(stock_list=["600875.SH"], period="1d", count=5000,
+                         start_time="20000101",fill_data=False,subscribe=False)
     first, second = made[0].xtdata.calls
-    assert first["start_time"] == "" and first["count"] == 10 and first["fill_data"] is False
-    assert second["start_time"] == qmt_handler._today()+"093000" and second["count"] == 3
+    assert first["start_time"] == "" and first["count"] == 11 and first["fill_data"] is True
+    assert first["subscribe"] is True and first["period"]=="15m"
+    assert second["start_time"] == "20000101" and second["count"] == 5000
     assert second["fill_data"] is False
+    assert second["subscribe"] is False
     s.stop()
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"count": 11}, {"count": 0}, {"count": -1}, {"count": True},
-    {"count": 3, "start_time": "20261015"},
-    {"count": 3, "end_time": "20261015235959"},
+    {"count": 5001}, {"count": 0}, {"count": -1}, {"count": True},
+    {"count": 3, "start_time": "20260230"},
+    {"count": 3, "start_time":"20260102","end_time":"20260101"},
     {"count": 3, "start_time": False}, {"count": 3, "end_time": 0},
 ])
-def test_current_minute_wrong_day_or_unbounded_is_rejected_before_data(make_service, kwargs):
+def test_core_invalid_resource_or_date_is_rejected_before_data(make_service, kwargs):
     s, made = make_service; s.start()
     with pytest.raises(RuntimeError):
         s.get_market_data_ex(stock_list=["600875.SH"], period="1m", **kwargs)

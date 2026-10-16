@@ -8,12 +8,11 @@ closed; construct a new provider only after reconciling outstanding intents.
 from __future__ import annotations
 
 from datetime import datetime
-import calendar
-import math
-from numbers import Real
 import threading
 from zoneinfo import ZoneInfo
 
+from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_read,
+                          plan_bar_reads, merge_bar_frames, validate_bar_result)
 from .core_broker import CoreRpcClient
 from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_call_sender
 
@@ -26,33 +25,6 @@ def _day():
     return datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
 
 
-def validate_current_minute_read(params, day):
-    """Keep current-minute reads bounded; never infer an earlier history start."""
-    count = params.get("count")
-    if params.get("period") != "1m" or type(count) is not int or not 1 <= count <= 10:
-        raise PipeControlError("current 1m reads require count between 1 and 10")
-    if "stock_list" in params:
-        codes = params["stock_list"]
-        if (type(codes) is not list or not 1 <= len(codes) <= 10
-                or any(type(code) is not str or not code.strip() for code in codes)):
-            raise PipeControlError("current minute reads require between 1 and 10 explicit codes")
-    for name in ("start_time", "end_time"):
-        value = params.get(name, "")
-        text = "" if value is None else value
-        if (type(text) is not str or len(text) not in (0, 8, 14)
-                or text and (not text.isascii() or not text.isdigit() or text[:8] != day)):
-            raise PipeControlError("minute range must stay within the current Shanghai day")
-        if text:
-            try:
-                datetime.strptime(text, "%Y%m%d" if len(text) == 8 else "%Y%m%d%H%M%S")
-            except ValueError:
-                raise PipeControlError("invalid current minute boundary") from None
-    start, end = params.get("start_time") or "", params.get("end_time") or ""
-    if start and end and start.ljust(14, "0") > (end + "235959" if len(end) == 8 else end):
-        raise PipeControlError("minute window is reversed")
-    return params
-
-
 def _single_factor_day(params, today):
     start, end = params.get("start_time"), params.get("end_time")
     if (type(start) is not str or len(start) != 8 or not start.isascii()
@@ -62,51 +34,6 @@ def _single_factor_day(params, today):
         datetime.strptime(start, "%Y%m%d")
     except ValueError:
         raise PipeControlError("invalid single factor date") from None
-
-
-def validate_research_read(params, today):
-    """One explicit read window; this function never chunks or prepares data."""
-    p = dict(params)
-    period, count, codes = p.get("period"), p.get("count"), p.get("stock_list")
-    if period not in ("1d", "1m", "5m"):
-        raise PipeControlError("research reads support only1d/1m/5m")
-    if type(count) is not int or count not in (-1,) and not 1 <= count <= 5000:
-        raise PipeControlError("research count must be -1 or1..5000")
-    if (type(codes) is not list or not 1 <= len(codes) <= 4
-            or any(type(c) is not str or not c.isascii() or len(c) != 9
-                   or not c[:6].isdigit() or c[6:] not in (".SH", ".SZ") for c in codes)):
-        raise PipeControlError("research reads require1..4 explicit SH/SZ securities")
-    if p.get("dividend_type", "none") not in ("none", "front", "back", "front_ratio", "back_ratio"):
-        raise PipeControlError("unsupported research adjustment mode")
-    if p.get("download") not in (None, False):
-        raise PipeControlError("research reads cannot download data")
-    bounds = []
-    for name in ("start_time", "end_time"):
-        value = p.get(name)
-        if type(value) is not str or not value.isascii() or not value.isdigit() or len(value) not in (8, 14):
-            raise PipeControlError("research requires explicit valid start and end")
-        try:
-            bounds.append(datetime.strptime(value, "%Y%m%d" if len(value) == 8 else "%Y%m%d%H%M%S"))
-        except ValueError:
-            raise PipeControlError("invalid research date") from None
-    first, last = bounds
-    if last.date() < first.date() or (p["end_time"]+"235959" if len(p["end_time"])==8 else p["end_time"]) < p["start_time"].ljust(14,"0"):
-        raise PipeControlError("research window is reversed")
-    current = datetime.strptime(today, "%Y%m%d").date()
-    if last.date() > current:
-        raise PipeControlError("future research windows are unavailable")
-    if period == "1d":
-        if (last.date()-first.date()).days > 3660:
-            raise PipeControlError("split daily research windows larger than3660days externally")
-    else:
-        month_index = current.year*12+current.month-1-6
-        year, month0 = divmod(month_index, 12)
-        earliest = current.replace(year=year, month=month0+1,
-            day=min(current.day,calendar.monthrange(year,month0+1)[1]))
-        if first.date() < earliest or (last.date()-first.date()).days > 7:
-            raise PipeControlError("minute research requires last six calendar months and at most7day windows")
-    p["fill_data"], p["subscribe"] = False, False
-    return p
 
 
 class _CoreClient(CoreRpcClient):
@@ -130,17 +57,10 @@ class _CoreClient(CoreRpcClient):
         if params is not None and type(params) is not dict:
             raise ValueError("SDK parameters must be an object")
         p = dict(params or {})
-        research = self._provider.research_readonly
-        if research and method in ("get_market_data_ex", "get_market_data"):
-            p = validate_research_read(p, self._provider._day_clock())
+        if method in ("get_market_data_ex", "get_market_data"):
+            p = validate_core_bar_read(p, self._provider.query_limits)
         if method == "get_divid_factors":
             _single_factor_day(p, self._provider._day_clock())
-        if not research and method in ("get_market_data_ex", "get_market_data") and p.get("period") == "1m":
-            if self._provider._day_clock() != self.trade_day:
-                raise PipeControlError("minute provider day changed; create a reconciled reader")
-            validate_current_minute_read(p, self.trade_day)
-            if p.get("fill_data") is not False:
-                raise PipeControlError("minute padding is disabled; pass fill_data=False")
         if method == "get_instrument_detail":
             method = "get_instrument"
             p = {"stock_code": p.pop("code"), **p}
@@ -178,8 +98,8 @@ class _CoreClient(CoreRpcClient):
                 raise
 
 
-class _DailyData:
-    """Daily/current-minute mapping without SDK heal/download fallback.
+class _CoreMarketData:
+    """General market bars without SDK heal/download fallback.
 
     Count bounds the answer, not QMT ContextInfo's internal cache/subscription
     fetch. Native bar subscriptions are owned by the running QMT strategy;
@@ -189,57 +109,25 @@ class _DailyData:
         self._data, self._provider = data, provider
 
     def get_market_data_ex(self, **kwargs):
-        research = self._provider.research_readonly
-        if research:
-            kwargs = validate_research_read(kwargs, self._provider._day_clock())
-        minute = kwargs.get("period", "1d") == "1m"
-        if minute and not research:
-            validate_current_minute_read(kwargs, self._provider._day_clock())
-            if kwargs.get("fill_data") is not False:
-                raise PipeControlError("minute padding is disabled; pass fill_data=False")
-        elif not research and kwargs.get("period", "1d") != "1d":
-            raise PipeControlError("only daily or bounded current 1m bars are enabled")
+        kwargs = self._provider.validate_bar_request(kwargs)
         for key in ("heal", "use_formula", "backfill_pre_close", "resynth_ongoing_multiday"):
             if kwargs.get(key, False) is not False:
                 raise PipeControlError("implicit data modification is disabled")
             kwargs[key] = False
-        result = self._data.get_market_data_ex(**kwargs)
-        if (minute or research) and isinstance(result, dict):
-            for frame in result.values():
-                limit = 5000 if kwargs["count"] == -1 else kwargs["count"]
-                if not hasattr(frame, "iterrows") or len(frame) > limit:
-                    raise PipeControlError("minute response has an invalid shape or exceeds count")
-                for index, row in frame.iterrows():
-                    value = row.get("stime", row.get("time", index))
-                    if hasattr(index, "strftime"):
-                        observed = index.strftime("%Y%m%d")
-                    elif type(value) is str and len(value) in (8, 14) and value.isdigit():
-                        observed = value[:8]
-                    elif (isinstance(value, Real) and not isinstance(value, bool)
-                          and math.isfinite(value) and value >= 10**9):
-                        seconds = value / 1000 if value >= 10**12 else value
-                        observed = datetime.fromtimestamp(seconds, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
-                    else:
-                        raise PipeControlError("minute response lacks a native date")
-                    if research:
-                        if not kwargs["start_time"][:8] <= observed <= kwargs["end_time"][:8]:
-                            raise PipeControlError("research response contains another window")
-                        # Native minute labels have second precision. Check
-                        # explicit intraday endpoints in addition to the day.
-                        if kwargs["period"] != "1d":
-                            if hasattr(index, "strftime"):
-                                label = index.strftime("%Y%m%d%H%M%S")
-                            elif type(index) is str and len(index) == 14 and index.isdigit():
-                                label = index
-                            elif isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value) and value >= 10**9:
-                                label = datetime.fromtimestamp(value/1000 if value>=10**12 else value,ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d%H%M%S")
-                            else:
-                                raise PipeControlError("research minute response lacks exact native time")
-                            if not kwargs["start_time"].ljust(14,"0") <= label <= (kwargs["end_time"]+"235959" if len(kwargs["end_time"])==8 else kwargs["end_time"]):
-                                raise PipeControlError("research minute response exceeds exact endpoints")
-                    elif observed != self._provider._day_clock():
-                        raise PipeControlError("minute response contains another day")
-        return result
+        limits = self._provider.query_limits
+        pages = plan_bar_reads(kwargs, limits)
+        frames, received = {}, 0
+        for page in pages:
+            result = self._data.get_market_data_ex(**page)
+            validate_bar_result(result, page, limits)
+            if result is None:
+                return None
+            for code, frame in result.items():
+                received += len(frame)
+                if received > limits.max_response_rows:
+                    raise PipeControlError("logical market-data response exceeds its row budget")
+                frames.setdefault(code, []).append(frame)
+        return {code: merge_bar_frames(parts) for code, parts in frames.items()}
 
     def get_divid_factors(self, stock_code, start_time="", end_time=""):
         _single_factor_day(dict(start_time=start_time, end_time=end_time), self._provider._day_clock())
@@ -278,15 +166,30 @@ class CoreProvider:
     full native query/receipt validation; missing native fields remain missing.
     """
     def __init__(self, *, sdk, sdk_version, transport, event_channel, account_id,
-                 trade_day, pipe_name, secret=None, day_clock=None, research_readonly=False):
-        if type(research_readonly) is not bool or research_readonly and secret is not None:
-            raise PipeControlError("explicit research mode must be keyless")
+                 trade_day, pipe_name, secret=None, day_clock=None, read_only=False,
+                 query_limits=None, research_readonly=None):
+        # Compatibility alias from the short-lived research entry point:
+        # it grants no different data scope, only read-only permission.
+        if research_readonly is not None:
+            if type(research_readonly) is not bool:
+                raise PipeControlError("read-only permission must be boolean")
+            read_only = read_only or research_readonly
+        if type(read_only) is not bool or read_only and secret is not None:
+            raise PipeControlError("read-only providers must be keyless")
+        limits = query_limits if query_limits is not None else BarReadLimits()
+        if not isinstance(limits, BarReadLimits):
+            raise TypeError("query_limits must be BarReadLimits")
+        native = BarReadLimits()
+        for name in ("max_symbols", "max_count", "max_all_symbols",
+                     "max_all_intraday_days", "max_all_daily_days"):
+            if getattr(limits, name) > getattr(native, name):
+                raise ValueError(f"{name} exceeds the deployed core capability")
         if sdk_version != SDK_VERSION:
             raise PipeControlError("reviewed .65 SDK required")
         if type(pipe_name) is not str or not pipe_name.strip():
             raise ValueError("explicit pipe name required")
         self._account_id, self._trade_day, self._pipe_name = account_id, trade_day, pipe_name
-        self._research_readonly = research_readonly
+        self._read_only, self._query_limits = read_only, limits
         self._sdk, self._transport, self._channel = sdk, transport, event_channel
         self._day_clock = day_clock or _day
         self._lock = threading.RLock()
@@ -303,7 +206,7 @@ class CoreProvider:
         self.trader = sdk.BigQmtXtTrader(account_id=account_id, redis_config=config)
         self.trader.client = _CoreClient(self)
         self.account = sdk.StockAccount(account_id, "STOCK")
-        self.xtdata = _DailyData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)), self)
+        self.xtdata = _CoreMarketData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)), self)
 
     @property
     def account_id(self):
@@ -318,8 +221,20 @@ class CoreProvider:
         return self._pipe_name
 
     @property
+    def read_only(self):
+        return self._read_only
+
+    @property
     def research_readonly(self):
-        return self._research_readonly
+        """Compatibility permission alias; never a market query profile."""
+        return self._read_only
+
+    @property
+    def query_limits(self):
+        return self._query_limits
+
+    def validate_bar_request(self, params):
+        return validate_bar_read(params, self.query_limits)
 
     def _assert_open(self):
         if self._closed:
@@ -425,8 +340,8 @@ class CoreProvider:
     def arm_writes(self):
         """Root controller only, after its own pending-intent reconciliation."""
         with self._lock:
-            if self.research_readonly:
-                raise PipeControlError("research provider cannot arm financial methods")
+            if self.read_only:
+                raise PipeControlError("read-only provider cannot arm financial methods")
             self._assert_open()
             stamp = self._check_deployment()
             if self._latched or not self._has_key or not stamp["auth_enabled"] or not self.events_ready():
@@ -434,7 +349,7 @@ class CoreProvider:
             self._armed = True
 
     def _assert_writes(self):
-        if self.research_readonly or not self._armed or self._latched:
+        if self.read_only or not self._armed or self._latched:
             raise PipeControlError("provider writes are not armed")
         try:
             stamp = self._check_deployment()
@@ -461,7 +376,8 @@ class CoreProvider:
         self._cleanup_complete = True
 
 
-def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, research_readonly=False):
+def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, read_only=False,
+                         query_limits=None, research_readonly=None):
     """Explicit opt-in; never called by the legacy QMTService default path."""
     import bigqmt_signal_trader as package
     from bigqmt_signal_trader import xtquant_compat as sdk
@@ -474,4 +390,5 @@ def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, resea
                         transport=NamedPipeTransport(account_id=account_id, pipe_name=pipe_name),
                         event_channel=PipeQuotePushChannel(connect_address=pipe_events_path(pipe_name, account_id)),
                         account_id=account_id, trade_day=trade_day,
-                        pipe_name=pipe_name, secret=secret, research_readonly=research_readonly)
+                        pipe_name=pipe_name, secret=secret, read_only=read_only,
+                        query_limits=query_limits, research_readonly=research_readonly)
