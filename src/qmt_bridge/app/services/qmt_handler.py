@@ -594,7 +594,7 @@ class QMTService(XtQuantTraderCallback):
             return
 
         # 账户、路径、会话号都属于“连接级”信息，在服务实例初始化时一次性确定。
-        self.account_id = settings.ACCOUNT_ID
+        self.account_id = getattr(self, "_core_account_id", settings.ACCOUNT_ID)
         # 大 QMT 桥不读这个路径（它经 RPC 连大 QMT 的策略进程，不碰 userdata 目录），
         # 保留只是为了让构造签名和日志跟原来一致。
         self.mini_qmt_path = settings.MINI_QMT_PATH
@@ -622,6 +622,7 @@ class QMTService(XtQuantTraderCallback):
         self.last_ping_at: float = 0.0
         # 上一次推送过的资金快照，用来判断「有没有变」，避免重复推同样的事件。
         self._last_asset_snapshot: tuple | None = None
+        self._core_lifecycle_lock = threading.RLock()
 
         # 重连相关状态
         self._reconnect_thread = None
@@ -639,12 +640,106 @@ class QMTService(XtQuantTraderCallback):
         self._push_lock = threading.RLock()
         self._dedup_day: str = _today()
 
-        self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
+        if getattr(self, "_core_provider_factory", None) is not None:
+            self._core_provider = self._new_core_provider()
+            self.trader = self._core_provider.trader
+        else:
+            self.trader = XtQuantTrader(self.mini_qmt_path, self.session_id)
         # 账户类型以大 QMT 侧的 BIGQMT_ACCOUNT_TYPE 为准 —— 客户端声明的类型不会
         # 传到服务端，这里传值只用于本地的类型不一致告警。
-        self.account = StockAccount(self.account_id, "STOCK")
+        self.account = (self._core_provider.account if self._uses_core_readonly()
+                        else StockAccount(self.account_id, "STOCK"))
 
         self.initialized = True
+
+    @classmethod
+    def for_core_readonly(cls, *, provider_factory, account_id):
+        """Explicit isolated instance; never alters the legacy global singleton.
+
+        The factory owns the reviewed SDK selection and must return a new,
+        keyless CoreProvider for the supplied account/day on every invocation.
+        No service is started here. HTTP/runtime configuration is unchanged.
+        """
+        if (not callable(provider_factory) or type(account_id) is not str
+                or not account_id.isascii() or not account_id.isdigit()):
+            raise ValueError("explicit core factory and account identity required")
+        service = object.__new__(cls)
+        service.initialized = False
+        service._core_provider_factory = provider_factory
+        service._core_account_id = account_id
+        service.__init__()
+        return service
+
+    def _uses_core_readonly(self):
+        return getattr(self, "_core_provider_factory", None) is not None
+
+    def _new_core_provider(self):
+        provider = self._core_provider_factory(account_id=self.account_id, trade_day=_today())
+        if (provider.account_id != self.account_id or provider.trade_day != _today()
+                or getattr(provider, "_has_key", None) is not False
+                or getattr(provider, "_armed", None) is not False):
+            provider.stop()
+            raise RuntimeError("core service requires a keyless matching account/day provider")
+        return provider
+
+    def _market_data_source(self, method):
+        if not self._uses_core_readonly():
+            return _bridge.xtdata
+        if not self.connected:
+            raise RuntimeError("QMT not connected")
+        data = self._core_provider.xtdata
+        if not callable(getattr(data, method, None)):
+            raise NotImplementedError(f"core read-only provider does not support {method}")
+        return data
+
+    def _start_core_readonly(self):
+        try:
+            self._core_provider.start(self)
+            self.connected = self.ping()
+            if not self.connected:
+                raise RuntimeError("core read-only provider did not answer verified ping")
+            self._refresh_deployment_info()
+        except Exception:
+            self.connected = False
+            self._update_write_ready()
+            self._core_provider.stop()
+            self._start_reconnect()
+        self._start_heartbeat()
+
+    def _reconnect_core_readonly(self):
+        """Reuse the exact factory; never construct the legacy trader on failure."""
+        while not self._reconnect_stop.wait(5):
+            candidate = None
+            try:
+                candidate = self._new_core_provider()
+                candidate.start(self)
+                if self._reconnect_stop.is_set():
+                    return
+                if not bool((candidate.trader.client.call("ping") or {}).get("pong")):
+                    raise RuntimeError("core read-only reconnect ping failed")
+                if self._reconnect_stop.is_set():
+                    return
+                self._refresh_deployment_info(candidate.trader)
+                # The candidate has already validated actual core identity.
+                # Do not leave an old subscriber alongside the replacement.
+                with self._core_lifecycle_lock:
+                    if self._reconnect_stop.is_set():
+                        return
+                    self._core_provider.stop()
+                    self._core_provider = candidate
+                    self.trader, self.account = candidate.trader, candidate.account
+                    candidate = None
+                    self.connected = True
+                    self._update_write_ready()
+                self._sync_missed_orders()
+                return
+            except Exception as exc:
+                self.connected = False
+                self._update_write_ready()
+                logger.warning("Core read-only reconnect failed: %s", exc)
+            finally:
+                if candidate is not None:
+                    candidate.stop()
 
     def ping(self) -> bool:
         """向大 QMT 桥发一次 ping，确认它此刻真的在应答。
@@ -655,6 +750,8 @@ class QMTService(XtQuantTraderCallback):
         """
 
         try:
+            if self._uses_core_readonly():
+                self._core_provider._check_deployment()
             pong = self.trader.client.call("ping") or {}
         except Exception as exc:
             logger.warning("QMT bridge ping failed: %s", exc)
@@ -675,6 +772,31 @@ class QMTService(XtQuantTraderCallback):
         """
 
         trader = trader or self.trader
+        if self._uses_core_readonly():
+            # This path is keyless/read-only and must not masquerade as .53.
+            from ...core_provider import SDK_VERSION, SOURCE_COMMIT
+            from ...pipe_control import PipeControl
+            info = trader.client.call("get_deployment_info") or {}
+            validator = PipeControl(lambda *_: None, None, self.account_id)
+            try:
+                validator.bind_deployment(info)
+                matched = info.get("version") == SDK_VERSION and info.get("source_commit") == SOURCE_COMMIT
+            except Exception:
+                matched = False
+            self.client_bridge_version = SDK_VERSION
+            self.client_bridge_source_commit = SOURCE_COMMIT
+            self.client_manifest_id = None
+            self.client_redis_version = "not_used"
+            self.server_bridge_version = info.get("version")
+            self.server_bridge_source_commit = info.get("source_commit")
+            self.server_package_dir = info.get("package_dir")
+            self.server_rpc_revision = info.get("rpc_revision")
+            self.server_manifest_id = info.get("manifest_id")
+            self.bridge_version_match = matched
+            self._update_write_ready()
+            if not matched:
+                raise RuntimeError("core read-only deployment identity mismatch")
+            return info
         self.server_bridge_version = None
         self.server_bridge_source_commit = None
         self.server_manifest_id = None
@@ -744,6 +866,10 @@ class QMTService(XtQuantTraderCallback):
         return info
 
     def _update_write_ready(self) -> bool:
+        if self._uses_core_readonly():
+            self.write_ready = False
+            self.write_block_reason = "explicit core read-only service; financial methods disabled"
+            return False
         reasons = []
         if not getattr(self, "connected", False):
             reasons.append("bridge not connected")
@@ -761,6 +887,8 @@ class QMTService(XtQuantTraderCallback):
     def _assert_write_ready(self) -> None:
         """Fail closed for every order/cancel operation."""
 
+        if self._uses_core_readonly():
+            raise RuntimeError("core read-only service does not permit financial methods")
         if getattr(self, "write_ready", False):
             return
         raise RuntimeError(
@@ -775,6 +903,9 @@ class QMTService(XtQuantTraderCallback):
     def start(self):
         """启动 QMT 服务并尝试建立连接。"""
 
+        if self._uses_core_readonly():
+            self._start_core_readonly()
+            return
         logger.info("Starting QMT Service (account=%s)", _mask_account(self.account_id))
         _warn_if_no_client_config()
         try:
@@ -900,7 +1031,16 @@ class QMTService(XtQuantTraderCallback):
         # 先停心跳和重连线程，避免在 trader.stop() 过程中又触发重连
         self._stop_heartbeat()
         self._stop_reconnect()
-        self.trader.stop()
+        if self._uses_core_readonly():
+            with self._core_lifecycle_lock:
+                try:
+                    self._core_provider.stop()
+                finally:
+                    self.connected = False
+                    self.bridge_version_match = False
+                    self._update_write_ready()
+        else:
+            self.trader.stop()
         self.connected = False
         self.bridge_version_match = False
         self._update_write_ready()
@@ -1017,7 +1157,9 @@ class QMTService(XtQuantTraderCallback):
         对外返回的 bars 结构保持不变，SDK 侧无感。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_market_data_ex")
+        if self._uses_core_readonly() and (download or period != "1d"):
+            raise NotImplementedError("core read-only service supports daily queries without download")
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
@@ -1122,7 +1264,7 @@ class QMTService(XtQuantTraderCallback):
         路由层和 SDK 也都没传过它，删掉。要 tick 序列请用分钟线。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_full_tick")
         tick = xtdata.get_full_tick([stock_code])
         if not tick:
             return {}
@@ -1143,13 +1285,15 @@ class QMTService(XtQuantTraderCallback):
         出现。这些名字仍然可以正常喂给 `get_stock_list_in_sector()`。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_sector_list")
+        if self._uses_core_readonly():
+            return xtdata.get_sector_list()
         return xtdata.get_sector_list(allow_fallback=True)
 
     def get_stock_list_in_sector(self, sector_name: str):
         """获取指定板块下的证券列表。"""
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_stock_list_in_sector")
         return xtdata.get_stock_list_in_sector(sector_name)
 
     def get_instrument_detail(self, stock_code: str):
@@ -1161,7 +1305,7 @@ class QMTService(XtQuantTraderCallback):
         翻成 404。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_instrument_detail")
         return xtdata.get_instrument_detail(stock_code) or None
 
     def get_trading_calendar(
@@ -1178,7 +1322,7 @@ class QMTService(XtQuantTraderCallback):
         - 返回        8 位日期字符串 list
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_trading_calendar")
 
         try:
             dates = xtdata.get_trading_calendar(market, start_time, end_time)
@@ -1190,7 +1334,7 @@ class QMTService(XtQuantTraderCallback):
 
     def get_trading_dates(self, market: str, start_time: str, end_time: str) -> list[str]:
         """Use native historical sessions without downloading/predicting holidays."""
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_trading_dates")
 
         tz = ZoneInfo("Asia/Shanghai")
         if end_time > datetime.now(tz).strftime("%Y%m%d"):
@@ -1262,7 +1406,7 @@ class QMTService(XtQuantTraderCallback):
         的顺序补回去，这样 SDK 侧看不出差别。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_divid_factors")
         raw = xtdata.get_divid_factors(stock_code)
         if raw is None:
             raise RuntimeError(f"QMT dividend query unavailable for {stock_code}")
@@ -1320,7 +1464,9 @@ class QMTService(XtQuantTraderCallback):
         `fill_data=False`。见 `_warn_if_placeholder_bars`。
         """
 
-        xtdata = _bridge.xtdata
+        xtdata = self._market_data_source("get_market_data_ex")
+        if self._uses_core_readonly() and (download or period != "1d"):
+            raise NotImplementedError("core read-only service supports daily queries without download")
 
         period = _validate_period(period)
         start_time = _validate_time_str("start_time", start_time)
@@ -1434,7 +1580,12 @@ class QMTService(XtQuantTraderCallback):
                 self._dedup_day = today
 
     def _publish_order(self, order, *, replay: bool = False) -> bool:
-        """Publish a complete order; replay only new snapshots, not stale states."""
+        """Publish a complete order; core observer events remain hints only."""
+        if self._uses_core_readonly():
+            self.events.publish({"type": "CORE_EXEC_HINT", "timestamp": time.time(),
+                                 "source_event": "order", "evidence": "hint_only",
+                                 "data": _order_to_dict(order)})
+            return True
         data = _order_to_dict(order)
         data["status"] = data["order_status"]
         data["volume"] = data["order_volume"]
@@ -1463,7 +1614,12 @@ class QMTService(XtQuantTraderCallback):
             return True
 
     def _publish_trade(self, trade, *, replay: bool = False) -> bool:
-        """Use the same full trade contract for callbacks and reconnect queries."""
+        """Use the full trade contract; core observer events remain hints only."""
+        if self._uses_core_readonly():
+            self.events.publish({"type": "CORE_EXEC_HINT", "timestamp": time.time(),
+                                 "source_event": "trade", "evidence": "hint_only",
+                                 "data": _trade_to_dict(trade)})
+            return True
         data = _trade_to_dict(trade)
         key = _trade_key(trade)
         self._roll_dedup_day()
@@ -1544,6 +1700,8 @@ class QMTService(XtQuantTraderCallback):
                 "order_remark": getattr(order_error, "order_remark", "")
             }
         }
+        if self._uses_core_readonly():
+            event.update(type="CORE_EXEC_HINT", source_event="order_error", evidence="hint_only")
         self.events.publish(event)
 
     def on_cancel_error(self, cancel_error):
@@ -1568,6 +1726,8 @@ class QMTService(XtQuantTraderCallback):
                 "error_msg": raw_msg
             }
         }
+        if self._uses_core_readonly():
+            event.update(type="CORE_EXEC_HINT", source_event="cancel_error", evidence="hint_only")
         self.events.publish(event)
 
     def on_disconnected(self):
@@ -1605,6 +1765,10 @@ class QMTService(XtQuantTraderCallback):
         self._reconnect_stop.set()
         if self._reconnect_thread is not None:
             self._reconnect_thread.join(timeout=5)
+            if self._uses_core_readonly() and self._reconnect_thread.is_alive():
+                # Retain ownership until the blocked bounded candidate returns
+                # and observes the stop flag, rather than losing its thread.
+                return
             self._reconnect_thread = None
 
     def _reconnect_loop(self):
@@ -1613,6 +1777,9 @@ class QMTService(XtQuantTraderCallback):
         每 5 秒尝试一次重连，直到成功或服务被停止。
         重连成功后自动补充查询断连期间的委托和成交。
         """
+        if self._uses_core_readonly():
+            self._reconnect_core_readonly()
+            return
 
         attempt = 0
         reconnect_interval = 5  # 重试间隔（秒）

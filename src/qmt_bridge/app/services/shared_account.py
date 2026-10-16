@@ -631,6 +631,42 @@ class SharedAccountLedger:
             db.execute("UPDATE intents SET state='ACTIVE' WHERE intent_id=? AND state='CANCEL_PENDING'",
                        (intent_id,))
 
+    def record_cancel_not_dispatched(self, strategy: str, intent_id: str,
+                                    trade_day: str,
+                                    children: list[tuple[str, str, str]]) -> bool:
+        """Unlock only this verified local no-dispatch attempt; release nothing.
+
+        A concurrent terminal observation must not be reverted. This operation
+        is only for the coordinator's synchronous typed preflight exception,
+        never a general recovery command for historical uncertain attempts.
+        """
+        with self._transaction() as db:
+            intent = self._intent(db, intent_id)
+            if intent["strategy_id"] != strategy or intent["day"] != trade_day:
+                raise AccountBlocked("local cancellation proof owner/day mismatch")
+            supplied = list(children)
+            if (not supplied or any(type(child) is not tuple or len(child) != 3
+                                    or any(type(part) is not str or not part for part in child)
+                                    or child[0] != trade_day for child in supplied)
+                    or len(set(supplied)) != len(supplied)):
+                raise AccountBlocked("complete unique local cancellation child proof required")
+            rows = db.execute("SELECT trade_day,exchange,broker_order_id,status FROM children "
+                              "WHERE intent_id=?", (intent_id,)).fetchall()
+            known = {tuple(row[k] for k in ("trade_day", "exchange", "broker_order_id"))
+                     for row in rows}
+            if not set(supplied).issubset(known):
+                raise AccountBlocked("local cancellation proof child identity mismatch")
+            if intent["state"] != "CANCEL_PENDING":
+                return False
+            working = {tuple(row[k] for k in ("trade_day", "exchange", "broker_order_id"))
+                       for row in rows if row["status"] not in (53, 54, 56, 57)}
+            if set(supplied) != working:
+                # Changed observations cannot authorize an earlier attempt's rollback.
+                return False
+            changed = db.execute("UPDATE intents SET state='ACTIVE' WHERE intent_id=? "
+                                 "AND state='CANCEL_PENDING'", (intent_id,)).rowcount
+            return changed == 1
+
     def bind_child(self, intent_id: str, trade_day: str, exchange: str, broker_id: str, quantity: int) -> None:
         """Broker-issued child identity; a split may produce several children."""
         if not exchange or not broker_id or type(quantity) is not int or quantity <= 0:

@@ -17,6 +17,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from .shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger, rounded_broker_fee_cents, to_cents
+from ...cancel_dispatch import CancelNotDispatched
 
 
 @dataclass(frozen=True)
@@ -504,15 +505,31 @@ class SharedOrderCoordinator:
         pending = self.ledger.cancel_requested(strategy, intent_id)
         results = []
         all_rejected = True
+        all_not_dispatched = bool(pending)
         for _day, _exchange, order_id in pending:
             try:
                 code = self.broker.cancel_order(order_id)
+                all_not_dispatched = False
                 accepted = type(code) is int and code == 0
                 all_rejected = all_rejected and type(code) is int and code != 0
                 results.append({"broker_order_id": order_id, "command_accepted": accepted})
+            except CancelNotDispatched as exc:
+                all_rejected = False
+                matched = ((exc.account_id, exc.trade_day, exc.order_id)
+                           == (self.ledger.broker_account, _day, order_id))
+                all_not_dispatched = all_not_dispatched and matched
+                results.append({"broker_order_id": order_id, "command_accepted": False,
+                                "not_dispatched": matched})
             except Exception:
                 all_rejected = False
+                all_not_dispatched = False
                 results.append({"broker_order_id": order_id, "command_accepted": False})
+        if all_not_dispatched:
+            restored = self.ledger.record_cancel_not_dispatched(
+                strategy, intent_id, intent["trade_day"], pending)
+            return {"intent_id": intent_id,
+                    "status": "LOCAL_NOT_DISPATCHED" if restored else "CANCEL_PENDING",
+                    "orders": results, "confirmed": False}
         if all_rejected:
             self.ledger.record_cancel_rejection(strategy, intent_id)
         return {"intent_id": intent_id, "status": "CANCEL_REJECTED" if all_rejected else "CANCEL_PENDING",

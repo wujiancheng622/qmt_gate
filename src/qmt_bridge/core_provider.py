@@ -55,11 +55,24 @@ class _CoreClient(CoreRpcClient):
         if self._readonly and (financial or method not in READ_METHODS):
             raise PipeControlError("read-only SDK client")
         with self._provider._lock:
-            self._provider._assert_open()
-            if not self._provider._started:
-                raise PipeControlError("provider has not started and verified deployment")
-            if financial:
-                self._provider._assert_writes()
+            try:
+                self._provider._assert_open()
+                if not self._provider._started:
+                    raise PipeControlError("provider has not started and verified deployment")
+                if financial:
+                    self._provider._assert_writes()
+            except Exception as exc:
+                # Only this local preflight is before the financial sender.
+                # Never classify exceptions from super().call as unsent.
+                ids = [p[k] for k in ("order_sys_id", "order_sysid", "order_id") if k in p]
+                local_identity = (ids and all(type(v) is str and v and v == ids[0] for v in ids)
+                    and account_id in (None, self.account_id)
+                    and all(p[k] == self.account_id for k in ("account_id", "accountID", "acct_id") if k in p))
+                if method in ("cancel_order_stock_sysid", "cancel_order") and local_identity:
+                    from .cancel_dispatch import CancelNotDispatched
+                    raise CancelNotDispatched(account_id=self.account_id, trade_day=self.trade_day,
+                                              order_id=ids[0], reason=str(exc)) from exc
+                raise
             try:
                 return super().call(method, p, account_id=account_id)
             except BaseException:
