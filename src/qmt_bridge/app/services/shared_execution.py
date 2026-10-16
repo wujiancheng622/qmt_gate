@@ -561,7 +561,15 @@ class SharedOrderCoordinator:
         snapshot["valuation_source"] = "BROKER_POSITIONS_CURRENT"
         return snapshot
 
-    def scoped_events(self, strategy: str) -> dict[str, list[dict]]:
+    def scoped_events(self, strategy: str, day: str | None = None) -> dict[str, list[dict]]:
         """Replay only committed facts; a GET never admits broker observations."""
-        day = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        today = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        if day is None:
+            day = today
+        else:
+            if not isinstance(day, str) or len(day) != 8 or not day.isascii() or not day.isdigit():
+                raise ValueError("event day must be YYYYMMDD")
+            datetime.strptime(day, "%Y%m%d")
+            if day > today:
+                raise ValueError("future event day is not allowed")
         return self.ledger.accepted_events(strategy, day)

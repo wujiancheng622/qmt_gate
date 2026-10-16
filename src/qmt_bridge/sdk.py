@@ -277,14 +277,22 @@ class QMTClient:
             raise RuntimeError("strategy intent query unavailable")
         return data
 
-    async def get_strategy_events(self, strategy_id: str, token: str) -> Dict:
+    async def get_strategy_events(self, strategy_id: str, token: str, *, day: Optional[str] = None) -> Dict:
         """Return only centrally attributed broker observations, never WS hints."""
         path, headers = self._strategy_path(strategy_id, token)
-        status, data = await self._request_json_with_retry("GET", path + "/events", headers=headers)
+        kwargs = {"headers": headers}
+        if day is not None:
+            if not isinstance(day, str) or not re.fullmatch(r"[0-9]{8}", day):
+                raise ValueError("event day must be YYYYMMDD")
+            datetime.strptime(day, "%Y%m%d")
+            kwargs["params"] = {"day": day}
+        status, data = await self._request_json_with_retry("GET", path + "/events", **kwargs)
         if (status != 200 or not isinstance(data, dict)
                 or not isinstance(data.get("orders"), list)
                 or not isinstance(data.get("trades"), list)):
             raise RuntimeError("strategy event reconciliation unavailable")
+        if day is not None and data.get("event_day") != day:
+            raise RuntimeError("server did not confirm the requested event day")
         return data
 
     async def get_strategy_pending_intents(self, strategy_id: str, token: str) -> Dict:

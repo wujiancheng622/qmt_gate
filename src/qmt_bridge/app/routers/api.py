@@ -34,6 +34,7 @@ except ModuleNotFoundError:
     RedisTimeoutError = TimeoutError
 
 from ..core.config import settings
+from ...bar_queries import BarQueryError
 from ..schemas.models import OrderRequest, OrderResponse
 from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
 from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
@@ -120,6 +121,10 @@ async def _call_api(fn, *args, **kwargs):
         }) from e
     except AccountBlocked as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    except BarQueryError as e:
+        # This compatibility error also derives from RuntimeError. Classify
+        # caller input before the generic transport/server-failure handler.
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except RuntimeError as e:
         msg = str(e)
         if "redis rpc timeout" in msg.lower():
@@ -208,11 +213,16 @@ async def get_strategy_orders(strategy_id: str, x_strategy_token: str | None = H
 
 
 @router.get("/strategy-accounts/{strategy_id}/events")
-async def get_strategy_events(strategy_id: str, x_strategy_token: str | None = Header(None)):
+async def get_strategy_events(strategy_id: str, x_strategy_token: str | None = Header(None),
+                              day: str | None = None):
     """Read committed scoped facts; POST refresh explicitly admits observations."""
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
-    return await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).scoped_events,
-                           strategy_id)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    if day is None:
+        return await _call_api(coordinator.scoped_events, strategy_id)
+    result = await _call_api(coordinator.scoped_events, strategy_id, day=day)
+    # A dated client must detect an older server silently ignoring its query.
+    return {**result, "event_day": day}
 
 
 @router.get("/strategy-accounts/{strategy_id}/intents")

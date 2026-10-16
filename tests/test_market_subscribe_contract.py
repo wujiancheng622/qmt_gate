@@ -11,6 +11,21 @@ from qmt_bridge.sdk import QMTClient, QMTClientConfig
 from qmt_bridge.app.routers import api
 
 
+def test_invalid_bar_query_is_HTTP422_without_reaching_native_data(monkeypatch):
+    from qmt_bridge.bar_queries import BarReadLimits, validate_bar_read
+    def read(stock_code, count, *args, **kwargs):
+        validate_bar_read(dict(stock_list=[stock_code], period="1d", count=count), BarReadLimits())
+        pytest.fail("invalid count reached native data")
+    monkeypatch.setattr(api, "qmt_service", SimpleNamespace(get_market_data=read))
+    app = FastAPI(); app.include_router(api.router)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://offline") as http:
+            return await http.get("/market_data", params={"stock_code":"opaque", "count":5001})
+    response = asyncio.run(run())
+    assert response.status_code == 422
+    assert "query budget" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("subscribe", [None, False, True])
 @pytest.mark.parametrize("batch", [False, True])
 def test_sdk_omits_none_and_preserves_explicit_subscription_without_mutation(subscribe, batch):
