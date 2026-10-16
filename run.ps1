@@ -48,6 +48,17 @@ switch ($Command.ToLower()) {
     # ============ 服务管理 ============
     "start" {
         Write-Host "Starting QMT Bridge service on port $Port..." -ForegroundColor Green
+        # Optional local backend selection (KEY=VALUE per line, not in git).
+        # Process variables win over .env, which python-dotenv never overrides.
+        $backendEnv = Join-Path $PSScriptRoot "runtime\service\backend.env"
+        if (Test-Path -LiteralPath $backendEnv) {
+            foreach ($line in Get-Content -LiteralPath $backendEnv) {
+                if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+                    Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+                }
+            }
+            Write-Host "  Backend settings loaded from $backendEnv" -ForegroundColor DarkGray
+        }
         uv run qmt-bridge
     }
 
