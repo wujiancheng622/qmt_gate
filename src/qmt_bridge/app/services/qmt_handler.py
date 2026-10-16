@@ -692,9 +692,18 @@ class QMTService(XtQuantTraderCallback):
             raise NotImplementedError(f"core read-only provider does not support {method}")
         return data
 
-    def _core_current_minute(self, period, count, start_time, end_time, download):
+    def _core_current_minute(self, period, count, start_time, end_time, download, stock_list=None, dividend_type="none"):
         if not self._uses_core_readonly():
             return False
+        if getattr(self._core_provider, "research_readonly", False):
+            from ...core_provider import validate_research_read
+            if download:
+                raise NotImplementedError("research reads never download or prepare data")
+            validate_research_read(dict(period=period,count=count,start_time=start_time,
+                end_time=end_time,stock_list=stock_list,dividend_type=dividend_type),_today())
+            # All explicitly scoped research bars bypass legacy start/count/
+            # download transformations, including daily bars.
+            return True
         if download or period not in ("1d", "1m"):
             raise NotImplementedError("core read-only supports daily or bounded current 1m reads without download")
         if period == "1m":
@@ -1171,7 +1180,8 @@ class QMTService(XtQuantTraderCallback):
         """
 
         xtdata = self._market_data_source("get_market_data_ex")
-        core_minute = self._core_current_minute(period, count, start_time, end_time, download)
+        core_minute = self._core_current_minute(period, count, start_time, end_time, download,
+                                               [stock_code], dividend_type)
         if core_minute:
             fill_data = False
 
@@ -1487,7 +1497,8 @@ class QMTService(XtQuantTraderCallback):
         """
 
         xtdata = self._market_data_source("get_market_data_ex")
-        core_minute = self._core_current_minute(period, count, start_time, end_time, download)
+        core_minute = self._core_current_minute(period, count, start_time, end_time, download,
+                                               stock_list, dividend_type)
         if core_minute:
             fill_data = False
 

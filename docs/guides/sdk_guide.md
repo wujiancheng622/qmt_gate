@@ -326,3 +326,49 @@ print(json.dumps(assets.model_dump(), indent=2, ensure_ascii=False))
 # 错误：会报 TypeError
 # print(json.dumps(assets))
 ```
+
+### 5.6 新管道核心的显式研究读取
+
+研究取数与策略当前分钟轮询采用不同的范围。默认核心适配仍只开放当前日有界分钟；显式设置 `research_readonly=True` 后，支持以下研究读取：
+
+| 项目 | 显式研究范围 |
+| --- | --- |
+| 日线 | `1d`，任意历史日期，但单段跨度不超过3660天 |
+| 分钟 | `1m`、`5m`，最近六个日历月，单段跨度不超过7天 |
+| 数量 | `count=-1`读取指定小窗，或`1..5000`；最多4个明确证券 |
+| 复权 | `none`、`front`、`back`、`front_ratio`、`back_ratio` |
+| 缺数据 | 返回真实空结果；不会自动下载、补价、扩大日期或换复权模式 |
+
+此模式必须无控制密钥，不能启用报撤单；强制关闭填充、订阅、隐式修复及公式回退。它要求已准备好的原生数据，不能用空结果证明券商不提供该历史，也不能把一次准备返回成功当作数据已齐。更长区间由外部调用方明确分段并核对日期覆盖、重复和缺失。
+
+下面直接使用qmt_gate服务类。调用前须显式选择已验证的0.65客户端源码；不要为了此示例覆盖旧服务依赖。
+
+```python
+import os
+from functools import partial
+from qmt_bridge.core_provider import create_core_provider
+from qmt_bridge.app.services.qmt_handler import QMTService
+
+factory = partial(
+    create_core_provider,
+    pipe_name=os.environ["QMT_CORE_PIPE_NAME"],
+    secret=None,
+    research_readonly=True,
+)
+service = QMTService.for_core_readonly(
+    provider_factory=factory, account_id=os.environ["QMT_ACCOUNT_ID"]
+)
+try:
+    service.start()
+    bars = service.get_market_data(
+        "510300.SH", period="1d", count=-1,
+        start_time="20260115", end_time="20260121",
+        dividend_type="back_ratio", fill_data=False, download=False,
+    )
+finally:
+    service.stop()
+```
+
+已有HTTP/SDK的`get_kline`、`get_market_data_batch`字段保持一致，但默认常驻HTTP服务尚未自动切换到此研究实例。隔离实例的SDK／原HTTP路由接线验证不等于默认服务已迁移。
+
+R5研究价格实际使用`back_ratio`（等比后复权），成交估值使用`none`。二者不得互换；当前供应商复权快照也不等于历史时点可见的数据版本。支持这种价格读取，不代表R5原抓取器的`download=True`、全历史分红查询和上市资料流程已经迁移。
