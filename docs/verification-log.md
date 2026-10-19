@@ -1,5 +1,437 @@
 # 迁移验证记录
 
+<a id="shared-test-checklist-20261015"></a>
+
+## 2026-10-15 测试清单按桥阶段汇总
+
+[固定维护入口：多策略共享QMT测试清单](test-evidence/shared-account-test-checklist.md)现汇总38项，分旧Redis阶段、固定0.65管道测试版、当前解耦核心三列，保留现场/离线/样本/可继承/未确认/未通过的区别及证据定位。补齐优先原4482终态，再按变化边界接线、真实新成交及消费者、双策略真实同时在途；原费用/历史归属及原生查询缺项单独保留，Tick/分钟历史按用户范围排除。旧10月8日单策略部成记录不冒充共享账本已验。现有一证券唯一owner限制也单列，避免把未实现分仓写成仅待测试。仅本地文档整理，未发RPC、未改运行组件、未恢复业务。
+
+<a id="daily-history-validation-20261015"></a>
+
+## 2026-10-15 晚间：按日频/周频需求补日线长历史、现金除息及其他查询边界
+
+用户明确不要求Tick、分钟历史验证，当前验收范围相应收窄。QMT核心仍同一qmt-gate-core-pipe-v1/0aca/.65，未升级上游或改终端代码。36个有限外部读case，数据准备使用已部署signed prepare_history、先持久manifest，每个确切窗口一次、共3次原生down_history_data（两证券、全1d）。没有市场token批量、外部SDK行情、后台全市场下载、数据代填或金融接口。旧窗口初空和未订阅最新日线落后一天均保留，不以结构/RPC成功算行情通过。
+
+- 510300.SH20161010—20261015原始/前复权/后复权均2433条，交易日期逐条等原生SH日历、排序去重/OHLC价量额检查通过；20161010—14单独五条真实旧数据通过。
+- 600036.SH20250708—15六日raw与四模式数据，现金事件20250711单日/范围原生factor相同；interest2元/原股、零送转配股，匹配招商2025-037官方实施公告。raw前收48.24减2为除息日preClose46.24；各模式局部OHLC仿射/比例跳变通过。实际交易涨跌不被当分红，未用close差额替代理论除息参考。
+- 最新20261015原始与front/front_ratio OHLC一致、官方上市20020409起三日raw与back/back_ratio一致，作为本终端经验基准；不同请求窗口相同日期值一致，多证券结果与单证券逐值一致。局部validator无完整锚点本身保留UNCONFIRMED，独立锚点观察单列；不把经验值当厂商正式全算法承诺，dr方向与其他送配/股改事件未证明。
+- get_sector_list禁fallback明确不可枚举；get_history_trade_detail_data查询14日ORDER/DEAL均函数未绑定，不能把空返回或中央事件读当柜台历史通过。
+- 600036合约OpenDate原生0，与公司官方上市日期20020409矛盾，保留原值并单列元数据异常。日线2002真实数据可读不等于该字段正确。
+
+外部纯validator15项含坏日期/量价/OHLC/10股单位误差/原样冒充复权等负例通过。另8组本轮真实wire通过实际0.65 SDK BigQmtXtData及还原器离线消费，长序列日期索引/7字段/多证券值逐值相同，禁网络且未有隐藏补数/缓存/公式调用；不计作8个新现场。最终账户查询仍3原委托(4457全成、4464撤销、4482未结束)、1原成交、0022363700；原预留和正常业务暂停/ETFhold未动，未作费用结算。原4482不能因行情测试而被视为结束或释放。raw证据及汇总在data/daily_history_validation_20261015，未提交私有数据。
+
+官方事件依据：[2025-037实施公告](https://s3gw.cmbchina.com/lb5001-cmbweb-prd-1255000097/CIOAMananger/20250703/81743816-81c2-4e5d-b2c1-c2f00a1025d6.pdf)、[公司2009年报6.8上市记载](https://file.cmbchina.com/cmbir/20100414/59386311-bf15-4268-8ecb-f74d57905443.pdf)；因子单位与口径依据迅投官方innerApi/nativeApi，见adjustment-semantics.json。
+
+<a id="core-working-cancel-unconfirmed-20261015"></a>
+
+**19:00收尾：** 原4482仍native50/filled0/冻结1360.2856、中央ACTIVE/reserve1380，持仓3700/可卖3600、唯一原4457成交不变。撤单未确认、未启动fill新单，不能判通过。跟进按约暂停，原预留及spent helper原单记录保留；下一交易日盘前按原账户/20261015/意图/remark核终态，不能凭空结果或跨日复用ID释放。没有新增次日交易排期。证据followup-1900.json。
+
+**用户GUI对照补充：** 17:40:25手工仅撤4482被柜台[251013]不能重复撤单/UI-61拒，实际native日志与截图一致。初次API撤单已到柜台，不能将第二次拒绝倒推为初次没派发，也不能当原单已撤或确定盘后撮合截止。17:42:37仍50/0/reserve1380。停止新fill试验及任何重复cancel，用户无需再次操作。既有t-1仅改为今天18:00/18:30/19:00原单只读复核，终态关闭或19时仍未明则保留预留并停跟进，不新增次日交易。
+
+## 2026-10-15 17:29起：新核心真实工作单、同键及自有RPC恢复通过，原单撤销未确认
+
+用户明确要求今天能做的盘后补测自主继续。根复用原SharedOrderCoordinator/真实中央ledger，通过新增外部CoreRpcClient把原0.65 SDK别名规范化到签名pipe；正常.53网关、Policy/ETF/R5业务均不恢复。外部精确manifest两阶段，仅working BUY10000223613.60/fee20和在前单权威DONE0后才可能fill10015.01/fee20，新增总成交上限100，17:25—18:00发单窗；真实原生收盘报价明确过时参考，非伪新鲜，正常生产时段/行情保护未改。真实backup在忽略目录，单sender18022，HTTP认证+串行lock+单发/单撤计数，未新增QMT代码复制。SDK别名映射及真实只读预检通过，审阅指出构造/property、manifest漂移和原生身份绑定缺口均在发送前修正。
+
+唯一core15-working-ee46a16da1bf/intent5db12d36e6a54f34bbb95c8ded9f389f，17:29:39真实4482 BUY10013.60，native50/filled0及实际SDK委托回调一致。原生_source保存账户/日/证券/SZ/数量/remark，原单raw查询再校验合同/side/limit全身份；ACTIVE同键重放无第二派发。17:30:00仅关helper独占两RPC句柄、换0句柄新transport，独立eventspipe保持、单发计数1保留，随后真实refresh找回同4482 ACTIVE/预留1380。仅证明客户端边界，不是桥server/柜台断线。
+
+17:30:04原生日志明确CTradeClient.cancel4482及REQ，.210收到RESP error空；3秒无54，桥合成cancel_error“cancel was not confirmed after63 lookup(s)…stillstatus50”，SDK原契约折为-1导致中央CANCEL_REJECTED，但真实native与后续独立查询仍50/0，预留1380未释放。不能把ACK当终态，不能把合成错误当原生明确拒单。旧与新核心7个取消/查询函数逐AST相同；离线反例另证旧watch缓存50可遮蔽freshquery54，因此63lookup并非63次柜台读取，但本次独立原生也50，不能据缓存反例假定已撤。根暂停新增fill(submit0)，已请求用户一次GUI仅撤4482作清理/对照，不重启，不重复发撤。
+
+外部facade源级修正三种合成超时/查询失败/未找到提示为TimeoutError保留不确定，不自动retry、不让SDK误成明确拒绝；true/显式false/终态56或57仍原契约。25项facade及合计150定向检查通过，公开源/测试/README已选择性推自有origin4021789；helper早已加载旧模块，未热换，所以这不是4482现场已修。skill DIFF专项审计在review.md，取消终态路径FAIL如实保留；不等全部共享验收失败或新桥完全不可用。待原单终态/用户对照后继续，不为覆盖成交而扩大风险；费用、ETFhold及正常暂停保持。
+
+<a id="core-decoupling-20261015"></a>
+
+**17时现场补充：** 用户替换后正常冷重启，实际PID43900/16:56:10。新qmt_gate_core成功回family/protocol/source/Python3.6.8，实际签名control_probe(native_calls0)通过、错误key与已用nonce均拒，启动截图RPC/App native均False。15项首轮查询正常回包；ETF三日none/front有效OHLCVA，今天两证券分钟初次subscribeFalse为空，外部JSON改subscribeTrue后取回14:58/59/15:00价量，含零成交填充分钟，未用“200”或空表算数据通过。日线窗口未跨分红，Tick/五档是收盘快照，不称新鲜盘中。events pipe真实连上，单ETF订阅ACK/keepalive/原owner清理及本客户端线程join/句柄关闭通过，盘后没观察新帧，因此重构后新quote/trade/error回调尚未现场覆盖。原4457全成、4464零成撤、唯一成交ID/金额1483、cash9192425.83/冻结0及8持仓前后相同。未发任何新单/撤单/历史准备。PolicycontrolFalse、ETF hold/R5保持，8最终费未证。
+
+最后125项离线检查通过（补原生accountkey不落外部结果文件）；实际查询结果认证在data/qmt_core/live-verification-summary-20261015.json。QMT候选在所有外部JSON对照期间未再修改/复制。通用builder/鉴权/外部controller/只读CLI/相应测试与patches README已选择性commit并推自有origin `6981169`；候选里的私有key/账号、原始结果、账本及详细日志未提交，其他monitor/AGENTS改动未动。旧正常.53及SDK未升级，正常业务未恢复。当前不需要用户再次复制或重启。
+
+## 2026-10-15：QMT核心与外部业务、测试分离，离线通过、待现场重载
+
+用户明确以职责分离为目标，不要求缩短QMT源码。新builder从本地已审阅fixed-working基线生成稳定`qmt-gate-core-pipe-v1`：只用原生适配器容器，不构建SignalTradingApp/信号源/策略账本，不运行内部选价/信号tick；adjust仅drain RPC和执行回报flush。保留原生查询、行情/成交回调、持仓/委托/成交字段和原生SDK实际False。去除固定证券/日期/价格/manifest，外部通过JSON传参。按依赖闭包从嵌入表移除18个无用模块，正常网关/业务/SDK版本保护未迁移。
+
+外部`pipe_control.py`一写一读无自动重试；签名绑定完整参数、RPC request ID、账号及boot会话、短TTL和单次nonce，预claim验签避免未授权缓存占位，原生派发前消费。金融仍须原中央持久Coordinator，不把控制key交给策略；QMT内存去重不等于跨重启持久恢复。签名`prepare_history`仅原生down_history_data单证券有界日/分钟四参调用一次，无自动下载或函数名重试，返回`history_complete=False`，随后实际K线值/日期仍须外部认证。
+
+124项离线检查通过：真实生成loader/init、实际RPC/App nativeFalse/raw ContextInfo、回调发布入口保留、实际PipeControl→生成service的只读/签名探针/假原生单次提交与撤销/准备、同ID去重/坏MAC预claim拒/跨boot和nonce复用拒、bool金额数量拒、参数冲突与越界拒、只读CLI无--live不连接/金融入口禁/只关自有transport。未访问实际QMT/真实pipe/经济库；不能作为新核心现场通过。源码GBK/UTF8同源、Py36语法及当前builder一致；候选`data/qmt_core/QMT_CORE_COPY_UTF8.txt`与私有key只本地保存。
+
+已请求用户一次同Demo保存新核心后正常冷重启；目前待回复，不再请求重复操作。后续仅验证新family/协议/实际nativeFalse、查询及非金融control_probe，确认QMT允许HMAC/随机数；不报撤单或准备新历史，不恢复Policy/ETF/R5。日常策略、账本、测试参数修改可外置；原生适配/通信内部变化仍需更新QMT。通用磁盘壳曾FileIO被拒，未恢复外部Python加载或远程exec。当前运行实例仍旧耗尽fixed-working候选，不能混用新旧身份。
+
+<a id="working-recovery-cancel-20261015"></a>
+
+## 2026-10-15 15:22—15:31：单一工作单调用者恢复、撤销及Policy订单历史消费
+
+用户新增授权后，唯一`work15-16d88d0cd13c4028`/intent85d5ec4741954401b651d7a1df49e05e，模拟8880656477/002236 BUY100限价13.60，15:22:40柜台4464 ACTIVE50/filled0。客户端仅受控丢弃已收到的HTTP响应体，经原请求lookup找回；同键ACTIVE重放sent_againFalse。根只在串行helper中关闭两只自己的RPC客户端句柄、创建0句柄新transport，保留单次发送计数及独立事件pipe，随后真实refresh重连仍同一ACTIVE4464/filled0/预留1380。未停止QMT/服务端/券商连接，不称真实网络丢包或桥柜台断连。
+
+15:23:16原单cancel ACK，15:23:18权威DONE54/filled0/reserve0，原生事件50→54，无本单成交；发送1/撤1。原生cash本单发前15:22:39与撤后均9192425.83/冻结0，Policycash550115.41/reserve398.29/available549717.12及ETFcash499991.24不变。4457刚全成后9192431.33至本单发前的−5.50已提前出现，不归撤单，不猜最终费；8笔pending/ETF hold保留。
+
+根15:31在原监督器/Windows任务均disabled、无业务engine并持原mutex下，以真实认证历史HTTP及原SDK/callback/engine把4464账户/日/意图/状态54/filled0正常写入实际Policy订单历史；重复及重建后不新增成交或改经济量，仍129/3700/cost57493。备份/维护结果通过，未手改快照或成本，维护实例重建不等于正常业务恢复。原18020/18021自有helper全部关闭，无新发送者。证据`working-terminal-receipt.json`、`working-*`和`maintenance-working-consumer-result.json`。双策略同时真实在途、自然部成竞争和桥/券商在途故障仍未验证。
+
+<a id="afterhours-fill-and-real-consumer-20261015"></a>
+
+## 2026-10-15 15:04—15:11：盘后模拟单真实全成，原Policy实际消费者补接及重建去重通过
+
+用户指出模拟盘盘后可能成交，并明确要求继续尝试。根采用独立的一笔新请求，不修改正常生产盘后保护，不把未到柜台的recover15请求改价/换经济内容重发。唯一`after15-b342162c667f416f`，Policy/模拟8880656477/002236 BUY100，固定限价15.01、最多gross1501、fee预算20。专用候选phase=fixed-policy-afterhours100，server与helper共同限定20261015 15:05≤时间<15:30；正常生产`SharedOrderCoordinator`源码未改，仅该受限认证分支的实例显式require_market_session=False。其他账户/身份/预算/份额/唯一manifest/单次guard/未知不重发/持久中心准入仍保留。只有根任务发送；子任务只准备和审阅。
+
+新源沿用严格冷启动及已修`{'stopped':False}`契约，17项实际guard/cold失败及成功路径通过；独立实际生成AST/helper审阅通过。用户按先保存新代码再退出/重开顺序，新PID51844/15:04:14，同一Demo真实metadata/唯一request和native对象False证明通过。实际两个nativeFalse位于一条多行日志块，根本次正确关联同一15:04启动记录。原独立qmt_ro_demo_20261014管道继续使用，没有Redis/native SDK；正常Policy/ETF/R5业务未恢复。
+
+15:05:55认证预检成功，原生当日无工作单、中心无执行在途，真实事件pipe句柄及线程已连接。收盘参考Tick明示为20261015 15:00:00，last14.83、stockStatus5/openInt15，**不是伪装的新鲜连续竞价行情**；受限试验接受同日>=14:55且age<=1800秒的参考，保留真实时间、可信上下限13.48—16.48、PriceTick0.01/整倍、InstrumentStatus0/VolumeMultiple1检查。盘后读取支持不推论所有券商/真实资金都支持盘后撮合。
+
+15:05:58固定一次提交返回UNKNOWN/柜台4457；15:06:04权威refresh确认DONE、filled100、状态56、remaining_reserve0、execution_pendingFalse。真实成交为100×14.83=1483元，成交ID1010000434557985，intent80223fb212834e289053742edad25a77，全部原生字段与中心receipt及用户截图一致。`afterhours-native-push-proof.json`保存原生exec:order50→exec:trade→exec:order56，其中_native_source明确账户8880656477/日期20261015/成交金额1483；SDK别名回调另标记录，不以估算或默认身份替代原生事实。order query native时间15:05:32、trade native时间15:05:58均原样保存，不改写成根接收时间，也不据此做延迟统计。
+
+原生commission0.31143000000000004，显示0.31，与用户成交页手续费0.31一致；中心仅暂记0.31、仍保留19.69费用预算，最终费UNCONFIRMED。原生cash9192431.33/冻结0，相对此前9193914.33即时只减少1483元，不以此断言最终费用为0、0.31或5元。新单后总8笔最终费pending，ETF operator_hold保持，不套费率或用现金差确认。中心Policycash550115.41、总预留398.29、可用549717.12；ETF现金499991.24/预留19.74/可用499971.50保持。原生与中央002236总量3700/可卖3600，今日新100不可卖，旧14日100的T+1已由正常对账同步。本轮实际提交1/撤单0，无反向交易；全成单不再撤销。
+
+15:08:06相同body重放返回同intent/DONE/sent_againFalse，查询无第二柜台单。这是终态幂等，不是客户端在途丢回包、桥/柜台断线或双策略同时真实在途。新单在观察前已全成，也不能算部分成交与撤单竞争通过。14:57旧恢复HTTP请求仅由本地cutoff拒绝，柜台发送0的结论不变。
+
+### 真实暂停Policy消费者加载
+
+先准备并审阅`maintenance_consumer_candidate.py`：真实原认证`api.get_strategy_events`通过localhost18017提供固定14日GET，仅中央SQLite mode=ro/query_only事务，无broker/普通app lifespan/写路由。客户端使用实际Policy已配置身份和原SDK，凭据仅在应用内用于本地认证，不输出。持原Global\QmtPolicySupervisor mutex，复核control disabled、任务Disabled、无业务engine后才进入实际库写边界；Windowsvenv launcher最初被当另一个writer拒绝，根确认它是本进程祖先后仅豁免带同脚本名的自身祖先，仍拒独立引擎。
+
+15:04:28预读通过后SQLite备份原库，原MainEngine加载目标真实symbol配置、restore checkpoint，再经原MyXtCallback/emit_event一次归一化和正常_handle_event消费14日3819；无伪Task、无直接SQL成本更新/经济库重建。实际Policy127→128、0022363500/54509→3600/56010，预算45491→43990；重复读取，再关闭/重建维护引擎读取仍128/3600，不重复。`maintenance-consumer-result.json`与`maintenance-invariance.json`记录实际写入，其他标的经济字段未变、probe15.85/grid2/原规则保持。正常strategy_loop、worker、gateway connect/place/cancel与SMTP被硬拒；维护会话不等于恢复自动Policy服务。
+
+新15日4457被中央接纳后，另准备固定新receipt的`maintenance_afterhours_consumer_candidate.py`，同一保护条件和真实认证GET，经localhost18019固定day15取1委托1成交。15:09:51完成原引擎正常消费，实际Policy128→129、3600/56010→3700/57493，预算43990→42507，原始trade date20261015/time150558保留。再次补读以及重建维护引擎再补仍129/3700；`afterhours-final-invariance.json`证其他标的经济字段不变、中央/原生3700/可卖3600匹配。原生命周期外的旧历史警告继续忽略，不应用旧洞记录；没有解除费用hold或修改投资规则。
+
+两阶段备份分别`policy-pre-maintenance-20261015-150428.sqlite3`与`policy-pre-afterhours-maintenance-20261015-150951.sqlite3`。脚本有严格固定基线，**不要重复apply**；未来实际新成交必须按新真实增量及正常checkpoint处理，不能把旧127/3500或128/3600强行重建回来。新来源确认和其他消费者都不可读取旧保存JSON假装网络；本轮确实走真实localhost认证HTTP到真实中央RO账本。
+
+辅助读快照脚本曾在清空环境后首次导入asyncio/aiohttp遭Windows 10106/SSL本地初始化失败，属于根读工具导入顺序错误，未发金融；在正常环境先导入依赖再使用清洁pipe环境后只读重查成功，不把它算桥/柜台断线。最终只有这一个金融dispatch。
+
+### 收尾与仍缺项
+
+15:10所有经济结果核对完成，原生/中央无执行在途、冻结0，Policy实际129/3700/57493且监督器enabled=false。根关闭自有金融18018 PID72904/53972及两个维护HTTP服务18017 PID50696/9924、18019 PID8544/78140，监听端口已消失；未停止QMT51844。当前同一Demo仍是已耗用固定盘后候选，metadata orderTrue表示固定方法存在，不是正常业务已开；单发fence已用且15:30后截止。不要为了恢复历史只读而擅热清模块。
+
+本轮新增实际通过：模拟盘后受理及真实成交、原生与SDK回报/查询、终态同键幂等、原中央准入、14日及15日实际Policy受控加载/补接/持久化/重建去重、实际T+1份额同步。未覆盖：两策略同时真实工作单、自然部成后撤/竞争、在途桥或柜台丢回包/断线、最终8笔费用、完整ETF轮动与R5；资金缓冲容错方案尚未实施。正常Policy/ETF业务继续暂停。t-1只做15:20/30收尾复核至15:31，不发新单、不重开已停helper，不重复同一完成通知。
+
+<a id="late-recovery-window-20261015"></a>
+
+## 2026-10-15 14:46—14:57：并行检查完成；单一恢复订单被截止保护拒绝，未现场报单
+
+用户要求赶收盘测试，14:47明确授权并行。根保持唯一金融发送者，另三个任务仅检查消费者加载、两个策略认证并发读、候选安全。实际14:47:24新鲜Tick002236 last14.83/bid14.82，限价范围13.48—16.48、tick0.01，无当日委托。根准备一笔新Policy BUY100×13.60低限工作单，fee_ceiling20，唯一`recover15-e5153f41ace24f05`，拟复用该单做客户端丢响应/同键补查/撤单。没有第二个经济请求，没有重发3453/3819，不动ETF hold。
+
+新候选`data/shared_resume_20261015/QMT_RECOVERY_20261015.py`及UTF8复制文件，复用14日固定守卫和实际共享ledger/Coordinator，更新当日guard/helper/day/calendar/metadata，保留原pipe名称和真实上游0aca9d5身份；严格无旧模块冷启动，拒热清理，不在顶层查询native。固定报单仅100股/13.60/policy/原remark，server及helper真正派发前均14:55截止。helper POST另查新鲜Tick/可信上下限/tick整数倍/明显低于盘口；不启正常app lifespan/业务后台。原guard/hard-disable守卫保持，生成候选独立审阅完成。测试17项直接guard/冷启动契约、5项认证helper边界通过，均无真实金融。
+
+现场发生两次启动问题：14:50:34用户重启，14:50:57终端先自动启动旧只读Demo，14:51:19新候选严格冷检查因此拒绝；14:51:42用户再次正常重启，新PID67964。14:52:14候选冷检查返回bool False，但原CORE随后访问`_demo_reload_result['stopped']`，报TypeError。**这是根本次修改错误，初始离线检查和审阅遗漏返回值消费者，不是QMT柜台拒单或旧模块安全规则错误。** 失败在任何bridge模块装载之前，未报单。根改为`{'stopped':False}`，补实际clean-success契约检查（最终17项），独立复核所有消费者仅此一处；用户同会话全量重复制后新源成功，无须再重启。原前失败不删除或冒充通过。
+
+实际新源启动块包含RPC/App nativeFalse；日志为一条带时间的多行output，根最初把“每行含14:54时间戳”误作筛选条件，未抓到后续无时间前缀的False行。这项检查本身又耽误窗口，不应归咎用户。完整输出回看两False存在；固定候选在service.start前也有实际对象False拒绝检查。14:54:37真实ping及metadata已证phase=fixed-policy-recovery100/唯一request/orderTrue。根14:54:50启动独立helper18016，真实事件pipe连接句柄/线程证明通过。认证预检于14:55:01才完成，包含当日沪深日历、新鲜Tick、可信价格、中心无执行在途、原生工作单0；此时已过本候选新发单截止，未执行丢ACK试验。
+
+用户随后明确说“可以发、试一试”，根14:57:16经同一受限策略HTTP入口提交同一固定payload一次，未修改任何保护条件，返回409 `submit cutoff14:55`。此请求在broker.ready/SharedOrderCoordinator之前被拒，随后认证lookup返回null。持久manifest为HTTP_REJECTED_CUTOFF_NO_BROKER_DISPATCH，HTTP提交尝试1、柜台派发0、撤单0；不把它叫作QMT/柜台拒单，不将未知发送结果换key重发。证据`late-http-attempt.json`与`recovery-lookup-145716.json`。14:57:41实际SDK/native只读今日orders=[]、trades=[]、frozen0、cash9193914.33，保存`late-final-native.json`。
+
+根只关闭自有隔离helper PID28056/15708（事先核进程命令为isolated_recovery_gateway.py），事件/RPC句柄随其退出；未停止QMT67964。当前同一QMT Demo仍是**已过硬截止的fixed-policy-recovery100**，metadata orderTrue只表明固定写方法存在，不代表现在能发新单，guard会拒截止/异日请求；不应按下方history-readonly-v3旧身份继续测试。回到完整只读版需后续正常会话更换，不能随意热清理此候选。
+
+并行结果：`parallel-dual-readonly.json`为两个实际SDK客户端经过原认证API/ASGI、真实中央备份的测试副本，10个并发任务、25个GET、峰值在途读取10；Policy昨天2委托1成交、ETF0，无串读；错token/缺token403、ETF读Policy3819意图404；柜台/金融0、原备份/测试副本表行相同。这不是两个真实工作单。`parallel-consumer-readiness.json`为5项最小消费者测试与实际Policy虚拟环境SDK导入路径检查通过，实际库仍127成交/11529快照、3819成交ID行0，未启动Policy业务或写实际库。维护消费者尚在准备/监督器互斥检查，实际补接不算完成。
+
+结论：本轮交易窗口未完成真实在途、客户端丢响应、同键重放及撤单，不能把尾盘接口保护拒绝升级为这些场景通过。已完成的并发认证读取/源加载就绪、真实行情日历/事件连接预检分别保留。资金容错方案尚未实施，7笔最终费/ETF hold/Policy暂停/R5保持，不在尾盘改保护或另造订单来凑验收。
+
+<a id="historical-min5-recheck-20261015"></a>
+
+## 2026-10-15：15条历史流水按最低5元及费用口径逐笔复核
+
+用户新截图查询10-07至15日，显示8/9/12/13/14日共15条；8日至13日14条与既存`data/preopen_20261014/cashflow_export_20261008_13.txt`一致，加入14日2742。只读实际Policy SQLite历史，按证券/日/订单聚合数量×成交价，缺ETF及3819的部分用中央已接纳fills补齐。所有流水关联仍按日期/方向/金额形成候选，截图本身没有合同/证券字段，不能自动升级为可信逐单结算凭证。
+
+Decimal逐项结果保存`data/fee_review_20261015/historical-min5-recheck.json`。15条流水相邻14个余额连续检查全部通过：上笔余额+本笔发生额=本笔余额。这只证明可见区间现金算术连续，不证明区间外或本地历史完整。
+
+| 日期 | 候选证券/订单 | 成交额 | 流水净额 | 候选总费用 | 最低5元解释 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 10-08 | 588000.SH/2191 SELL | 31640.00 | +31635.00 | 5.00 | 数值吻合 |
+| 10-08 | 002906.SZ/1805 BUY | 10472.00 | -10477.00 | 5.00 | 数值吻合 |
+| 10-08 | 002906.SZ/2162 BUY | 13085.00 | -13090.00 | 5.00 | 数值吻合 |
+| 10-08 | 300468.SZ/3682 SELL | 89325.00 | +89270.93 | 54.07 | 需大额卖出收费口径 |
+| 10-09 | 601138.SH/1395 SELL | 87812.00 | +87757.95 | 54.05 | 需大额卖出收费口径 |
+| 10-09 | 688981.SH/1725 SELL | 84345.16 | +84293.25 | 51.91 | 需大额卖出收费口径 |
+| 10-09 | 603259.SH/1914 BUY | 15616.00 | -15621.16 | 5.16 | 吻合5元+假设沪市过户0.16 |
+| 10-09 | 002906.SZ/2485 BUY | 22707.00 | -22712.00 | 5.00 | 数值吻合 |
+| 10-12 | 510300.SH/1219 BUY | 440.00 | -445.00 | 5.00 | 数值吻合 |
+| 10-12 | 002738.SZ/3407 SELL | 86262.00 | +86209.78 | 52.22 | 需大额卖出收费口径 |
+| 10-12 | 002236.SZ/4361 BUY | 3104.00 | -3109.00 | 5.00 | 数值吻合 |
+| 10-13 | 601888.SH/972 BUY | 25047.00 | -25052.25 | 5.25 | 吻合5元+假设沪市过户0.25 |
+| 10-13 | 601888.SH/998 BUY | 5004.00 | -5009.05 | 5.05 | 吻合5元+假设沪市过户0.05 |
+| 10-13 | 510300.SH/2318 SELL | 431.50 | +426.50 | 5.00 | 数值吻合 |
+| 10-14 | 002236.SZ/3819 BUY | 1501.00 | -1506.00 | 5.00 | 数值吻合 |
+
+其中8笔费用恰好5元，与最低收费现象一致；这不证明套用已见原生费率后全部低于5元。特别是10-08的588000成交31640元，若沿用后来ETF回报的万3费率，算得9.492元大于5；该旧成交未保存费用字段，因此这一行还涉及最终费率口径，不能只说“最低5元”。另3笔数值吻合最低5元+成交额万0.1的沪市过户假设；不是15笔全部只要max(5,原生佣金)就能对齐。原10-13分析曾以大额卖出反推约万1.05非税费用，此次沿用诊断假设：`max(5, round(gross*0.000105,2)) + round(gross*0.0005,2) + 沪市round(gross*0.00001,2)`。四笔预测54.04/54.01/51.87/52.19，对比流水尚差0.03/0.04/0.04/0.03；这是残差，未证明具体源于费率、分笔/分项取整或其他项目。没有继续调参拟合到分，也没有将假设写成模拟柜台正式费率或真实资金法定标准。
+
+特别是002738 SELL原生commission合计61.24602，候选总费用52.22；仅补最低5元无效，原生回报与结算费率/字段口径仍不一致。另10-09本地600660.SH/4893 BUY10858及4899 BUY5430两条记录未在该截图匹配，旧归属问题不被最低佣金消除。
+
+本轮仅只读计算及保存核对，不新报撤单、不改费率/回测设置、不确认7笔pending最终费、不改中央/Policy经济历史、不解除ETF hold或恢复Policy。结论是8条费用金额为5元、3条数值吻合5元加额外沪市费用假设、4条大额SELL大体模型仍有分级残差；最低收费并不是已证明的统一费率规则，不能宣称所有资金差异已完全结清或已证明串账。
+
+<a id="fee-cashflow-2742-20261015"></a>
+
+## 2026-10-15：昨天新增资金流水2742与3819费用候选核对
+
+用户提供模拟8880656477资金/股份流水，日期范围2026-10-13至10-15，并允许必要时再下模拟测试单；本轮选择先核已有成交，没有新建交易请求、启动发送者、报撤单或恢复Policy。普通成交查询是否可显示昨天经用户检查为不可用，不再要求重复寻找。Computer Use实际读取同一流水窗确认下列数字；双击/右击流水及点击左侧成交未见页面切换，未把这些动作声称打开了合同明细，后续GUI操作由用户配合。本轮未查询真实资金终端。
+
+新增14日18:13:40证券买入，流水2742、发生金额-1506.000、余9193914.330。该表证券/成交价/合同为空，发生数量0.00；这不是一份含3819合同身份的结算单。原始用户截图codex-clipboard-36363e16-ac25-4148-9e7d-bf8edef56d0b.png与实际窗一致。13日原三行1018/1019/1020保持。
+
+与已保存真实3819成交100股002236×15.01/gross1501作**条件核对**：若2742确属3819，费用为1506-1501=5.00元；原生DEAL commission0.31521000000000005，仅暂记0.32；5.00-0.32=4.68元待补差。新流水末余额与今日13:34桥实读cash9193914.33相同；较昨日成交后盘中cash9193913.83多0.50。算术支持结算口径变化，但不能据此认定现金差具体属于哪种退款/佣金/杂费，更不能据此修改历史成本或套真实佣金率。5元总额也不能拆成已经证明的5元佣金、零税费。
+
+保存`data/fee_review_20261015/yesterday-cashflow-candidate.json`，Decimal算术确认candidate5.000、已暂记0.32、候选差4.680和余额相符。`confirm_final_fee`需要可信来源明确绑定账户/日期/证券/方向/原子合同/gross/net/fee；当前未调用该入口、未伪造BROKER_ORDER_SETTLEMENT。7笔最终费仍pending，3819保留19.68剩余费用预算，ETF operator_hold保持。没有再跑重复offline费用用例来冒充新增实际结算证据。
+
+用户最新要求：后续需要查具体哪页应直接告诉用户，工具点击太慢；用户检查不到昨天成交则保留该限制，不反复要求同一步。若后续获得带3819/证券/成交身份的券商结算凭证，再走已有可信费用确认与去重路径；仅金额流水不能自动最终结算。新的订单不能立即补齐昨天的合同字段，最终流水有滞后，本轮未为核差额外加仓。
+
+<a id="shared-resume-paused-20261015"></a>
+
+## 2026-10-15：Policy暂停期间继续共享账户逐项验证
+
+用户明确Policy已暂停，继续排查旧问题和未测项。本轮不启动Policy/ETF，不打开桥金融写、不恢复旧M01—M08发送者，不新报撤单、不重发14日原单或历史数据准备。当前实际pipe身份history-readonly-v3/orderFalse，模拟8880656477，QMT PID9136；只读资金/持仓/当日委托成交正常，0委托/0成交/冻结0。现金9193914.33较14日晚+0.50仍未归因，不能据此猜费。中央control/strategies/instruments/intents/fee_accounting前后逐表相同；实际Policy仍127成交/11529快照。没有恢复投资规则或修改实际经济历史。
+
+### 发现及最小修复
+
+**HIGH：暂停跨日后，默认恢复读取可漏已DONE成交。** `shared_account.accepted_events(strategy, day)`有持久日期材料，但`SharedOrderCoordinator.scoped_events`及HTTP/SDK只取当天，Policy正常refresh流程也只取当天events。14日3819已DONE，15日仅查当天不能把该成交送至暂停的Policy。反例保存于`data/shared_resume_20261015/history-repro.xml`（修正初版测试fixture后，两条TypeError稳定复现）；没有把空当天结果说成昨日已消费。这是读取/消费衔接缺口，未发现新增重复报单。
+
+修复仅扩展现有读取：`GET /strategy-accounts/{strategy_id}/events?day=YYYYMMDD`，原策略凭据及隔离不变；拒非法日历日/格式/未来日，不调用柜台/refresh，不改经济账。不传day保留当天行为；显式日期返回`event_day`，SDK遇旧服务器忽略参数或回显错日直接失败，防止将旧接口空结果误认已补读。Policy `replay_shared_day(day)`使用原同步锁，只从已配置认证SDK读已接纳事实；整批先验账户/日期/intent，再经原callback归一化一次、原engine持久去重。它只提交消费事件，返回数量不等于引擎已消费；本轮没有自动挂到策略启动或打开交易。local_rejections未通过此手工补读重新发给引擎。该显式补接入口仍需在受控消费者会话中加载和调用，不是已完成正常启动自动追赶。
+
+### 逐项结果
+
+| 功能 | 本轮结果 | 范围/证据 |
+| --- | --- | --- |
+| 新桥身份、资金/持仓/今日委托成交读取 | 现场只读通过 | `data/shared_resume_20261015/current-readonly-state.json`；金融调用0，账本写0 |
+| 策略资金/持仓隔离、跨策略拒操作、幂等和UNKNOWN保护 | 离线定向通过 | `gate-final.xml`，279项含原264项和新增15项，不算279次现场交易 |
+| 拒收成交不可导出、金额/价格/佣金/超量校验 | 离线定向通过 | `test_shared_committed_events.py`、`test_shared_broker_amount.py`、`test_shared_pro_review.py` |
+| 费用延后、预留、超预算持久阻断 | 离线定向通过，最终费用仍未证 | `test_shared_final_fees.py`、`test_shared_sale_fee_reserve.py`；7笔pending保留 |
+| 跨日成交ID复用、丢ACK、重复/乱序、持久化失败回滚 | Policy定向通过 | `policy-final.xml`，81项，不代表真实柜台丢包/断连通过 |
+| 指定日认证补读、旧服务忽略参数、非法日期及策略隔离 | 新增15项通过 | `tests/test_shared_history_events.py`；HTTP参数错误沿用422，首版误期望400已纠正 |
+| Policy显式补读/批次拒收/同步锁/恢复去重 | 新增5项通过，包含在81项 | `../policy/tests/test_shared_history_recovery.py` |
+| 3819真实receipt进入原Policy引擎 | 真实历史的副本集成通过 | `actual-consumer-result.json`：SQLite只读备份→测试副本→原认证ASGI/API/SDK→callback→engine；3500/54509→3600/56010，127→128；重复和重建引擎后再次补读仍128。没有伪Task/手改实际成本/直接重建账本 |
+| 昨日100股今日T+1可卖更新 | 现场观察+副本原对账通过 | `actual-t1-clone-result.json`；新桥实读总量/可卖3600/3600，中央副本正常reconcile_positions更新3500→3600，现金/费用/fills/intents不变，600660仍UNASSIGNED；实际中央尚未更新 |
+| 双策略同时真实在途 | 未覆盖 | 新桥金融写仍关闭，ETF费用hold未解除，不额外发单凑条件 |
+| 自然部成后撤余量、撤单成交竞争、原生错误回报 | 未覆盖 | 不制造成交/错误、扩大数量或将离线反例写成现场 |
+| 桥/柜台在途断连和丢回包 | 未覆盖 | 模拟客户端超时/本地存储故障通过不等于该项 |
+| 全口径最终费用、完整ETF卖再买轮动、公司行为 | 待证/缺前提 | 保留7笔预留和operator_hold，不按现金差或佣金率猜费 |
+| 定时重启18028告警根因 | 未解决 | 08:52首告早于桥执行，09:20单次重启通过仍仅对照 |
+
+### 执行与部署边界
+
+网关279项、Policy81项、实际历史副本2项全部通过，集合之间存在语义重叠，不合成为现场覆盖率。Policy旧Pydantic弃用提示1项，不影响本轮。Python静态扫描覆盖本次4个生产文件，未发现其有限语法模式；`git diff --check`通过。早期私有测试因Policy环境未安装httpx而收集失败，改用现有测试的原生ASGI请求驱动后两项通过，未安装依赖。原始失败记录保留本地。
+
+源码尚未部署/安装到运行网关SDK，实际Policy未接纳3819；没有新建正常发送者、重启QMT或服务，没有提交/推送本轮修改。后续先在保持暂停和无金融写的受控消费者中加载日期补读并核对正常去重/持久结果，确认与3600实仓一致，再单独决定自动业务恢复；不能以本轮副本通过跳过实际加载验证。资金费用、ETF/R5与未覆盖项继续保留。其他monitor/AGENTS改动没有覆盖。
+
+### 本次增量的审计边界
+
+审计模式：DIFF
+识别模块：execution, live（限定日期补读与原消费者的本次增量）
+强制规则：QSA-08, QSA-09, QSA-10, QSA-11, QSA-14, QSA-15, QSA-16, QSA-17, QSA-18, QSA-35, QSA-36, QSA-37, QSA-40, QSA-60, QSA-61, QSA-62, QSA-63, QSA-64, QSA-65, QSA-66, QSA-67, QSA-68, QSA-69, QSA-70, QSA-71, QSA-72
+扩展规则：QSA-EXT-11, QSA-EXT-12, QSA-EXT-13, QSA-EXT-16, QSA-EXT-17, QSA-EXT-22, QSA-EXT-24, QSA-EXT-25, QSA-EXT-26, QSA-EXT-37, QSA-EXT-38, QSA-EXT-41, QSA-EXT-47, QSA-EXT-48
+规则来源：核心层 QSA-01..72（视频衍生，冻结）+ 扩展层 QSA-EXT-01..52（独立复核）
+审计者独立性声明：同一助手参与实现、见过历史预期结论，本次属于定向自查，不是独立审计，不能据此给出完整上线许可。
+未出现模块：本次diff未改AI、研究假设/信号、组合、回测、绩效分析、样本外验证或参数实验；只检查被改入口及原消费者，不宣称整个策略项目的义务型模块不存在。
+
+模块映射为`api.get_strategy_events`→`SharedOrderCoordinator.scoped_events`→原`accepted_events`；SDK可选day→Policy显式补读→原MyXtCallback/emit_event一次时间归一化→原MainEngine/持久checkpoint。配置：实际Demo订单False；ASGI仅载入router、不启lifespan；生产账本仅SQLite mode=ro读取备份，测试写入全部在pytest临时目录。真实原生14日14:51:54成交，14:54:06记录receipt，15日副本补读，原始日期/时间保留，不按补读日生成一笔新成交。这里没有信号选优、训练或收益评估，选择漏斗/数据复用矩阵为本次diff不涉及；候选是一个日期读取修复，不将支持性数据当作盲测。A组无AI买卖决定；B组仅有故障假设“次日默认空查询会漏昨日DONE”，不声称收益；C/D组追踪身份/时间和去重；E–H组没有回测/参数变更；I组非独立自查；J组保持模拟和暂停保护。
+
+四时间审计：事件时间为原生2026-10-14 14:51:54；可用时间不晚于完整receipt落盘2026-10-14 14:54:06；本次不生成信号，信号完成时间和最早可交易时间均不适用；15日只做历史消费，不把15日补读时点写入原成交时间。
+
+配置/引擎矩阵：实际QMT为history-readonly-v3/orderFalse、无金融helper；ASGI仅载入原router、TRADING_ENABLED=False、写开关False；测试Policy为原MainEngine/Strategy及真实SQLite副本，禁网络/邮件、拒测试目录外数据库连接；实际Policy仍暂停、实际库未写。研究/回测引擎本次未变更。
+
+发现F1：HIGH / RED（执行恢复接口缺口，不是参数搜索过度），定位`shared_execution.py:scoped_events`、SDK/get_strategy_events；暂停跨日后DONE事件不在默认当天集合。证伪/验证是`history-repro.xml`和`actual-consumer-final.xml`，最小修复是本节的认证指定日补读，实际加载未验。已在源码修复而运行服务未加载，故不标全部通过。启动告警、最终费用和真实故障未产生新修复结论。
+
+规则覆盖：
+
+| 规则 | 状态 | 可定位证据 | 本次判断 |
+| --- | --- | --- | --- |
+| QSA-08 | NOT APPLICABLE | 本节diff四个文件 | 未变更撮合或收益模型 |
+| QSA-09 | PASS | data/shared_resume_20261015/history-repro.xml | 以次日空集合与昨日持久集合构造可证伪失败条件 |
+| QSA-10 | PASS | data/shared_resume_20261015/actual-consumer-final.xml | 用实测支持补读，不将启动时段猜测当根因 |
+| QSA-11 | PASS | test_shared_history_events.py | 非法日期/旧服务忽略参数/跨策略读取均有反例 |
+| QSA-14 | PASS | actual-consumer-result.json | 原日期20261014/145154保持 |
+| QSA-15 | NOT APPLICABLE | replay_shared_day | 补读已发生且已接纳事实，不生成新信号或订单 |
+| QSA-16 | NOT APPLICABLE | 本节diff四个文件 | 未处理公告/财报 |
+| QSA-17 | NOT APPLICABLE | 本节diff四个文件 | 未修改bar输入或完成时点 |
+| QSA-18 | PASS | actual-consumer-result.json | 不产生新成交，不把补读日期当成交日期 |
+| QSA-35 | PASS | git diff、gate-final.xml | 只扩展读取，原资金/价格/撮合与投资规则保持 |
+| QSA-36 | PASS | git diff | 未覆盖monitor/AGENTS或投资规则 |
+| QSA-37 | NOT APPLICABLE | 本节diff四个文件 | 无收益驱动撮合变更 |
+| QSA-40 | NOT APPLICABLE | 本节执行与部署边界 | 无策略收益有效性结论 |
+| QSA-60 | UNCERTAIN | 本节独立性声明 | 同一实现者自查，缺独立复核 |
+| QSA-61 | PASS | 本节A–J范围说明 | 限定增量，没有静默将义务型模块删去 |
+| QSA-62 | PASS | 本节发现F1 | 严重度/证据/反例/最小修复明确 |
+| QSA-63 | PASS | history-repro.xml | 具体可执行反例，不泛称桥不稳定 |
+| QSA-64 | PASS | current-readonly-state.json | 模拟、订单False、Policy暂停，无真实资金许可 |
+| QSA-65 | UNCERTAIN | 本节未覆盖表 | 未做端到端在途延迟统计 |
+| QSA-66 | UNCERTAIN | 14日3819实测与本节副本试验 | 单笔事实不能推出成交质量统计 |
+| QSA-67 | UNCERTAIN | gate-final.xml | 有行情准入定向测试，无本轮新柜台限制场景 |
+| QSA-68 | UNCERTAIN | gate-final.xml、policy-final.xml | 丢ACK/幂等/存储失败有离线证据，真实在途断线仍缺 |
+| QSA-69 | UNCERTAIN | actual-consumer-result.json | 副本对齐，实际消费者尚未加载补接 |
+| QSA-70 | PASS | test_shared_execution_offline.py、policy-final.xml | 同键不重复派发、重复消费不加仓 |
+| QSA-71 | UNCERTAIN | gate-final.xml | 本轮资金和份额拒绝通过，不重新宣称全部风险限额现场通过 |
+| QSA-72 | PASS | docs/verification-log.md#shared-resume-paused-20261015 | 离线/真实副本/现场读取明确分开 |
+| QSA-EXT-11 | PASS | test_shared_etf_service.py、current-readonly-state.json | hold及暂停不被本次补读解除 |
+| QSA-EXT-12 | NOT APPLICABLE | 本节diff四个文件 | 未更换研究/行情输入源，执行receipt沿用原事实 |
+| QSA-EXT-13 | UNCERTAIN | current-readonly-state.json | 7项最终费及+0.50现金差未证，不改账 |
+| QSA-EXT-16 | PASS | 本节独立性声明 | 明确非独立，不给上线签字 |
+| QSA-EXT-17 | PASS | 本节A–J范围说明与覆盖表 | 两层规则分别列出 |
+| QSA-EXT-22 | NOT APPLICABLE | 本节diff四个文件 | 无复权行情参与订单或重算历史价格 |
+| QSA-EXT-24 | PASS | 本节未出现模块说明 | DIFF边界不用于宣称研究义务型模块不存在 |
+| QSA-EXT-25 | PASS | 本节总评 | 存在UNCERTAIN，禁止给整体PASS |
+| QSA-EXT-26 | PASS | 本覆盖表与data/shared_resume_20261015 | 逐行可定位 |
+| QSA-EXT-37 | NOT APPLICABLE | 本节diff四个文件 | 未改组合缓冲/调仓/换手 |
+| QSA-EXT-38 | PASS | 本节发现F1 | 执行接口恢复问题按架构缺口处理，不以减少搜索替代 |
+| QSA-EXT-41 | UNCERTAIN | actual-t1-clone-result.json | 新100股T+1有真实读数/副本验证，其他限制不泛化 |
+| QSA-EXT-47 | PASS | data/shared_resume_20261015/gate-final.xml、data/shared_resume_20261015/actual-consumer-final.xml | 同一账户策略资金隔离与原共享账本不被绕过 |
+| QSA-EXT-48 | NOT APPLICABLE | 本节diff四个文件 | 不含不可实现空头端或多空绩效结论 |
+
+已运行检查：279网关/81Policy/2副本测试、静态有限扫描和diff检查，XML位于data/shared_resume_20261015。
+
+未运行检查：新的模拟报撤单、现场部成竞争、在途断线/丢回包、公司行为或自动业务恢复。
+
+总评：CONDITIONAL PASS（仅本次源码增量）。未完成QSA-60独立复核、QSA-65/66/67/68/71真实延迟/成交质量/限制/在途故障/风险覆盖、QSA-69实际消费者加载、QSA-EXT-13最终费用/现金差归属、QSA-EXT-41其余真实限制。
+
+<a id="scheduled-restart-real-ip-recurrence-20261015"></a>
+
+## 2026-10-15 08:52重启后真实IP仍告警：撤回Fake-IP充分根因判断
+
+09:20时段用户再做一次正常完整重启：新模拟PID9136/09:19:52，native CAITokenManager09:20:13.311发同一18028请求，Demo09:20:14.240自动执行。本次未见新非法IP事件，根09:21实际pipe metadata/history-readonly-v3/orderFalse及资产读取通过，冻结0，未发金融或历史准备；证据data/demo_pipe_20261015/restart-0920-readonly-check.json。当前时段完整重启成功只作为对照样本，不足以证明08点维护、时段原因或定时启动根治；永久自动重启时间配置未核实，不假称已改。
+
+09:16:18用户延后手动启动同一Demo，未重启终端/换代码，同一模拟PID64816；09:17根实际pipe capabilities/ping/部署身份history-readonly-v3/资产/持仓/今天委托成交全部读取成功，今天委托0/成交0、冻结0，未见手动启动后的新非法IP事件。nativecash9193914.33，相比昨晚+0.50仅保留事实，未据现金差推最终费用、结算或更新中央经济量。没有报撤单、历史补充或上层业务恢复。保存data/demo_pipe_20261015/manual-delayed-start-readonly-check.json及14日core-parity/history-v3-capabilities-20261015-091708.json。此项是延后启动恢复通过，不是计划启动、跨日交易恢复或根因修复通过。
+
+用户提供101.200.85.37:18028截图，原生日志确认08:52:25计划重启，新模拟PID64816/08:52:26；Clash排除项xuntou.net及+.xuntou.net仍在，实时DNS为101.200.85.37，所以不是排除丢失或Fake-IP映射复发。CAITokenManager08:52:33.631发出同一讯投原生请求，Mihomo08:52:33.677记录DIRECT。最关键的原生FIRST onIllegalIPFind08:52:40.372（25518行）早于Demo08:52:45.461执行（25527行）5.089秒；策略native开关False、orderFalse，随后08:52:50.374被停止，08:53:00.375再次告该真实IP。
+
+这组新证据否定Fake-IP作为充分根因，昨晚改DNS后的单次重启通过仍是事实，但不能据此认定排除Fake-IP已修复启动问题。首告发生在桥执行前，且端点是QMT自身CAITokenManager请求，当前支持终端自身联网与连接检查冲突的假设；检查器是否按进程、保留在途连接或启动时序检查，尚缺厂商实现/受控证据，不写成定论。未找到可用于本问题的上游公开修复证据，不据搜索无结果宣称厂商已知或已有补丁。
+
+根本轮仅进程/日志/现有网络表/当前DNS与配置只读；未见终端当前18028活动连接，已请求用户一次关闭告警、手动运行当前同一只读Demo作为延后启动恢复对照，回复待定。不自动发桥RPC、不换模型源、不继续改网络/安全配置或重启、不报撤单、不恢复Policy/ETF/R5。该手动对照即使通过也只证明可恢复，不能声称取消自动运行可完全阻止终端自身告警。保存data/demo_pipe_20261015/restart-0852-invalid-ip.json，旧单与费用及正常消费者待验保持。
+
+<a id="scheduled-restart-fakeip-20261014"></a>
+
+## 2026-10-14 20:50计划重启后：原生18028请求及Fake-IP关联告警
+
+22:04用户正常完整重启对照通过：新PID74516/22:02:15，原生模拟登录成功，22:02:27 CAITokenManager再次请求同一xuntou.net:18028，系统解析真实101.200.85.37；Demo22:02:39冷自动运行、owned cleanupFalse、orderFalse及nativeFalse，无新非法IP事件。根22:03:49实际pipe ping/部署身份/资产/持仓/当天委托成交通过，3453=54/0、3819=56/100，成交仍1、cash9193913.83、冻结0。保存dns-fix-full-restart-readonly-check.json，未进行金融、下载或补行情调用。一次完整重启通过进一步支持Fake-IP与原生启动请求兼容冲突，但不将其升级为所有定时重启、在途断线或跨日恢复通过；检查器内部归属未经厂商栈证明，费用/Policy消费仍待验。
+
+21:55:52用户手动重新运行同一Demo，无新告警；原日志owned cleanupTrue、orderFalse、RPC/App nativeFalse、init/adjust正常。根21:56 capabilities及21:57 ping/部署身份history-readonly-v3/资产/当天委托/成交实际只读成功，仍3453=54/0与3819=56/100、成交1、冻结0、cash9193913.83，无新增金融或历史准备请求。本次已确认域排除生效且同一终端会话只读桥恢复；尚未重做完整终端计划重启触发CAITokenManager的对照，不能将其标成自动重启稳定性或原生检查器内部根因全部修复。保存dns-fix-readonly-startup-check.json、history-v3-capabilities-20261014-215636.json；不恢复Policy/ETF业务，不重发原单。
+
+21:54用户在原全局Script.js的return config前追加保留旧过滤列表的域排除并保存。根只读确认Script.js、实际clash-verge.yaml与check配置均包含xuntou.net/+.xuntou.net，fake-ip及blacklist模式不变，过滤列表73项；系统Resolve-DnsName已返回真实101.200.85.37。QMT仍PID85144，根未重启或运行策略、未发桥RPC或金融请求。此时仅配置/DNS修复生效，不等于同会话策略重跑或下次计划重启对照通过；后两者尚待。保存clash-dns-exclusion-verified.json。
+
+用户截图显示自动重新初始化08:52/20:50及非法IP198.18.0.10:18028。只读CIM确认新模拟XtItClient PID85144创建20:50:39；原生日志65768的slotSetTime client restart证明计划重启，非已证崩溃。保存策略startupAutorun=true，20:50:58同一Demo自动运行且实际orderFalse/RPC与App nativeFalse；20:51:03.421原生CStrategyTradeManager::onIllegalIPFind停止Demo。根本轮没有桥RPC、报撤单或终端操作。
+
+20:50:57.455 QMT自身CAITokenManager请求https://xuntou.net:18028/touyan/queryUserInfo/；Mihomo侧同秒记录xuntou.net:18028走GeoIP(cn)/DIRECT。当前Clash Verge的TUN、DNS any:53劫持、fake-ip模式及198.18.0.1/16启用，未见xuntou排除；系统实时DNS返回198.18.0.14。当前解析不能作原告警.10的精确历史映射，但上述原生请求、域端口、代理路径和时序强烈支持终端原生启动请求/Fake-IP与网络检查冲突。原生网络检查的内部归属仍未知，未完成真实DNS对照；不能把本次误称旧58610复发、命名管道被封或已修复。保存终端.py并非明文Python，未从文件推断版本AST；实际启动旗标才是本次证据。
+
+建议仅对xuntou.net及子域排除Fake-IP，再核真实解析及只读启动对照；DIRECT路由并不自动改变Fake-IP结果。本轮未更改代理、DNS、QMT限制或自动重启配置，QMT仍登录、Demo已停止；Policy/ETF/R5保持未接入，原3453/3819不再发送，最终费用保留待证。证据data/demo_pipe_20261014/core-parity/restart-2050-invalid-ip.json。
+
+<a id="pipe-history-binding-fixed-20261014"></a>
+
+## 2026-10-14 15:23—16:07：分钟与近期历史日线真实通过；修复flat全局函数捕获
+
+用户15:23:21更新V1同一Demo成功，真实cleanupTrue/orderFalse/nativeFalse/heavyFalse；无需重启QMT。原始接口实际为get_market_data_ex_ori，thread MainThread28060与adjust一致，精确kwargs包含subscribe/fill/dividend，无TypeError回退。初始ETF日09..13在fillFalse时空、fillTrue时前值padding。15:25 ETF及002236的today1m subscribeTrue返回14:58/14:59/15:00三条真实K线，正价格与尾条正量额/日期/OHLC关系验证成功；14:58/59处于收盘集合竞价，量0仍原样保留，未伪造成交。ETF随后subscribeFalse读取同样有效，说明缓存准备与读取模式影响结果，不是已证线程或序列化故障。此项只覆盖当天收盘3分钟，不等同半年分钟历史。
+
+V2于15:40通过桥读到ETFtoday1d：10-14 open4.336/high4.351/low4.284/close4.294，volume8864445/amount3827820697，真实非零。09..14 count3却只返回当天一条；初版client仅校验合法数据导致原报告passedTrue，root立即按覆盖范围判部分，未宣称历史成功。已仅修client为PARTIAL_CURRENT_DAY_ONLY/不足count为PARTIAL_COUNT，todaycount1仍PASS，3边界检查及派生history-v2-coverage-recheck-20261014保留原报告不改raw。正确签名direct get_market_data仍过去三日当前价4.294/量额0的padding（UNCONFIRMED），direct get_local_data明确{}。这两个调用确为MainThread，无fallback，不能称成功。
+
+源码定位具体遗漏：upstream0.3.65的tools/build_no_redis_single_file_flat.py使用手抄13名qmt_extra，漏download_history_data/data2/down_history_data；pipe模板由它派生。正规BIGQMT_REDIS_DRYRUN.py已用runtime.capture_qmt_injected_funcs(globals())，strategy单一名单包含这些名字且说明遗漏时只读到最近一天。V3仅改入口为该统一capture＋正常bind，保留原权限控制/no SDK；真正是否注入先实际检查，不能从源码猜。25项完整entry exec→actual runtime capture/bind→RPC factory fakeQt成功/缺绑定/拒SDK等直接检查、strict旧23只读重载12项及delivered4函数AST一致/GBKUTF8一致通过。用户同一Demo更新运行，根只先查capabilities。
+
+16:04:07实际模型globals中download_history_data和down_history_data均为_PyContextInfo/Boost.Python.function，在strategy_qmt_api/handler_qmt_api/market_qmt_api均同一对象；ContextInfo本身没有这两个方法，batchdownload_history_data2未注入。由此确认single-flat漏绑定的是本终端真实提供的接口，而非‘QMT没有数据’或原生SDK必须开放。数据准备仅固定510300.SH/1d/10-09..13；root先保存history-data-preparation-manifest attempt1，16:04:58明确调用down_history_data一次，返回True，主线程0.215s。未启SDK/网络fallback/自动全市场下载/Redis jobs/金融写，价格没有外部填入。两个候选函数共用尝试fence，失败或超时不切名重发。
+
+16:05:05 get_market_data_ex(subscribeFalse,fillFalse,none)实际返回完整3日期20261009/12/13：open4.369/4.384/4.313，high4.400/4.408/4.384，low4.309/4.351/4.286，close4.385/4.360/4.345，volume12767331/6962188/10815479、amount5564821743/3046819274/4679165883，suspendFlag0；价格、量额、日期和count覆盖均通过。随后subscribeTrue亦过，16:06 legacyget_market_data的真实nativeindex与3条价量额过；09..14count3也取得12/13/14完整范围。旧nativeget_local_data仍返回{}，不掩盖或用fallback冒充。源handler的history_completeFalse是‘本次调用返回不自认证’，真实完成判断在后续root实读，manifest明确已认证固定窗口。
+
+保存history-v1-native-summary.json、history-v2-coverage-recheck-20261014.json、history-v3-capabilities-20261014-160407.json、history-v3-prepare-20261014-160458.json、history-v3-510300_SH-1d-baseline-20261014-160505.json及其他对应case、history-data-preparation-manifest。离线实际SDK消费3份已成功真实wire（两分钟/今日ETF日线）逐值/日期索引相同、无隐藏下载/补行情请求，sdk-live-bars-restore-checks.json，不能计作新现场。
+
+root已选择性推送自有origin cf21eeb：通用flat-global-capture源码差分与README更新，不含账户/清单/真实价量或数据库；差分可干净应用0aca固定base，capture赋值AST与真实V3一致，实际完整捕获/构造25失败路径及本次原生验证通过。此前bd0f393 native隔离补丁保留，生产包/网关/上层未迁移，私人Demo与详细HANDOFF/log仍本地。未接R5，也没有恢复Policy/ETF。
+
+核心范围已覆盖报撤/实际成交与推送、资金持仓、Tick/盘口、当日分钟/日线及一只ETF近期历史补充与读取；十年日线、早期分钟、跨日、批量补充、错误回报、自然部成/竞争与在途异常尚未通过。3819最终费/旧六笔费用仍未核实，Policy消费catch-up另待验，不能把核心行情通过算整体验收完成或自动停用跟进。
+
+<a id="pipe-history-read-20261014"></a>
+
+## 2026-10-14 15:01—15:15：收盘核对及桥内历史行情对照准备
+
+15:01:16再次真实查询：3453已撤54/成交0，3819全成56/100，原生成交仅新3819一条，无其他工作单、冻结0、中央无执行在途。持仓/现金及费用预留与fill-committed-receipt-native一致，保存close-native-1500.json。根正常关闭自身18015/session99715记录helper（此前18014也已关闭），QMT62724仍运行，没有恢复任何Policy/ETF业务或启动新发送者。14:55后没有新报单。
+
+用户明确要求直接通过桥读取QMT历史行情，不再要求其找ETF图表，也不以新浪/雪球行情替代接口验收。此前一次外部只读搜索仅查到新浪历史净值/新闻，净值不是交易OHLC，不作为桥数据证据；新浪K线网页工具不可读取，未代填或写入QMT。
+
+本机官方python/_PyContextInfo.py的get_market_data_ex/get_market_data_ex_ori实际支持fields/stock_code/period/start/end/count/dividend_type/fill_data/subscribe，第9参数直接传底层；真实终端不存在Python签名不识别subscribe的已证缺口，但底层TypeError触发上游重试时可能丢参，须记录实际winning kwargs。get_local_data真实无fields且参数divid_type，上游形状可能落get_market_data，不能把fallback当原接口。源码is_heavy_read显示本轮单码/count3/1d或1m不属heavy；startup heavy_offloadTrue不证明历史读取跑worker，下一候选记录actual线程与adjust ident。元信息未看到目标ETF相同文件名并不能证明QMT无行情，也不能证明重装删除，故不再沿此作结论。
+
+新QMT_HISTORY_READ_DEMO仅22窄只读RPC，order/nativeSDK/Redis/download jobs均False，停用隐式复权下载，heavyFalse并记录实际thread；16有限组合覆盖两证券×日/分钟×baseline/subscribe/fill/front，日线仅10-09..13、分钟仅当天、count3，不涉及用户提到的半年限制。每请求原始servant/attempts/kwargs/TypeError fallback独立记录，行情值不变、无tick/外部源替代。真实交易已结束，源码前置只核根实收3819终态receipt与旧exact已耗尽guard，再证明owned线程/句柄退出；不用module-load原生查询，不泛停QMT。19项清理失败路径与39项actual embedded handler/fakeContext检查通过，root用真实已保存receipt验证及新source7个transition函数逐AST比较、GBK/UTF8一致。没有将这些离线检查计为K线现场通过。
+
+已请求用户一次只停止同一Demo，全量替换QMT_HISTORY_READ_DEMO_COPY_UTF8.txt，原模拟账户/模型交易实盘模式运行，无需重启终端；回复待定，未发送新history cases。history_read_client.py一次只跑一个明确case，先核orderFalse/phase/source，再存原值/实际诊断；空、零价、非法日期继续失败。私有source审查history-read-source-review.json和history-read-offline-checks.json、completed-fill-readonly-receipt.json、completed-fill-transition-checks.json保留。
+
+已按既有授权选择性推送origin提交bd0f393：仅patches/README.md及0.3.65固定base的native隔离源码差分，不含账户配置/订单清单/数据库/原始取证。patch两源Python3.6语法/编译、精确applycheck及4个修改函数与原生已验证CORE逐AST相同；是隔离探针补丁，不是生产桥迁移或最新main升级。HANDOFF/详细验收日志因含私有账户账务仍留本地未提交；其他人的monitor/AGENTS及已有untracked脚本未动。
+
+<a id="pipe-real-fill-20261014"></a>
+
+## 2026-10-14 14:31—14:55：用户新增授权的真实模拟成交及历史行情限制
+
+用户看到旧3453零成撤单后，14:31—14:37多次明确要求再做真正成交测试；根准备唯一新增root-fill-manifest.json/core-fill-9d8496fbc35147c6，002236BUY100/限价15.01/费用预算20，不改原低价单经济内容或换key重发。原隔离helper18014已由根关闭；没有停生产业务或QMT。新fixed-policy-fill100与新认证隔离helper18015继续复用真实中心账本/Coordinator、不启动normal lifespan和Policy/ETF业务。
+
+新热切候选14:43:55在顶层旧native ORDER检查报AttributeError None.request_id（截图/日志指向query_native_rows），还未新桥init，根只探测ping超时，无新submit。此前15项fake清理检查未覆盖QMT builtin必须有效回调上下文的限制，不能称实际热切通过；根承认并记录。用户明确可协助重启，正常退出无工作单后新模拟进程PID62724于14:48:23启动。当前修正版严格仅当sys.modules无任何旧local bridge模块才继续；若存在任何模块立即拒绝，完全不再顶层调用柜台，原warm路径不再获准。新source GBK/UTF8及actual嵌入函数比较、cold空/非空分支和35项实际handler mock通过后交用户；用户14:50:50正常运行、日志两nativeFalse/allow_orderTrue，实际RPC metadata声明fixed-policy-fill100及新唯一key。不是忽略原线程安全检查热切，当前明确要求干净启动。
+
+14:51:34认证preflight验证真实事件pipe句柄/线程、模拟账户、当日新鲜quote（last15.00/ask15.01）、两所当日日历、无执行在途/工作单/足够预算。用户要求14:55之后不再新报单，根在helper.submit_order加入该硬截止。14:51:52前后仅一次提交ACK3819，随后原生14:51:53状态50，14:51:54成交BUY100×15.01/amount1501，tradeID1010000032422034，委托状态56；raw事件实际账户/日期/amount来源明确，实际SDK成交和订单回调均保存为独立记录。认证refresh200确认中央DONE/filled100/execution_pendingFalse；最终费用fees_confirmedFalse/reasonFINAL_FEE_UNCONFIRMED，不把执行DONE当结算完成。
+
+真实原生持仓002236为3600、可卖3500，新增100保留T+1；原生冻结0、cash9193913.83。中央Policy现金551598.72，旧费用预留358.92＋新19.68＝378.60，可用551220.12；新DEAL手续费0.31521000000000005只暂记0.32，最终费未知。原生现金较之前少1506.50，但不按5.50差额猜完整费用，仍走既有费用待证保护。无额外反向交易或成本重写。读证据脚本前两次因隔离环境下加载qmt_bridge package引入ssl而失败在任何QMT查询前；第三次直接加载无QMT依赖的ledger源正常读取，真实交易/账本不受这两个取证脚本异常影响。
+
+Policy上层业务保持与旧桥断开，正常快照仍3500/cost54509/probe15.85/预算45491（真实只读baseline另存），不能称新100股已被Policy消费者接纳。源码核实on_trade对已配置合法BUY不要求旧Task，最小后续为认证按真实交易日读取同一中央accepted_events并走正常一次归一化/engine去重消费；不另起写者加载旧快照覆盖活引擎、不伪造Task、不手改成本。中央accepted_events('policy','20261014')完整可信receipt已实际保存，含intent/request/child/tradeID/原始Unix时间/价量额/native暂费与终态；数据不会因HTTP旧入口仅today而从持久账本消失。业务恢复前须先验证正常消费者3500→3600和去重接纳，当前仅核心桥成交链路通过。
+
+用户截图已同时显示3819成交及3819/3453两委托，与实际查询一致。14:54:40再次只读查询510300历史日K（20261009/12/13）和当前分钟K仍OHLCVA全0/suspendFlag1；结构/HTTP成功不代表有效行情。完整板块枚举、复权日线资料、原生历史成交函数仍有限。已请求用户一次打开510300日K确认图表真实数据，继续比对来源；14:55后不再新增报单。错误回报、自然部分成交/撤单竞争、在途真实故障/跨日恢复仍未覆盖，旧费用/ETF hold与R5保持。
+
+私有证据core-parity/root-fill-manifest.json、fill-authenticated-preflight-native.json、fill-submit-native.json、fill-first-refresh-native.json、isolated-fill-gateway-events.jsonl、fill-committed-receipt-native.json、fill-policy-consumer-baseline.json、result-run-extended-readonly-20261014-145440.json。源码/文档尚未选择性提交，不称已推送GitHub。
+
+<a id="pipe-fixed-buy-cancel-20261014"></a>
+
+## 2026-10-14 13:48—14:27：冷启动新桥只读、下单/撤单和客户端重连实际验证
+
+用户重新确认模拟8880656477并自行重新登录。最终活动端实际仍是D:/国金QMT交易端模拟（PID76948，13:46:52），不是13:45短暂出现的另一安装目录。13:48短诊断old_strategy/service/sdk/client均False且无告警；13:51:50完整COREv3日志实际RPC/App native均False，无startup data probes，也未再告警。冷状态对照支持旧进程残留参与，尚未把具体旧线程或CLIENT认定唯一根因，stop/join缺口亦未作为已修复上线。
+
+13:52原生固定查询及真实SDK资产/8持仓映射成功；沪深当日日历后来取得14日，初次空数据不视为休市；合约、两只新鲜Tick、沪深A股成员可用。有限510300订阅真实pipe收到5帧，keepalive及自身取消订阅确认。分钟/日K虽恢复DataFrame结构，OHLCVA仍全零占位，判失败；完整板块枚举不支持、复权因子缺日线、原生历史成交函数未绑定，如实保留。不得称17个请求均通过。
+
+用户把同一Demo换为经审核固定交易候选并确认无告警。唯一root-trade-manifest.json：policy/002236.SZ/BUY100/限价13.79，request core-buy-82372c0d6252410f。原生事件pipe句柄/线程连接、人工模拟登录、当日新鲜行情/两所日历/无执行在途及预算核验后，经localhost认证隔离入口复用真实SharedOrderCoordinator和shared_account.sqlite3，只提交一次。14:09:55本机开始请求，ACK provisional3453；补查绑定意图441b60dfb89c4c04a24eaecd572a8681为ACTIVE，qty100/filled0/reserve1399。原生order推送14:09:57状态50（真实native账户及日期来源），实际SDK回调也50；同键重放原意图返回sent_againFalse，无第二次派发。撤单命令ACK仅CANCEL_PENDING/acceptedTrue，不当终态；14:11:01原生及SDK状态54，后续权威查询DONE/filled0/remaining_reserve0/无执行在途。零成单最终费用0仅适用于本单，旧六笔最终费用未结不变。
+
+原生现金9195420.33/冻结0，002236总量可卖3500/3500；Policy账面553100.04/旧费用预留358.92/可用552741.12恢复，与本单前相同，未追加成交、反向交易或改成本。14:25三项原生只读查询再次见订单3453及原始按号对象：模拟账号/20261014/SZ/002236/100股/成交0/已撤54、原remark和source QMT_RO_PIPE_DEMO一致。14:27仅断开专用测试客户端自己的RPC句柄并查询重连，句柄数量1→0→1、原生/实际SDK订单身份与终态一致、报撤计数0；不等于真实柜台断线或在途丢回包通过。初版检查误将原生归一化status字符串54按整数比较，测试断言失败；修正类型预期重测通过，原失败记录保留，不改回报。
+
+用户两次询问为何无委托；14:27实际截图显示模型交易下方选中“成交”标签。根只读点击“委托”未切换，已请求一次用户切换并保持页面，等待核对。已撤且零成交没有成交记录，不能以空成交页否定下单，也不能重复发单来制造显示。
+
+私有实际证据core-parity/{root-trade-manifest,native-buy-cancel-summary,authenticated-preflight-native,submit-native,refresh-before-cancel-native,same-key-replay-native,cancel-ack-native,terminal-refresh-native,after-cancel-preflight-native,client-only-reconnect-native}.json及isolated-gateway-events.jsonl；SDK回调和raw原生事件分别保存。根隔离helper仅固定请求和其原单撤销，port18014/session98094，无生产lifespan/业务background；客户端调用已消耗，禁止新请求/重发。当前固定交易源码仍运行，不能冒称只读CORE或直接清旧线程热替换。正常Policy/ETF业务不恢复，旧最终费/ETF hold继续。
+
+实际成交/成交推送及入账、真实错误回报、部成竞争、在途断线/丢回包、跨日、有效历史下载尚未通过；核心可行性已得到报撤单现场支持，不能称完整替代旧桥。已验证改动尚未选择性提交，不能宣称GitHub已更新。
+
+### 2026-10-14 13:45补记：短诊断仍告警，随后终端路径变化
+
+13:39:52原生日志与用户截图确认QMT_BOOT_STATE_ONLY r1 module_loaded/init_enter/init_complete均执行。该代码未调用桥启动/清理/查询/订阅/交易，仍在13:39:55遇同一非法IP127.0.0.1:58610并停止。只读状态：旧service.running=False、provider.native_flag=False且未缓存native module，heavy引用False、RPC server/client句柄0；全局xtquant.xtdata及CLIENT仍存在，旧quote-push-pipe-accept线程仍在_accept_loop。仅有CLIENT或线程并不证明其就是IP发起者；因此不宣称根因已闭环。
+
+根据此前“不停止QMT终端”约束请求用户允许一次正常退出/重新登录、先核对无工作单、保持相同43行作干净会话对照。用户询问运行按钮含义，根解释同策略名称内已替换成诊断代码，暂未收到明确重启结果；根没有执行重启或清客户端。13:45只读GetProcess/CIM发现当前XtItClient为PID49952（13:43:54启动），路径D:/国金证券QMT交易端/bin.x64/XtItClient.exe，旧已确认模拟路径的进程不在。路径不同不能证明账户真实或模拟，但原账户绑定前提须重核。已请求用户确认新端仍为模拟8880656477；确认前不连接桥、不读新账户日志、不查询账户或发单，也不停止/重启该新进程。
+
+证据core-parity/boot-state-native-1339.json及heartbeat-1345.json；后者采集旧log13:39数据后才发现新exe，不能冒充新进程日志结果。core-progress最新phase为ACCOUNT_IDENTITY_RECONFIRMATION，不再按旧提示反复要求替换v3或运行管道测试。本轮新增RPC/报撤单0。
+
+### 2026-10-14 13:36补记：用户实际源码为v3；中断发生在旧服务清理
+
+对用户附件已粘贴的文本.txt做完整Unicode比较，与当前QMT_RO_PIPE_CORE_COPY_UTF8.txt完全一致（30841行、1510052字节UTF8），AST验证包含v3与两旗标输出、实际新init无自动warmup。因此不再按“用户尚未换正确代码”解释缺标记。原生日志与用户新截图13:24:04显示顶层194调用stop_and_clear_owned_demo，第171调用旧service.stop，旧代码15751等待heavy.join(1.0)，由KeyboardInterrupt中断，v3初始化尚未开始。该栈只证中断位置；“策略被手动停止”是QMT日志文本，未证用户点击或无限死锁。
+
+实际旧stop方法先self._heavy_thread=None再join，join超时未验存活；独立Windows Python线程、实际stop/heavy_loop/response方法6项检查复现busy线程仍活/引用丢失、晚回复路由改变和中断情形。旧RPC transport.stop在该栈前已返回，quote清理尚未执行；不能把此中断点说成已证pipe.stop死锁。未对现场旧线程/SDK作强制终止，也未跳过清理/删模块假称恢复。用户被请求同一Demo临时运行几十行QMT_BOOT_STATE_ONLY.txt：只读sys.modules、服务开关、自有句柄数、SDK CLIENT是否存在及线程函数栈，无locals值/行情/财务/启动清理/网络/报单，模块入口与init各有明确标记。3个Fake状态、API静态限制与Python3.6语法检查通过，实际终端待执行。
+
+用户又指出今天上游更新。13点后最新main已6e2b5716d76eed5239862388bb378a974d5e5c2d，较0aca9d5新增4提交/10文件，version仍.65但CHANGELOG Unreleased；001c412合缓存窄列/并发一致性，257c387修日志测试，ecfee3d实际合入订单备注恢复，6e2b571修测试导入与Unix Redis fixture不支持平台的skip。PR页面元数据未标merged不能代替main代码事实。实际diff未改native禁用传参、pipe/push transport、stop/join或单文件builder；最新strategy两处构造仍漏native参数，不是本次IP/退出问题的修复。Windows skip仅特定Unix Redis集成fixture，不是测试通过或缓存测试整体跳过。只fetch远端ref和阅读diff，旧工作区HEAD/生产安装/CORE基线未更换。
+
+来源：[最新提交](https://github.com/litaolemo/xtquant_big_convert/commit/6e2b5716d76eed5239862388bb378a974d5e5c2d)、[缓存修复](https://github.com/litaolemo/xtquant_big_convert/pull/412)、[备注恢复内容合入](https://github.com/litaolemo/xtquant_big_convert/commit/ecfee3d42f1c5eb765c5f5873e3db2fa3971fd1d)。私有证据user-source-comparison.json、owned-stop-review.json、offline-stop-audit.json、boot-state-only-checks.json、upstream-main-6e2b-impact.json。本轮仍无新RPC/报撤单；旧费用及ETF hold不动。
+
+### 2026-10-14 12:23补记：第二次告警发生在未发送RPC时
+
+用户确认12:13修复版重新运行后仍非法IP127.0.0.1:58610。根任务自第一次异常后没有再发送任何RPC；原生12:13:32和12:15:57新run日志均出现初始化成功、自动ContextInfo.get_full_tick诊断与财务warmup（243行/0.00s），12:16:01再次模型unsubscribe及I/O取消。第一处RPC provider漏传与缓存开关缺口是已证代码问题，但不足以解释第二次startup告警；不能以同端口就定为同一调用者，也没有证据归咎用户未更新。
+
+源码确认两条另路：init无条件startup tick直接调用ContextInfo；financial warmup默认启线程、绕RPC方法/参数保护，且不在当前自有service/quote清理资源内。旧nativeSDK CLIENT或旧线程残留仅为候选解释，未尝试关闭共享QMT原生client、清SDK全局状态或改变权限。定位版v3直接去掉init自动data诊断/预热，只输出build=core-no-native-v3、actual_rpc_native_enabled=False、actual_app_native_enabled=False，并在service.start前核验实际两个对象旗标。完整实际embedded init+实际adapter_factory/RPCservice构造，传输/调度为Fake：正常两False、自动tick/financial/warmup/native/file/socket/真实thread均0；RPC/App均True及仅AppTrue在服务启动前拒绝（FakeServiceStart0），最终init抛错。根复跑通过；不是原生权限验收。
+
+已请求用户重新打开最新UTF8副本再全量复制同一Demo，单次仅启动并留下日志，不发送查询。下一步先确认v3与两个False、没有新告警；若仍异常，保存实际时序/来源，不循环重跑或擅重装/重启终端。新增私有证据native-alert-after-fix.json、native-stop-after-fix.json、startup-source-audit.json、full-init-before-start-checks.json；本轮真实RPC/报撤单均0。下午FIXED_TRADE仅准备67项离线，缺真实manifest时不生成写候选，前提不齐不得发单。
+
+<a id="pipe-native-sdk-denial-20261014"></a>
+
+## 2026-10-14 12:02—12:10：扩展查询触发58610限制，修复实际RPC对象构造
+
+用户12:02确认同一CORE已更新运行。根任务只发送8项只读RPC：ping/deployment/ETF与Policy合约/Tick验证通过；两次get_market_data_ex实际返回column-array DataFrame envelope，但分钟/日线OHLC、量额全0，suspendFlag=1，不能当有效K线。SH日历客户端4秒超时，未继续其余请求，也没有报撤单。用户随后提供“非法IP:127.0.0.1:58610”告警并确认告警已关闭、Demo已经停止且非其手动停止。原生日志12:02:37—39显示SH000001日历数据订阅初读空/超时，12:02:39.405数据随后到达（含14日）；12:02:40.694模型unsubscribe、adjust timer取消及I/O中止。可证模型运行已被终止，不能仅凭这些记录把整个QMT终端定为进程崩溃，操作者/具体停止触发还缺明确来源。
+
+已定位上游0.3.65真实缺口：runtime `_apply_config`确实传native_xtdata_enabled=False，adapter_factory也正确消费，但strategy `_build_rpc_service`另建BigQmtMarketDataProvider时漏传该参数，对象默认True；下载fallback构造也漏传。此时get_instrument/get_trading_dates优先原生SDK，可能访问58610，与此次实际查询和告警吻合。此前74项检查只覆盖配置/handler/loader，没有走实际provider构造，所以漏检；不再把“runtime字典False”当“运行对象不会触网”的证明。
+
+根任务修正isolated builder的RPC实际对象传参和下载fallback，并使adapter `_native()`先判False再考虑已有缓存/注入module，避免缓存绕过禁用。重新生成同一CORE与UTF8复制文本，Python3.6语法及文本一致。实际内嵌strategy构造、False合约/日期/calendar、False注入/实例cache/先True后False、True对照及真实fallback构造共7组直接离线检查通过；False的native加载/调用、文件/socket/transport启动均0，True的9次均Fake spy，不是真实SDK。74原保护及31自有清理仍通过。**修复版原生尚待用户再次复制启动，当前不得运行旧候选或发单。**
+
+K线检查已兼容合法column-array records，并增加有效样本/列长不等/两份真实零占位回放，16项保护检查通过；真实占位仍FAIL。subscribe=False仅本地缓存，重装后缺缓存是待证原因，不用tick造K线、不把历史索引日期推为完整日历或直接开市放行。正常QMT限定补数据/订阅路径待分阶段验证，权限控制不改。
+
+另按用户要求复核官方GitHub：main仍0.3.65/0aca9d5，原生pipe事件推送PR409于10-13合并；作者报告11个真实Windows管道E2E、4项接线及2465本地测试通过，Issue408另列14:07现场BUY100零成50、撤单54及拒单/合成撤单错误验证。这是项目方测试证据，不是本账户全部券商闭环验收，也没有该表中的实际成交回调证明。PR Checks无公开运行记录；上游Issue413/PR414重启备注恢复仍open，Issue411/PR412缓存与并发仍open，下载旧窗口问题仍受终端能力限制。结论为“可继续隔离模拟验证，不能整套直接替代”，不自动追更未合并PR。
+
+来源：[原生推送提交及测试](https://github.com/litaolemo/xtquant_big_convert/pull/409)、[作者交易时段记录](https://github.com/litaolemo/xtquant_big_convert/issues/408)、[重启订单归属问题](https://github.com/litaolemo/xtquant_big_convert/issues/413)。私有证据core-parity/result-run-extended-readonly-20261014-120239.json、native-alert-1202-details.json、provider-construction-checks.json、upstream-research-conclusions.json；真实写入0、旧ETF费用hold保留。
+
+<a id="pipe-core-parity-20261014"></a>
+
+## 2026-10-14 11:30—11:54：转为新旧桥基础功能验证，扩展候选已准备
+
+用户明确先验证旧桥实际支持、系统实际使用的基础能力，再处理上层业务；并授权下午以低限价模拟买单测试报单、委托查询、原生成功/错误推送及撤单闭环。当前仅模拟8880656477，Policy/ETF业务尚未接回新桥，ETF费用检查暂停保留。原0.3.53/FileIO问题及11:22实际7项只读通过的事实不变，不能把它们扩展成全部桥能力通过。
+
+已按旧handler/Policy实际依赖整理11组能力与19个核心canonical RPC（另列历史/订阅查询）。扩展QMT_RO_PIPE_CORE.py仍强制交易False，22方法窄名单、固定参数及STOCK账号；增加当日委托/成交、历史成交、合约、分钟/日线、板块/日历/复权查询及仅510300的自有订阅。修正上游flat模板仍关闭quote_push的配置，开启0.3.65已有的原生pipe推送载体；没有启用Redis、原生xtdata网络路径、下载任务、文件日志或全推缓存。严格查询阶段关闭get_ticks未命中时的隐式订阅，显式有界订阅单独测试。真实数据缺失/空返回必须保留未覆盖，不猜填。
+
+更新同一Demo可能留有QMT进程模块，新增仅识别已知模拟账号/pipe/只读名单/原inline loader namespace的自有清理；在新配置和函数覆盖旧globals前执行，混合模块或缺少证明立即拒绝，不泛停其它桥或QMT。旧7只读Demo可第一次过渡，已标记core仅在精确22名单匹配时可再加载。生成文件Python3.6语法解析通过，GBK源码与用于复制的UTF8文本Unicode一致。用户已被请求只停止、编辑、保存并重新启动同一QMT_RO_PIPE_DEMO；**扩展原生执行仍等待用户更新确认，未发新RPC或订单**。
+
+离线实际生成server loader/guard74项、自有清理31项、SDK构造/旧回报映射17项、查询客户端12项、事件探针15项、事件协议/断连Fake18项及隔离认证网关29项通过；各组验证对象不同，不能合计作独立现场测试覆盖率。全是准备/失败路径检查，不是实际柜台交易证据。私有文件位于data/demo_pipe_20261014/core-parity（inventory、core-progress、core-build、core_server_checks、core_client、event_client、sdk_live_readonly、isolated_gateway及结果）；源文件未部署到生产服务。
+
+已确认的兼容限制：pipe原生推送没有旧Redis Stream短回放，独立客户端重连后需查询权威委托/成交补齐；SDK事件ready标志早于真正管道连接，测试网关改查真实句柄、存活线程与订阅状态；SDK允许外账号/缺账号事件且可默认填账户，原始事件与SDK回调分别取证，不能把默认值作原生证明；成交amount缺失时SDK会估算，必须在归一化之前拒绝缺少权威gross的记录。旧poll分支跨日同号/同状态成交增长漏报，但0.3.65默认pipe选择原生push，不能据此误称当前一定走有缺陷轮询。旧native费用两个commission拼写零值优先问题单列，完整费用仍不据DEAL/总现金差额推算。
+
+上游NamedPipeTransport仅在**写入侧TransportError**时重连重发一次，读回包失败/超时不重试；目前没有重复报单事故证据，也尚未证实真实Windows写失败会造成重复。下午测试客户端更保守地采用一次write/一次read，任何发送不确定均由中心原意图补查，不自动重发。隔离网关仅复用真实已有ledger和SharedOrderCoordinator及固定认证Policy BUY100请求，不启动正常app业务/心跳/后台refresh；当前写权限仍关闭，不能运行未完成审阅的写候选。零成交撤单不能替代成交推送验证，意外成交须真实记录及保留费用预算。
+
+按用户下午继续测试及此前定时要求，同一t-1已改为“新桥基础功能验收（模拟）”，仅今天下午每15分钟接续该基础清单、收盘核验，到17:45；不恢复原M01—M08业务自动交易。执行前以本条、core-progress及新原生结果为准；未更新桥、未核实账户/事件连接/新鲜行情或未知订单时只取证，不发新单。
+
 <a id="readonly-pipe-demo-20261014"></a>
 
 ## 2026-10-14 11:21—11:25：0.3.65单文件命名管道只读demo实际通过
@@ -2653,3 +3085,106 @@ Policy 于 14:39:08 请求 `http://127.0.0.1:8001` 获取 1 分钟行情时收�
 最新main中的 `shm_transport.py` 仍为stub，send_request/send_response/start_receiving都会抛未实现错误，不能直接切换共享内存。已查看的开放PR401处理撤单失败回报、历史明细分组及结算超时配置链，未引入新的IPC传输，检查时尚未合并。
 
 验证边界：PR376/379明确注明未在同款禁socket/文件IO真沙箱运行；PR383依据用户受限环境报告继续逐行修复并提供离线回归，不能把这些证据当成本用户10月23日升级终端的成功运行证据。尚需在对应模拟环境验证ctypes/Win32管道访问、QMT内部行情接口、轮询回报的订单身份/日期/分笔成交字段与Policy重启补查。此轮仅读取上游代码、测试源码和公开记录，没有执行上游测试/打包脚本或交易操作。
+
+
+<a id="core-intraday-20261016"></a>
+## 2026-10-16 正常盘中核心测试
+
+**2026-10-16 09:54正常盘中报撤、成交及实际Policy消费已通过本次样本：** 用户授权将昨日4482登记为模拟盘盘后异常、保留原1380预留并继续盘中受限测试。新002236请求core16-working-878c73c87d914e94被原账本同证券在途保护明确本地拒，柜台发送0，非UNKNOWN重试。改用已有Policyowner的600875，唯一core16-working-47f70e8b339545f0/intent790a0af61a574c65a90735fa5749b3ff，柜台3037 BUY100限20.00，ACTIVE同键无重复，原单撤一次后原生54/filled0、中央DONE/本单预留0。唯一core16-fill-bc47261909684d40/intenta4c87e75d8c54a2c9e48f0c877b80ae1，09:50:33柜台3060 BUY100限22.08，实际22.01/gross2201全成56、成交50015217；raw native完整身份/价量额与实际SDK50→trade→56均保存。初次refresh误用严格Decimal比较native限价22.080000000000002，外部查询guard改<1e-9且错一分拒；原成交仅经无key只读适配器和原Coordinator入账，不重发、不手改成本。中央重复refresh及DONE同键重放不重复。
+**上层及剩余边界：** 原认证指定日HTTP18024、原SDK/原callback/原engine在监督器control/task disabled及原Global mutex独占下，真实Policy129→130条，6008753200股/成本75511→3300/77712；重复和重建消费不重复，时间仅归一化一次95033，已备份。native6008753300/可卖3200、0022363700/可卖3700、冻结0；原4482仍ACTIVE/1380预留，ETF经济/hold、Policy自动业务及R5保持不动。3060原生commission0.46221仅暂记0.46，最终费用原8+新1共9项待证，不按现金变化猜费。QMT42224/core未换；本轮18023金融及18024只读维护自有parent/child均已关闭，旧18022未重开。55既有core/control目标测试、10边界和2浮点例证通过；常驻正常网关迁移、双策略同时真实在途、自然部成竞争、真实桥柜台在途故障仍未完成。client finally保存覆盖了server的信息性pipe_dispatch_attempts字段，submit_attempts始终1，实际native两单及内存guard防重保持；不因字段缺失重启sender。证据data/shared_open_20261016/intraday-summary.json、两manifest/raw events、native收据、fill-central-committed.json及maintenance-intraday-consumer-result.json。
+
+
+
+<a id="shared-parallel-schedule-20261016"></a>
+## 2026-10-16 并行补测与交易时段定时队列
+
+**2026-10-16 10:30用户要求整理全部剩余项并定时、允许并行，已实际启用同线程t-1：** 名称“共享QMT交易时段补测”、ACTIVE，显式Asia/Shanghai工作日09:40/10:40/13:40/14:40，实际配置及本地递推核验下一轮今天10:40。不是另开sender或恢复旧盘后跟进；原到期t-1已完整更新为本次授权与最新事实。38行主清单的“剩余项目与交易时段执行队列”重整为14组，区分现场可测、外部适配开发、离线并行、自然场景/可信资料前提；已通过3037/3060不重复造单。真实交易日历再核、14:50停止新实验、午休/盘后/休市不报撤；仅模拟、root串行、每必要场景100股、每日新增BUY100/本金3000，今日3060已用满BUY100，不再新买；SELL只已有可卖100股零成挂撤，意外成交停止新增。原4482/1380、9费pending、ETFhold/正常Policy/R5暂停不变，不伪版本或擅重启QMT。
+**本轮并行与卖侧结果：** 隔离分支真实账本只读一致副本16GET/峰值12并发、18既有＋2新临时库测试通过；恢复42既有＋6新真实保存wire/副本回放通过，跨日空查/ID复用/错日/状态与成交量倒退都不释放旧预留；常驻接入109既有目标测试通过但R06尚未迁移，确认需要统一trader/xtdata/events provider（CoreRpcClient缺transport_name/pipe_config会让SDK默认Redis，不能仅替client）。这些均非双策略真实同时在途或自然部成/真实故障现场验收。卖侧data/shared_sell_20261016唯一core16-working-sell-f8b1e2c6f5914085拟SELL100600875限23.80，preflight通过，但10:22POST在外部预派发断言409，真实intent查0/原生派发0，未通过，尚需定位具体断言；其18025 parent26660/child21156已确认自有并关闭，不重置原attempt计数/不把此当未知柜台单。下一轮先离线定位再按明确无派发证据处理。证据data/shared_parallel_20261016/schedule-summary.json和3分支报告，主清单C5；本轮未新增实际柜台单，早上真实仍仅3037/3060。
+
+
+
+<a id="morning-makeup-20261016"></a>
+## 2026-10-16 上午主动补测与SELL终态
+
+**2026-10-16 11:19用户要求立即补做上午任务，本轮主动补测完成，非定时触发：** 新唯一SELL core16-working-sell2-e572a2179e464455/intent157265176646407e928fa6533ceb9bcb，11:07:01柜台4526、600875卖100限23.80已ACTIVE50/0。初查外部helper错误沿BUY原生字段，已按实际raw校正为m_nOpType24/m_nOffsetFlag49/m_nDirection48（SDK规范方向49）；9个原生记录身份负例通过。取消专用维护入口不含新报单能力，首次因旧event prefix误指qmt_ro_demo而callback未就绪，在真正RPC前拒，manifest cancel0/nativeREQ0，中央已CANCEL_PENDING未放份额；不重置状态，完整原单再查后修正prefix为qmt_gate_core，仅第一次nativecancel于11:09:26.646发出，原生日志REQ计1、.768已撤/撤量100，原生54/0及SDK撤销回调，原Coordinator最终DONE、份额3200恢复/总3300、冻结0。原4482仍ACTIVE/1380；只有今日3037/3060/4526三委托与3060一成交，无新增买入/实际卖出。CANCEL_PENDING但未派发的正常恢复合同仍需改进，不把本次人工可证第一次nativecancel补救当通用恢复API已修。
+**原消费者与并行结果：** 原认证只读事件HTTP18027/原SDK/原engine在正常监督器disabled及原Global mutex下补接4526SELL54，重复/重建仍Policy130/6008753300/cost77712，日期/side正确，正常业务未启；18026/18027及仅取消维护自有句柄/线程均关闭。11现场只读调用：可撤终态过滤、policy委托2/成交1筛选、5227唯一沪深A股成员及8持仓覆盖均过；未来一周SH/SZ日历只返今天，记录覆盖不足，不称未来日历通过；OpenDate异常保留。并行新增11保存wire/临时账本错误/乱序/真实Policy时间只读例证、2个ACTIVE4526可撤过滤正例均过，非现场柜台错误/自然部成。
+**最小常驻接入模块有进展但尚未迁移：** 新显式可选core_provider及38测试，经独立评审修正未start读绕验、无效/死线程eventready、原生身份/旧日事件门，合计93目标测试通过。实际无key/未arm连接当前core读资产及3根真实日线成功、event pipe接通，stop后ownedRPC/subscribers皆0；回调明确hint_only/boot_authenticatedFalse，中央仍需权威查询/receipt。只此两通用代码文件按既有授权选择性提交并推自有origin9b50103，私有Demo/账户/日志/其他人改动未提交。正常QMTService选择/初始化重连/全局xtdata尚未接线，provider当前仅日线等窄接口，不把正常Policy持续运行称通过，不升SDK或热替QMT。最终费用9项/ETFhold/R5/业务暂停保持。清单C6和data/morning_makeup_20261016/morning-makeup-summary.json为入口。t-1仍ACTIVE但10:40触发无证，调度根因尚未定位；本轮不能冒充自动补跑，后续不能只凭配置保存声称已执行。
+
+
+
+<a id="reboot-readonly-service-20261016"></a>
+## 2026-10-16 重启后授权、只读服务与未派发撤单恢复
+
+**2026-10-16 14:18重启后用户明确继续，已直接只读续测并修复两项源码，t-1仍PAUSED：** 新QMT PID19128/13:56:23，当前qmt_gate_core/.65/固定0aca/actual nativeFalse正常。旧boot授权仅用control_probe实测拒、新boot探针通过/native_calls0；未报撤。原4526仍54/0、3037=54/0、3060=56/100，今天3委托1成交、冻结0/cash9190219.81、6008753300/可卖3200；实际Policy130/3300/cost77712及原4482 ACTIVE/1380、9费pending、正常Policy/ETFhold/R5暂停均不变。
+**R06正式服务类只读接线已推进：** 新QMTService.for_core_readonly(factory,account)独立实例，初始化/重连/行情共用keyless CoreProvider；默认全局HTTP/旧.53路径未替换，金融永关（即使write_ready误设True亦拒）；全部exec/order_error/cancel_error及backfill只CORE_EXEC_HINT，不作经济入账。独立复核发现并修了error误发业务拒绝、停机后迟到候选重连复活两问题；lifecycle锁/stop检查保留ownercleanup。实际独立进程无key服务start后读资产/8持仓/3委托/1成交/3根ETF已完成日线通过；仅停止此服务自有provider，临时probe进程heartbeat5s检测并同factory新建第二provider重连，原3/1一致；stop后两provider句柄/订阅0、心跳/重连线程全停。首次smoke把CompatObject误当model_dump、首次22s观察短于默认心跳的脚本失败均保留，已纠正，不当生产故障；正常持久心跳配置未改。
+**E08撤单未派发恢复源码修复：** 新CancelNotDispatched typed只在provider金融sender前本地检查失败产生，带account/day/contract；原Coordinator仅全child匹配且仍pending时经ledger CAS恢复ACTIVE，不放现金/份额/费用、不自动重撤；普通Assertion/Timeout/错身份/混合结果或终态不回退。20ledger/coordinator及8provider前置拒绝新例通过，真实未知旧4482绝不追认或重置。此项现场金融恢复未造新单验证，仍列离线源码通过。联合231目标测试全部过，独立评审通过；选择性只提交8通用源码/测试，已推自有origin43d2b96；shared_execution原指定日history未提交hunk及api/sdk等其他改动保留未动，私有证据未提交。
+**尚未完成边界：** 默认常驻/可写网关及正常Policy连续运行尚未迁移（当前仅显式只读且日线等窄接口，Policy当前分钟等未接）；双策略真实同时在途、自然部成/撤成竞争、原生错误回调、真正桥柜台在途故障、最终费及历史归属仍待证。定时触发原因未明，本轮为用户交互直接执行，不宣称自动执行或擅恢复timer。证据data/reboot_resume_20261016/resume-summary.json、boot-authorization-check、live-readonly-service、economic-invariance-and-tests及combined-target-tests.xml；只读/维护测试进程均退出。
+
+
+
+<a id="afternoon-completion-20261016"></a>
+## 2026-10-16 复杂复权、当日分钟和消息证据
+
+**2026-10-16 14:46继续补测完成：复杂复权真实样本、当前分钟与单日因子新服务能力已过本次样本，0新报撤；用户消息页面另补重要边界证据。** 根以公司官网2023-037原PDF核CATL实际除权日20230426（不是最初记忆5/5）、每10派25.20/转8；单证券300750.SZ 20230420—28，baseline空保留，根唯一manifest后只一次原生down_history_data补7交易日日线，未全市场/分钟下载。none/front/back/front_ratio/back_ratio实得全部7原生日期/OHLC/正量额；factor单日[2.52,0,.8,0,0,0,1.811822]匹配公告，raw385.90→参考(385.90−2.52)/1.8=212.9888889/native212.99，前后等差/等比局部跳变全过、8负例过，不泛称所有配股/股改/全局锚点算法已证。
+**新只读服务查询与代码：** core_provider/QMTService补当前日1m（count1..10、最多10代码、禁止跨日/填充/SDK heal/download/formula/合成、不加count/不倒推旧起点）及显式精确单日因子date。root实际service读取510300/600875各14:33/34/35三根有效OHLCVA/原生time，查询当时最后bar年龄84s、均不晚于指定完成边界；非分钟历史范围验收。单日CATL因子经实际SDK/service还原一致；5个旧日/超count/填充/缺因子日/范围请求在SDK层拒且0RPC。service对1m主动强制fillFalse，初次探针错以为它应拒fillTrue的脚本断言失败保留，改测provider直接拒padding而非改数据。独立评审、实际SDK/单日server分支检查通过，联合260目标测试通过，选择性4通用文件已推自有origin c0bab0f；正常全局HTTP/Policy/ETF/R5未切换，QMT核心未改，不需用户复制。
+**权限提示与清理范围必须如实：** 用户消息页14:35:45提示最大起始20251016/type3001；3001在本机同时用于日K(period86400000)和分钟(period60000)，不能仅类型认分钟限制。恰同秒首次两证券nativegmdSubscribe，外层今日count3/返回3不约束终端内层INTMAX/今日217条流，且510300回补昨缓存；SDK没有显式分钟prepare/heal，但不能宣称QMT内置subscribe无历史回补。告警日期与可见今日/昨日请求不一致，亦有先前CATL2023日线异步数据准备，具体触发子请求和权限范围尚未证，未点含私有签名产品URL、未改安全/权限。ownedRPC/exec订阅已关0不代表终端ContextInfo内置gmd订阅已取消（由同QMT策略管理）；已修publicdocstring准确表述。用户页10:00/10:07终端交易服务断开后自动恢复属真实空闲样本，但在当日3037/3060已终态之后，不当有在途故障通过；“撤单”UI消息仅请求证据，4526成功仍由独立54证。
+**经济和剩余：** 仍当日3委托/1成交，cash9190219.81/冻结0、6008753300/可卖3200、原4482 ACTIVE/1380与9最终费用待证保留。t-1继续PAUSED、正常业务不恢复，无本轮测试进程残留；原生错误回调/双策略同时在途/自然部成竞争/真实桥柜台在途故障、费用/旧归属、OpenDate/全板块/历史交易缺能力仍未过。证据data/afternoon_completion_20261016/afternoon-summary.json和原始queries/validator/manifest/source/GUI脱敏消息相关日志。
+
+<a id="minute-focus-20261016"></a>
+## 2026-10-16 用户要求重点复查当前分钟
+
+根15:04后在同一新核心仅做无key读取，0报撤、0显式历史准备。两证券510300/600875，原生返回开盘09:30..35、午休查询12:30的最后11:28..30、13:03查询跨11:29/30到13:01/02/03、收盘14:58/59/15:00；36行含重叠，30个唯一(code,label)，time与stime同沪时且OHLC有效。另实际Policy六字段/front/count1/start=end空/subscribeTrue原生回包两码15:00；是盘后已有订阅样本，盘中新鲜推进引用14:57/58独立证据，不把盘后再读当盘中更新。
+
+量额单列限制：fillFalse仍有两码14:59价正、volume/amount双0的原生行，不合成成交量、不当有效成交证明；60087514:58价22.02、volume284、amount624941，按100因子隐含价22.0049648，相对按OHLC算额差-427，1e-5价格容差外。其他正量样本在此容差内，独审严格Decimal另发现ETF09:30/14:58/15:00微残差，不能称完全严格相等，也不能断言舍入或集合竞价是已证根因。官方Bar页未明示结束标签/量额单位；原生14:35:45返14:36证明本机形成中bar可带下一分钟标签，不能把它认作已完成bar。原始数值不改。
+
+发现并修复外部Policy新鲜度缺陷：原方法缺/坏time仍True、未来4分钟也True；显式AsiaShanghai解析秒/毫秒，缺坏拒，只在当前与下一整分标签同属该市场交易时段时接受forming价格代理。独审促修09:29/12:59未来标签漏洞。21新例与既有合计78目标测试根重跑通过（1既有Pydantic警告），独立43项通过；真实保存分钟经原mapper/freshness可接纳，但不启动Policy、gateway、engine或写真实库。源码尚未提交/加载，原historyday/monitor/AGENTS改动保留；修在外部，无需重新复制QMT代码。
+
+原始wire→固定.65SDK→显式QMTService→原API/HTTP SDK→Policy映射用保存回包离线检查，不冒充额外现场。ETF当日日线收盘与15:00分钟同价，600875今日日线缓存空未补download；完整Policy输出还需当日日线/昨收MA60以及正常常驻接入，不因minute可读恢复业务。字段time/stime冲突和native数量/金额解释继续按专项报告保留局限。
+
+原生收盘快照仍3037=54/0、3060=56/100、4526=54/0，当日3委托1成交/cash9190219.81/冻结0。原4482/1380、9费用pending、ETFhold/R5、业务及timer暂停保持。证据data/minute_focus_20261016，主清单C10；原始脚本将native字符串状态误按int比较的本地断言失败已记录，改本地比较未改raw。
+
+补充最小通用修复：原SDK还原在仅time/volume整型列时经iterrows产生np.int64，provider误判缺原生日期；新增直接失败复现后，只将日期数字检查改为有限numbers.Real且拒bool，不改SDK原stime优先级、跨日/count/无下载约束。新增8例，provider67＋service31共98通过，根独立重跑provider67通过。六组真实原wire经SDK/service/API/HTTP SDK和Policy mapper逐值一致；time冲突或缺失但stime有效会被上游从stime还原，缺双时间/坏stime拒。零OHLC可被HTTP结构化返回，不将200或先前np误拒当零价保护已通过，外部验证明确不接受。通用两文件已选择性提交并推自有origin7f2c526，其他脏文件和私有证据不提交；Policy分钟修复仍本地未提交/未加载。当前QMT核心未改，无须用户复制。完整入口data/minute_focus_20261016/summary.json。
+
+<a id="research-data-20261016"></a>
+## 2026-10-16 通用研究历史数据与R5价格口径
+
+用户新增：qmt_gate还用于日常研究，日线含多种复权、分钟一般需半年以内，以及ETF R5实际复权口径。覆盖此前只为策略验收“不测历史分钟”的范围决定，保持0报撤、R5/ETF/Policy业务和timer暂停。
+
+根先读原生缓存：510300昨日1m3条可读，20260716和20260416为空；600036现金分红小窗五种模式全部有效。根为510300两个空日各先持久单日manifest，分别只一次prepare_history(1m,单日)，原生True但仍不认证完整；随后取得两日各241条及半年前back_ratio241条，time/stime/正OHLC/非负量额、09:30特殊bar与两个交易时段网格全部核实。7月日含1条双0量额原生行，保留不合成。5m同4月样本仍空，未通过；不扩大终端准备入口或自动从1m合成，不把两日样本当整半年所有代码/所有天完整。
+
+新增外部显式research_readonly=True：必须无key/不能arm，最多4明确代码；日线每段<=3660日、分钟1m/5m近六日历月/每段跨度<=7日，count=-1或1..5000，五模式none/front/back/front_ratio/back_ratio；强制fillFalse/subscribeFalse、禁SDKheal/cache/formula/合成，禁止downloadTrue/自动扩窗或循环准备。服务单/批量exactstart/end/count，避开旧自动下载/推算更早起点/+1（原count5000+1会撞核心5000上限），原默认当前分钟保护不变。33新增、共240目标测试过，独审131项过，均不加总为独立总数。
+
+实际固定.65 SDK→新QMTService→原HTTP路由ASGI→原qmt_gate SDK：两日各241分钟、ETF五复权Jan15..21各5条、R5back_ratio2025年243条全部可读，值与原wire逐值一致，自有RPC/EXEC句柄订阅0。这里真实原生RPC与路由/SDK接线已测，但ASGI不是默认常驻HTTP上线；默认全局服务及依赖未替换，不称普通接口已自动迁移。QMT核心没改，无须用户复制。
+
+R5源码查实：因子/标签固定back_ratio，成交估值none；现金/份额公司行为另记账；CURRENT_VINTAGE不代表历史PIT复权版本。510300现金事件record20260116/ex20260119/pay0127/cash0.123来自既有verified RESEARCH_ACCEPTED数据（非生产批准），SSE官方HTML另证除息日，公告PDF本次访问超时不冒称全文核金额。根缓存读取ETFJan15..21五模式及单日factor，native现金/preClose减项吻合，dr1.026565和原生等比乘子变化吻合；但不同于直接套股票市价现金比4.859/4.736=1.02597128，不推定NAV锚点/不改源。独审none/back_ratio共40OHLC与既有R5源快照精确相同，baseline factor另20值同，因此验收本窗R5原生价格兼容，不宣称所有ETF全局复权算法已独立证明。
+
+R5完整fetch仍含downloadTrue、无日期全分红及OpenDate0覆盖时序等缺口，未启动或改ETF仓库；默认常驻研究接入待续。通用4文件（provider/service/研究测试/SDKguide）已选择性推自有origin2b73f34，私有市场/账户/日志不提交，其他api/sdk/shared/monitor改动保持。终后核native仍3委托1成交/cash9190219.81/冻结0；原4482 ACTIVE/1380及9费pending不变。证据data/research_data_20261016/summary.json及清单C11。
+
+
+<a id="public-query-20261016"></a>
+## 2026-10-16 公共基础服务与10/15年历史查询
+
+用户明确qmt_gate是多策略/研究/回测/后续开发的通用基础服务，不能按Policy或研究用途写死；追加常用10/15年股票历史。根纠正2b73f34短期profile：删生产current-day/10根/半年/SHSZ数据范围分叉，统一bar_queries参数与当前原生资源合同。read_only与查询策略独立，旧research_readonly仅兼容权限alias；公共查询支持原9周期/5复权，原生opaque代码，不改caller日期/count/dividend/fill/subscription。Optional subscribeSDK→GET/POST→service→原SDK三态贯通，None省略保持旧请求形状。未知周期拒绝防原生静默日线回退。
+
+新增外部逻辑分页：完整count=-1请求起止可为10/15年，在网关外部分日期/证券小页，反映当前core正count5000、20证券/-1每页4证券和7/3660日cap（2d当前也属7日小页）；这不是逻辑保留期或-1返回5000行限制。可配置预算收紧原生能力；计划调用数128、累计回复行数100000是独立总资源预算，跨所有证券/overlap累计。边界重叠一天，同值才去重，不同价量额明确失败；单页dup也进同一检查。原始补数/下载、全范围因子等缺能力保持明确，不通过取数隐式prepare/SDKheal/换价。旧全局服务保持，当前源码通用化不冒称普通常驻HTTP已切换。
+
+根真实原SDK→原API路由ASGI→新service→同core pipe，60003620111016..20261015第一次缓存只有378条，保留为partial不称通过；按2个原生单证券日线窗各先manifest、各仅一次签名prepare，返回True不单独认齐。读回五模式各3630条，20111017..20261015、每模式2页，无重复，OHLC有限有序，volume/amount/suspend字段逐值相同；front原生853条存在负OHLC，保留，不强施全复权价>0/补成别价。其他模式价正，不据此宣称全局公司行为算法已独立证明。
+
+另十年20161016..20261015 none/back_ratio各2428、与SHcalendar逐日一致、全字段是十五年子序列。另实际收紧页跨度3650，native两页2417+1214，真实共同交易日20211013全边界字段相同，去重3630且整份front_ratio与3660分页逐字段一致。缺数与分页成功分开：十五年calendar3642缺12日期，6天有HKEX托管issuer配股停牌公告索引文字、5天有编号2015-018发行人复牌公告法定报纸托管全文索引，分别记录获取方式/托管资质，不冒称PDF已渲染；20120530仅证AGM未证全日停牌，保留1天未确认。不填缺行或称十五年全部日历完整。
+
+根350相称目标测试通过；追加单页dup后97公共合同/合并例通过，计数重叠不相加。独审234初次目标及5merge增量、保存真实长历史/预算失败复现全过。13公共源码/测试/README/guide选择性提交推自有origin0047695；api/sdk旧dayhistoryhunk及shared_execution原12行仍未提交，私人数据/日志、Policy/monitor/其他改动不动，旧研究测试改名通用。QMT核心未改、不用用户复制；未变依赖版本或安全/网络限制。
+
+收尾原生仍3委托1成交/cash9190219.81/冻结0；原4482 ACTIVE/1380、PolicycontrolFalse、timerPAUSED、9费用pending/ETFhold/R5业务保持，0新报撤。完整入口data/public_query_20261016/summary.json，long-history-validation、实际live15/10year和overlap、两onceprepare、独审和缺日来源参照；主清单C12。
+
+<a id="cross-project-handoff-20261016"></a>
+## 2026-10-16 跨项目审阅 选择性提交与交接
+
+用户要求全量整理Policy/qmt_gate/新桥适配及涉及项目、提交已验证代码并交另一个模型。新qmt_gate2a41e48（指定日中央事件API/SDK/协调器＋15测试，BarQueryErrorHTTP422回归）与Policyeb203d6（指定日显式补接、分钟时间/形成中标签边界、两新增tests、旧committed fixture导入清理）已各自提交推origin当前upgrade/xtquant-big-convert-0.3.53-final，并ls-remote核与HEAD同。原桥fork无本轮源改，ETFlocal仅原AGENTS修改未提交；没有向他人upstream或gitee写。
+
+本次qmt_gate413定向、Policy100定向全过；原BarQueryError多继承被RuntimeError先捕获造成500已真实复现1失败，专门422分支修后同例及89组合过；旧Policy测试fakehandler首次import api后未卸载造成19后续HTTP失败，最小复现不含新tests，仅修fixture清理后同100全过/反序2过。保留修前xml/log，不用原350例掩盖新回归。实际库/普通服务/QMT/金融均未启动修改。本次只有普通health只读：16:05statusok但client.53/connectedFalse/write_readyFalse，PolicycontrolFalse/taskDisabled，normalruntime未迁移。
+
+三个qmt未跟踪部署scripts与私有HANDOFF/log/回包/截图/data留本地：activation能set_tradingTrue，另二有旧基线/凭据读取和GET潜在对账/预下载副作用，不包装成可重跑通用工具。Policymonitor/monitor tests及项目AGENTS为既存其他改动保留，未整体stage。
+
+ETF实查远端6cf3f63比local9cef0f7新5提交，只fetchGit元数据，工作树未合并/执行；新准备/交叉校验仍不解决downloadTrue/无日期分红/OpenDate覆盖时序，且新账户reader要求专用ETF账户，需另适配共享中央子账户，不冒称当前R5已接。保留旧cached0/0审计，加etf-remote-drift补记。
+
+完整本地交接docs/test-evidence/cross-project-handoff-20261016.md，约460行；含开发约80%/验收65—70%的工程粗估与明确非严格度量，38项16有限现场+5继承/9部分/3能力缺/5未完，不用21/38计算总成熟度。优先普通新provider只读接线，再可写和Policy连续消费；双策略真实在途、自然部成/撤成竞争、真正在途故障/原生错误、费用/T+1/4482和旧归属仍按前提。核心公共服务不按Policy/研究写死范围，QMT核心无需重复制。交接含私有账户证据留忽略目录、不推公共Git。所有审阅/测试/运行/远端核验在data/cross_project_handoff_20261016；本轮无新报撤或业务恢复，timer继续PAUSED。
