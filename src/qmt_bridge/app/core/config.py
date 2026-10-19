@@ -113,10 +113,20 @@ class Settings:
         self.QMT_CORE_SDK_PATH = os.getenv("QMT_CORE_SDK_PATH", "").strip()
         self.QMT_CORE_PIPE_NAME = os.getenv("QMT_CORE_PIPE_NAME", "").strip()
         self.QMT_CORE_KEY_FILE = os.getenv("QMT_CORE_KEY_FILE", "").strip()
+        # full: account + trading + market queries (port 8001).
+        # market: general market-data queries only (research/backtest, port 8002):
+        # no ledger, no account routes, writes can never be enabled. The key (if
+        # given) is only used to ask QMT to download history windows.
+        self.QMT_ROLE = os.getenv("QMT_ROLE", "full").strip().lower()
+        if self.QMT_ROLE not in ("full", "market"):
+            raise ValueError("QMT_ROLE must be full/market")
+        if self.QMT_ROLE == "market":
+            os.environ["TRADING_ENABLED"] = "False"
+            os.environ["SHARED_ACCOUNT_MODE"] = "off"
         if self.QMT_BACKEND == "core":
             if not self.QMT_CORE_KEY_FILE or not Path(self.QMT_CORE_KEY_FILE).is_file():
                 raise ValueError("core backend requires an existing QMT_CORE_KEY_FILE")
-            if os.getenv("SHARED_ACCOUNT_MODE", "off").strip().lower() != "enforced":
+            if self.QMT_ROLE == "full" and os.getenv("SHARED_ACCOUNT_MODE", "off").strip().lower() != "enforced":
                 raise ValueError("core backend writes only through SHARED_ACCOUNT_MODE=enforced")
         if self.QMT_BACKEND in ("core_readonly", "core"):
             sdk_dir = Path(self.QMT_CORE_SDK_PATH) if self.QMT_CORE_SDK_PATH else None
@@ -240,7 +250,7 @@ class Settings:
         logging.info("QMT Bridge Configuration:")
         logging.info("  Account: %s", masked_account)
         logging.info("  Trading Enabled: %s", self.TRADING_ENABLED)
-        logging.info("  Backend: %s", self.QMT_BACKEND)
+        logging.info("  Backend: %s  Role: %s", self.QMT_BACKEND, self.QMT_ROLE)
         logging.info("  Host: %s:%s", self.HOST, self.PORT)
         if self.XTQUANT_PATH:
             logging.info("  Xtquant Path: %s", self.XTQUANT_PATH)

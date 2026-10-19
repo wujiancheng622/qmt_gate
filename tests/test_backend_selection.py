@@ -160,3 +160,22 @@ def test_core_selects_pinned_keyless_readonly_provider(tmp_path):
         print('CORE_OK')
     """, tmp_path, QMT_CORE_SDK_PATH=str(PINNED), **CORE_ENV)
     assert "CORE_OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_market_role_serves_only_market_routes_and_cannot_trade(tmp_path):
+    key = tmp_path / "key.txt"
+    key.write_text("offline-test-secret-0123456789abcdef", encoding="utf-8")
+    r = run("""
+        import os
+        from qmt_bridge.app.core.config import settings
+        assert settings.QMT_ROLE == 'market'
+        assert settings.TRADING_ENABLED is False and settings.SHARED_ACCOUNT_MODE == 'off'
+        from qmt_bridge.main import app
+        paths = {r.path for r in app.routes}
+        assert '/api/v1/market_data' in paths and '/api/v1/tick' in paths
+        assert not any(p.startswith('/api/v1/strategy-accounts') or p in ('/api/v1/orders', '/api/v1/assets', '/api/v1/positions') for p in paths), paths
+        print('MARKET_ROLE_OK')
+    """, tmp_path, **dict(CORE_ENV, QMT_BACKEND="core", QMT_ROLE="market", TRADING_ENABLED="True",
+                          SHARED_ACCOUNT_MODE="enforced", QMT_CORE_KEY_FILE=str(key),
+                          QMT_CORE_SDK_PATH=str(PINNED)))
+    assert "MARKET_ROLE_OK" in r.stdout, r.stdout[-800:] + r.stderr[-1500:]

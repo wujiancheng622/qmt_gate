@@ -1,5 +1,7 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-19 晚 研发行情服务拆出：8002（只读通用行情）与8001（实盘账户交易）分开。** 同一仓库同一份代码，`QMT_ROLE=market`只注册行情路由，强制TRADING_ENABLED=False、SHARED_ACCOUNT_MODE=off，无账户/委托/下单接口；配置`runtime/service/market.env`（不进git），`run_market.ps1`，计划任务`QmtMarketSupervisor`（小守护，杀进程后约45秒自动拉起已验证）。8001保持全功能（Policy要用分钟线）。8002通过`scripts/query_smoke.py`26/26；与8001同时连同一核心无冲突。使用说明见`docs/guides/research_query.md`：**研发/回测连8002，只有实盘代码连8001**。
+
 > **2026-10-19 傍晚 基础只读查询（研发用）专项：现网8001 26/26项查询通过。** 脚本`scripts/query_smoke.py`（只读、不下单、不要令牌，`python scripts/query_smoke.py [host:port]`）覆盖tick/合约/交易日历/日线(none/front/back_ratio、3年、10年、16年)/分钟线(1m、5m、跨7周)/批量/分红(全量)/板块/板块成分/显式download。
 > - **新增修复**：①板块列表原来500（大QMT无法枚举，网关又强制拒绝兜底）→核心后端现在返回实测有成员的31个常用板块名（沪深300/中证500/中证1000/创业板/科创板/ETF/转债/沪股通…），其它名字仍可直接查成分；②分钟线跨多页且本地未下载过的窗口原来500"overlapping bars disagree"（占位K线），现在有密钥的核心后端会自动准备一次该窗口并重试一次（新股票首次查约2–6秒），日线不受影响；仍可显式`download=true`。
 > - 已知用法：分钟线任意标的首次查询可能慢几秒（在准备数据）；`fill_data=false`做回测取历史；默认复权`front`，跨页分钟数据准备好后各页一致。WSL（mirrored网络）可直接访问`127.0.0.1:8001`。

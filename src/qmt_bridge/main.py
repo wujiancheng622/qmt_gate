@@ -18,7 +18,7 @@ import logging
 import time
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 
 from .app.core.config import settings
 from .app.routers import api
@@ -64,7 +64,17 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="QMT HTTP Bridge", lifespan=lifespan)
 
 # 统一给所有业务接口加上 `/api/v1` 前缀，方便后续版本化管理。
-app.include_router(api.router, prefix="/api/v1")
+# market 角色（研发/回测，端口 8002）只开放通用行情查询，不含账户、委托、下单。
+_MARKET_PATHS = frozenset((
+    "/market_data", "/market_data/batch", "/tick", "/sectors", "/sector_stocks",
+    "/instrument", "/trading_calendar", "/trading_dates", "/dividends", "/data/download",
+))
+if settings.QMT_ROLE == "market":
+    market_router = APIRouter()
+    market_router.routes.extend(r for r in api.router.routes if getattr(r, "path", None) in _MARKET_PATHS)
+    app.include_router(market_router, prefix="/api/v1")
+else:
+    app.include_router(api.router, prefix="/api/v1")
 
 
 @app.middleware("http")
@@ -108,6 +118,7 @@ async def health():
     return {
         "status": "ok",
         "backend": settings.QMT_BACKEND,
+        "role": settings.QMT_ROLE,
         "connected": qmt_service.connected,
         "last_ping_at": last_ping or None,
         "stale_seconds": round(time.time() - last_ping, 3) if last_ping else None,
