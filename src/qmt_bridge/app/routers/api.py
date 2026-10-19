@@ -17,6 +17,7 @@ import contextlib
 import hmac
 import logging
 import math
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -156,6 +157,20 @@ async def _call_api(fn, *args, **kwargs):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 router = APIRouter()
+
+
+_CODE_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+
+
+def _check_market_args(codes, start_time=None):
+    """Research service: fail fast and clearly instead of waiting out a 60s QMT timeout."""
+    if settings.QMT_ROLE != "market":
+        return
+    for code in codes:
+        if not _CODE_RE.match(str(code or "")):
+            raise HTTPException(status_code=422, detail=f"invalid stock code (expected 600036.SH style): {code!r}")
+    if start_time and str(start_time)[:8] > datetime.now().strftime("%Y%m%d"):
+        raise HTTPException(status_code=422, detail="start_time is in the future")
 
 
 @router.post("/orders", response_model=OrderResponse)
@@ -343,6 +358,7 @@ async def get_market_data(
 
     这是最常用的行情接口之一，会直接落到 `qmt_service.get_market_data()`。
     """
+    _check_market_args([stock_code], start_time)
 
     options = {} if subscribe is None else {"subscribe": subscribe}
     return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type, fill_data, **options)
@@ -351,6 +367,7 @@ async def get_market_data(
 @router.get("/tick")
 async def get_tick_data(stock_code: str):
     """获取单只证券最新 Tick。"""
+    _check_market_args([stock_code])
 
     return await _call_api(qmt_service.get_tick_data, stock_code)
 
@@ -374,6 +391,7 @@ async def get_sector_stocks(sector_name: str):
 @router.get("/instrument")
 async def get_instrument_info(stock_code: str):
     """获取证券基础资料/合约详情。查无此证券返回 404。"""
+    _check_market_args([stock_code])
 
     data = await _call_api(qmt_service.get_instrument_detail, stock_code)
     if not data:
@@ -641,6 +659,7 @@ async def get_trades():
 @router.get("/dividends")
 async def get_dividends(stock_code: str):
     """获取分红送转因子。"""
+    _check_market_args([stock_code])
 
     return await _call_api(qmt_service.get_divid_factors, stock_code)
 
@@ -670,6 +689,7 @@ class BatchMarketDataRequest(BaseModel):
 @router.post("/market_data/batch")
 async def get_market_data_batch(request: BatchMarketDataRequest):
     """批量获取行情，返回更适合 JSON 消费的结构。"""
+    _check_market_args(request.stock_list, request.start_time)
 
     options = {} if request.subscribe is None else {"subscribe": request.subscribe}
     return await _call_api(
@@ -694,6 +714,8 @@ async def download_history_data(stock_code: str, period: str = "1d", start_time:
     这里复用了 `get_market_data()` 的内部下载逻辑，
     只是把 `download=True` 固定打开，用于先下载再让其他流程消费。
     """
+
+    _check_market_args([stock_code], start_time)
 
     await _call_api(
         qmt_service.get_market_data,

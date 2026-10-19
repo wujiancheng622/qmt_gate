@@ -755,6 +755,10 @@ class QMTService(XtQuantTraderCallback):
             validator(params)
         else:
             validate_bar_read(params, getattr(self._core_provider, "query_limits", BarReadLimits()))
+        if not download and settings.QMT_ROLE == "market" and getattr(self, "_core_writable", False):
+            # The terminal only holds history it was asked to fetch; an unprepared
+            # stock silently returns today's bar alone. Prepare once per day.
+            self._ensure_prepared(period, count, start_time, end_time, stock_list)
         return True
 
     def _read_bars_preparing_once(self, xtdata, core_query, period, count, start_time, end_time,
@@ -791,9 +795,11 @@ class QMTService(XtQuantTraderCallback):
             days = 3660 if count is None or count < 0 else int(count) * 7 // 5 + 15
             start = (datetime.strptime(end, "%Y%m%d") - timedelta(days=days)).strftime("%Y%m%d")
         failures = []
+        done = []
         for code in stock_list:
             try:
                 self._core_provider.prepare_history(code, period, start, end)
+                done.append(code)
             except NotImplementedError:
                 raise
             except Exception as exc:
@@ -801,6 +807,33 @@ class QMTService(XtQuantTraderCallback):
                 failures.append(exc)
         if failures and len(failures) == len(stock_list):
             raise failures[-1]
+        return done, start, end
+
+    def _ensure_prepared(self, period, count, start_time, end_time, stock_list):
+        """Prepare each (stock, period) window once per day; later reads are plain."""
+        today = _today()
+        cache = self.__dict__.setdefault("_prepared_windows", {})
+        # The core prepares only 1d and 1m; every other period is built from one of them.
+        minutes = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}.get(period)
+        base = "1m" if minutes else "1d"
+        need_end = str(end_time or "")[:8] or today
+        if start_time:
+            need_start = str(start_time)[:8]
+        elif count is None or count < 0:
+            need_start = (datetime.strptime(need_end, "%Y%m%d") - timedelta(days=3660 if base == "1d" else 7)).strftime("%Y%m%d")
+        else:
+            days = (int(count) * minutes // 240 + 3) * 7 // 5 + 3 if minutes else int(count) * 7 // 5 + 15
+            need_start = (datetime.strptime(need_end, "%Y%m%d") - timedelta(days=days)).strftime("%Y%m%d")
+        todo = []
+        for code in stock_list:
+            have = cache.get((code, base))
+            if not (have and have[0] == today and have[1] <= need_start and have[2] >= need_end):
+                todo.append(code)
+        if not todo:
+            return
+        done, start, end = self._core_prepare(base, 0, need_start, need_end, todo)
+        for code in done:
+            cache[(code, base)] = (today, start, end)
 
     def _start_core_readonly(self):
         try:
