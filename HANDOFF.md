@@ -1,5 +1,10 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-19 下午 第1步（真实Policy接新核心）首次恢复遇到QMT柜台断线，已查明原因。** 13:21恢复Policy（service_on，写开关开），7只被rollover_guard停的股票按文档手动Start；13:24 Policy发的600875买800、603259买100（价格0=对手方最优）都没到柜台，核心回报"报单后在系统里找不到订单"，网关记UNKNOWN（预留19430.79/15904.75，挡住这两只后续单，未重发未释放）。
+> - **根因（QMT自己的日志`D:\国金QMT交易端模拟\userdata\log\XtClient_20261019.log`）：QMT客户端与券商柜台的连接断了。** 13:13:47–13:28:34每5秒一条`[LOGIN] Proxy client not logged`（约15分钟），13:23:27网络超时120秒，13:29:04才"账号登录成功"；早上08:15–08:39也断过。断线时QMT本地收下passorder但没送柜台；断线期间行情、持仓读取仍返回本地缓存，网关看不出来。13:30后我手发的市价单（含800股）全部正常成交，证明市价类(price_type 44)订单本身在新核心上可用。
+> - 所以这不是Policy/网关/核心代码缺陷；UNKNOWN是正确的保守处理。**待决：** 网关尚无"柜台已登录"的可靠信号（核心query_account_status只看ACCOUNT行m_Enable，断线时是否变化未验证），断线期间仍会放行下单；可选改进是给write_ready加柜台在线闸。
+> - 排查脚本在`data/intraday_20261019/`（market_probe.py、market_pair.py、watch*.py，本地）。13:41已再次恢复Policy观察。
+
 > **2026-10-19 午前 多策略共用一个QMT现场通过（模拟policy+模拟etf_probe同时报单）。** 脚本`data/intraday_20261019/multi_test.py`，证据`multi-*-manifest.json`（本地，data被git忽略）。
 > - **inflight**：两策略并发各挂BUY100（600875、510300）均ACTIVE，各自预留互不串；跨策略读对方订单404、用对方令牌撤单409、坏令牌403；并发撤单后双方DONE、成交0、预留0。
 > - **fill**：两策略并发按ask+0.03买100，均DONE成交100，持仓和现金只动自己账户；手续费UNCONFIRMED（policy暂记47分、etf_probe 13分）。
