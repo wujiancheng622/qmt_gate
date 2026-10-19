@@ -36,7 +36,9 @@ class T:
   elif m=='ping':d={'pong':True}
   elif m=='get_trading_calendar':d=[DAY]
   elif m=='get_ticks':d={'600875.SH':{'lastPrice':22.0,'time':1,'openInt':13,'stockStatus':3}}
-  elif m=='get_instrument':d={'InstrumentName':'x','UpStopPrice':24.2}
+  elif m=='get_instrument':
+   assert set(r['params'])=={'code'} and r['params']['code']=='600875.SH',r['params']
+   d={'InstrumentName':'x','UpStopPrice':24.2}
   elif m=='submit_order':d={'order_sys_id':'3061'}
   elif m=='cancel_order':d={'success':True}
   else:raise AssertionError(m)

@@ -70,8 +70,8 @@ class _CoreClient(CoreRpcClient):
         if method == "get_divid_factors":
             _single_factor_day(p, self._provider._day_clock())
         if method == "get_instrument_detail":
+            # The core's get_instrument takes the SDK's own "code" parameter.
             method = "get_instrument"
-            p = {"stock_code": p.pop("code"), **p}
         elif method == "get_full_tick":
             # The core names this RPC get_ticks; explicit codes only, no
             # whole-market tokens or type filters.
