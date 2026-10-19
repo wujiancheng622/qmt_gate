@@ -77,6 +77,15 @@ class SharedOrderCoordinator:
             self.ledger.reconcile_positions(rows, expected_token=token)
         return rows
 
+    @staticmethod
+    def _retry_observation(observe):
+        for attempt in range(3):
+            try:
+                return observe()
+            except AccountBlocked as exc:
+                if "retry query" not in str(exc) or attempt == 2:
+                    raise
+
     def _observe_broker_cash(self) -> None:
         """Refill buying power only at a fresh, completely idle broker boundary.
 
@@ -292,7 +301,9 @@ class SharedOrderCoordinator:
             direction=Direction(request.direction), strategy_id=strategy,
             order_remark=remark,
         )
-        positions = self._check_broker_identity_and_positions()
+        # Another strategy's concurrent order changes the ledger mid-observation;
+        # nothing is reserved or sent yet, so simply observe again.
+        positions = self._retry_observation(self._check_broker_identity_and_positions)
         if side == "SELL":
             native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
             owned = next((p for p in self.ledger.view(strategy)['positions']
@@ -304,15 +315,7 @@ class SharedOrderCoordinator:
 
         # A new broker observation may lower, never naively increase, the
         # conservative headroom while unknown/working orders are present.
-        # Another strategy's concurrent order changes the ledger mid-observation;
-        # nothing is reserved or sent yet, so simply observe again.
-        for attempt in range(3):
-            try:
-                self._observe_broker_cash()
-                break
-            except AccountBlocked as exc:
-                if "retry query" not in str(exc) or attempt == 2:
-                    raise
+        self._retry_observation(self._observe_broker_cash)
 
         proposed_id = uuid.uuid4().hex
         intent = self.ledger.reserve(

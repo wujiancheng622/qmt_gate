@@ -545,3 +545,19 @@ def test_concurrent_local_change_during_cash_observation_is_retried(make_coordin
     ledger, broker, sender = make_coordinator(RacingBroker())
     sender.submit("etf_probe", buy())
     assert calls["n"] >= 2 and len(broker.calls) == 1
+
+
+def test_concurrent_local_change_during_position_observation_is_retried(make_coordinator):
+    calls = {"n": 0}
+
+    class RacingBroker(FakeBroker):
+        def get_positions(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                ledger.reserve("policy", "other-order", "600036.SH", "BUY", 100, 4400, 500,
+                               intent_id="other", trade_day=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d"),
+                               order_remark="POLICY:BUY:600036.SH|tid=other", submission={})
+            return super().get_positions()
+    ledger, broker, sender = make_coordinator(RacingBroker())
+    sender.submit("etf_probe", buy())
+    assert calls["n"] >= 2 and len(broker.calls) == 1
