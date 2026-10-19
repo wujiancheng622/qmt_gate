@@ -13,6 +13,13 @@
 - **依赖管理**：UV
 - **QMT 终端**：需提前安装并登录 Mini QMT
 
+### 1.1b 研发行情服务 8002（与 8001 并存）
+
+- 配置：`runtime/service/market.env`（不进 git，含 `QMT_ROLE=market`、`PORT=8002`、核心 pipe/SDK/密钥路径、放宽的超时），模板见 `docs/guides/market.env.example`。
+- 启动/停止/健康：`.un_market.ps1 start|stop|health`；开机自启与自动拉起靠计划任务 `QmtMarketSupervisor`（`service/qmt_market_supervisor.ps1`，不健康约 45 秒内重启）。
+- 控制密钥只用于让 QMT 下载历史窗口，8002 不能下单。QMT 重启后 8002 会自己重连（实测约 9 秒），但 QMT 里的核心策略需要有人重新启动。
+- 验收：`python scripts/query_smoke.py 127.0.0.1:8002`。
+
 ### 1.2 启动步骤
 
 ```bash

@@ -65,6 +65,10 @@ src/qmt_bridge/
 
 ---
 
+## 2.4 两个服务角色（2026-10-19 起）
+
+`main.py` 按 `QMT_ROLE` 决定注册哪些路由：`market` 只注册行情路由（白名单 `_MARKET_PATHS`），并在 `config.py` 中强制 `TRADING_ENABLED=False`、`SHARED_ACCOUNT_MODE=off`；`full` 注册全部。两个进程连接同一个 QMT 核心（pipe `qmt_gate_core`），核心里的策略是单线程，所以研发侧的大批量历史准备要避开交易时段，否则可能拖慢实盘报单。8002 对"没下载过的历史"每天第一次读某只股票的某个周期时先 `prepare_history`（仅 market 角色，见 `qmt_handler._ensure_prepared`），其余行为与 8001 共用同一份代码。
+
 ## 3. 核心数据流
 
 ### 3.1 一次请求的完整生命周期

@@ -14,7 +14,7 @@ from qmt_bridge import QMTClient, QMTClientConfig
 
 config = QMTClientConfig(
     host="127.0.0.1",   # QMT Bridge 服务地址
-    port=8001,          # 服务端口
+    port=8001,          # 服务端口：实盘/账户用 8001；研发、回测查行情用 8002
     timeout=60,         # 请求超时（秒）
     max_retries=3,      # 最大重试次数
     retry_delay=1.0     # 重试延迟（秒）

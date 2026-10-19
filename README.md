@@ -5,6 +5,23 @@
 > 后端早已换成经 Redis RPC 调大 QMT 里的 `xtquant_big_convert` 桥接策略。
 > **对外的 HTTP / SDK 契约没变**，所以其余章节仍然适用。
 
+## ⚠️ 现在是两个服务（2026-10-19 起）
+
+同一个仓库、同一份代码，用启动参数 `QMT_ROLE` 区分角色，各自独立进程、独立端口：
+
+| | **8002 研发行情服务** (`QMT_ROLE=market`) | **8001 实盘账户交易服务** (`QMT_ROLE=full`) |
+|---|---|---|
+| 给谁用 | **研发、回测、选股**：只查通用行情数据 | **实盘代码**（Policy、ETF 实盘）：账户、持仓、成交、下单撤单 |
+| 接口 | 仅行情：`market_data`、`market_data/batch`、`tick`、`instrument`、`trading_calendar`、`trading_dates`、`dividends`、`sectors`、`sector_stocks`、`data/download` | 全部接口，行情接口也保留（Policy 要用分钟线） |
+| 令牌/账本 | 不需要，不加载账本、不连事件通道 | 策略令牌、共享账户账本 |
+| 能否下单 | **不能**：没有这些接口，`TRADING_ENABLED` 被强制为 False | 受写开关与账本控制 |
+| 交易测试会打断吗 | 不会 | 会（重启、开关写开关） |
+| 配置 | `runtime/service/market.env`（不进 git）+ `run_market.ps1` | `runtime/service/backend.env` + `run.ps1` |
+| 守护 | 计划任务 `QmtMarketSupervisor` | 计划任务 `QmtGateSupervisor` |
+
+**一句话：研发和回测连 `127.0.0.1:8002`；只有实盘代码连 8001。** 使用说明与数据特性（首次查询会自动让 QMT 准备历史、分钟线只有近一年、板块成分非时点名单等）见 [`docs/guides/research_query.md`](docs/guides/research_query.md)。
+上线前自检：`python scripts/query_smoke.py [host:port]`（26 项）、`scripts/query_stress.py`（压测）、`scripts/query_integrity.py`（数据完整性）。
+
 **通用QMT基础服务**，为多个策略、回测和日常研究提供统一的行情、历史数据及交易接口，支持多策略共享同一个QMT账户。Policy、ETF等是调用方；选股、信号、回测规则及各自的数据新鲜度要求留在调用方。
 
 行情查询不按调用方用途限制“只能当天”“只取10根”或“最多半年”。证券、日期、周期、复权、填充及订阅由请求指定；服务负责参数校验、资源保护和后端适配。长历史在外部适配层按原生单次能力分页、检查重叠并合并，不能通过补价、换复权或丢掉缺失区间伪装完整。

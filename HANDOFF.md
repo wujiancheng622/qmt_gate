@@ -1,5 +1,7 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-19 夜 文档已按"两个服务"更新**：README顶部、AGENTS.md、docs/guides/{architecture,deployment,sdk_guide,research_query}.md、`docs/guides/market.env.example`。研发/回测连8002，实盘连8001。验证：QMT重启后8002约9秒自动重连、自检26/26；沪深300/中证500/36只ETF（含back_ratio只在分红日跳变）数据质量通过；全市场检测（`data/integrity_20261019/full_market.txt`）与12小时浸泡（`data/soak_20261019/soak.csv`，`scripts/query_soak.py`）过夜运行，待次日汇总后给出正式生产可用结论。
+
 > **2026-10-19 夜 8002研发行情服务加固（达到可用）。** ①发现终端未下载过的标的日线只回今天1根且不报错（000001/000002/600519等）→8002在每天第一次读某(股票,周期)时先`prepare_history`（5m等用1m、周/月用日线准备；用户随后也已在QMT手动下载沪深日线2014–2026）；仅market角色启用，8001行为不变。②非法代码/未来日期/不支持周期/超额count一律422，不再卡60秒；`API_REQUEST_TIMEOUT=1200`、`QMT_OPERATION_TIMEOUT=900`写在market.env供长窗口准备。③实测：自检26/26、压测10/10（300只×10年日线71.6万行首次160秒、12线程240次混合查询无失败、600519分钟线跨1.8年）；`scripts/query_integrity.py`对沪深300十年日线完整性仅2只被标出（均为被合并），中证500的9只被标出均为已退市/合并；进程67MB/311句柄稳定。④已知限制：分钟线只有终端权限内的近期数据且静默截断；板块成分是终端当前名单（含已退市），非时点名单；QMT重启后的重连未在8002实测（与8001同一套重连代码，10-16已验）。
 
 > **2026-10-19 晚 研发行情服务拆出：8002（只读通用行情）与8001（实盘账户交易）分开。** 同一仓库同一份代码，`QMT_ROLE=market`只注册行情路由，强制TRADING_ENABLED=False、SHARED_ACCOUNT_MODE=off，无账户/委托/下单接口；配置`runtime/service/market.env`（不进git），`run_market.ps1`，计划任务`QmtMarketSupervisor`（小守护，杀进程后约45秒自动拉起已验证）。8001保持全功能（Policy要用分钟线）。8002通过`scripts/query_smoke.py`26/26；与8001同时连同一核心无冲突。使用说明见`docs/guides/research_query.md`：**研发/回测连8002，只有实盘代码连8001**。
