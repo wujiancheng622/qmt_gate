@@ -304,7 +304,15 @@ class SharedOrderCoordinator:
 
         # A new broker observation may lower, never naively increase, the
         # conservative headroom while unknown/working orders are present.
-        self._observe_broker_cash()
+        # Another strategy's concurrent order changes the ledger mid-observation;
+        # nothing is reserved or sent yet, so simply observe again.
+        for attempt in range(3):
+            try:
+                self._observe_broker_cash()
+                break
+            except AccountBlocked as exc:
+                if "retry query" not in str(exc) or attempt == 2:
+                    raise
 
         proposed_id = uuid.uuid4().hex
         intent = self.ledger.reserve(

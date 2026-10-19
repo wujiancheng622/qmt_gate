@@ -528,3 +528,20 @@ def test_etf_three_decimal_limit_price_is_not_modified(make_coordinator):
     assert result["status"] == "UNKNOWN"
     assert broker.calls[0].price == 4.385
     assert ledger.view("etf_probe")["reserved_cash"] == "444"
+
+
+def test_concurrent_local_change_during_cash_observation_is_retried(make_coordinator):
+    calls = {"n": 0}
+
+    class RacingBroker(FakeBroker):
+        def get_assets(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # Another strategy's order lands while this one observes cash.
+                ledger.reserve("policy", "other-order", "600036.SH", "BUY", 100, 4400, 500,
+                               intent_id="other", trade_day=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d"),
+                               order_remark="POLICY:BUY:600036.SH|tid=other", submission={})
+            return super().get_assets()
+    ledger, broker, sender = make_coordinator(RacingBroker())
+    sender.submit("etf_probe", buy())
+    assert calls["n"] >= 2 and len(broker.calls) == 1
