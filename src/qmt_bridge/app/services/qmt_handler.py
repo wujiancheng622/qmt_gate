@@ -757,6 +757,26 @@ class QMTService(XtQuantTraderCallback):
             validate_bar_read(params, getattr(self._core_provider, "query_limits", BarReadLimits()))
         return True
 
+    def _read_bars_preparing_once(self, xtdata, core_query, period, count, start_time, end_time,
+                                  stock_list, **kwargs):
+        """Read bars; if the terminal never fetched this window, prepare it once and retry.
+
+        An unprepared multi-page minute window comes back as placeholder bars that
+        disagree between pages. Preparing is a separate keyed capability, so only
+        retry when it exists; otherwise the original error stands.
+        """
+        try:
+            return xtdata.get_market_data_ex(period=period, start_time=start_time, end_time=end_time,
+                                             count=count, stock_list=stock_list, **kwargs)
+        except Exception as exc:
+            if (not core_query or "overlapping bars disagree" not in str(exc)
+                    or not getattr(self, "_core_writable", False) or period == "1d"):
+                raise
+            logger.info("window not prepared locally; preparing %s %s once and retrying", stock_list, period)
+            self._core_prepare(period, count, start_time, end_time, stock_list)
+            return xtdata.get_market_data_ex(period=period, start_time=start_time, end_time=end_time,
+                                             count=count, stock_list=stock_list, **kwargs)
+
     def _core_prepare(self, period, count, start_time, end_time, stock_list):
         """Explicit date window for the core's single-security preparation."""
         if not self.connected:
@@ -1305,15 +1325,15 @@ class QMTService(XtQuantTraderCallback):
                 return {"stock_code": stock_code, "bars": [], "dividend_type": dividend_type,
                         "fill_data": fill_data}
 
-        data = xtdata.get_market_data_ex(
-            field_list=_BAR_FIELDS,
-            stock_list=[stock_code],
-            period=period,
-            # 分钟线光给 count 只取得到今天，见 _query_start_for
-            start_time=(start_time or "") if core_query else _query_start_for(period, count, start_time or ""),
-            end_time=end_time if end_time else "",
+        data = self._read_bars_preparing_once(
+            xtdata, core_query, period,
             # 多要一根盖过分钟线切换的空窗，见 _fetch_count_for
-            count=count if core_query else _fetch_count_for(count),
+            count if core_query else _fetch_count_for(count),
+            # 分钟线光给 count 只取得到今天，见 _query_start_for
+            (start_time or "") if core_query else _query_start_for(period, count, start_time or ""),
+            end_time if end_time else "",
+            [stock_code],
+            field_list=_BAR_FIELDS,
             dividend_type=dividend_type,
             fill_data=fill_data,
             **({"subscribe": subscribe} if subscribe is not None else {}),
@@ -1626,14 +1646,12 @@ class QMTService(XtQuantTraderCallback):
                 except Exception as exc:
                     logger.warning("prefetch failed for %s (%s): %s", stock, period, exc)
 
-        data = xtdata.get_market_data_ex(
-            field_list=field_list,
-            stock_list=stock_list,
-            period=period,
-            start_time=query_start,
-            end_time=end_time,
+        data = self._read_bars_preparing_once(
+            xtdata, core_query, period,
             # 同上，多要一根盖过分钟线切换的空窗
-            count=count if core_query else _fetch_count_for(count),
+            count if core_query else _fetch_count_for(count),
+            query_start, end_time, stock_list,
+            field_list=field_list,
             dividend_type=dividend_type,
             fill_data=fill_data,
             **({"subscribe": subscribe} if subscribe is not None else {}),

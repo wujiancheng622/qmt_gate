@@ -167,8 +167,19 @@ class _CoreMarketData:
     def get_stock_list_in_sector(self, sector_name):
         return self._data.get_stock_list_in_sector(sector_name)
 
-    def get_sector_list(self):
-        return self._data.get_sector_list(allow_fallback=False)
+    # Big QMT cannot enumerate sectors, but get_stock_list_in_sector answers for
+    # these names (each measured to return members on 2026-10-19). Not exhaustive:
+    # any other name can still be queried directly.
+    KNOWN_SECTORS = (
+        "沪深A股", "上证A股", "深证A股", "科创板", "创业板", "沪市基金", "深市基金", "沪深ETF",
+        "沪深300", "上证50", "中证100", "中证200", "中证500", "中证800", "中证1000",
+        "上证180", "上证380", "深证100", "深证成指", "创业板50", "科创50", "上证指数",
+        "沪深转债", "沪深指数", "沪股通", "深股通", "沪市债券", "深市债券",
+        "上证期权", "深证期权", "中金所",
+    )
+
+    def get_sector_list(self, allow_fallback=False):
+        return list(self.KNOWN_SECTORS)
 
 
 class CoreProvider:

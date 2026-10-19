@@ -1,5 +1,9 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-19 傍晚 基础只读查询（研发用）专项：现网8001 26/26项查询通过。** 脚本`scripts/query_smoke.py`（只读、不下单、不要令牌，`python scripts/query_smoke.py [host:port]`）覆盖tick/合约/交易日历/日线(none/front/back_ratio、3年、10年、16年)/分钟线(1m、5m、跨7周)/批量/分红(全量)/板块/板块成分/显式download。
+> - **新增修复**：①板块列表原来500（大QMT无法枚举，网关又强制拒绝兜底）→核心后端现在返回实测有成员的31个常用板块名（沪深300/中证500/中证1000/创业板/科创板/ETF/转债/沪股通…），其它名字仍可直接查成分；②分钟线跨多页且本地未下载过的窗口原来500"overlapping bars disagree"（占位K线），现在有密钥的核心后端会自动准备一次该窗口并重试一次（新股票首次查约2–6秒），日线不受影响；仍可显式`download=true`。
+> - 已知用法：分钟线任意标的首次查询可能慢几秒（在准备数据）；`fill_data=false`做回测取历史；默认复权`front`，跨页分钟数据准备好后各页一致。WSL（mirrored网络）可直接访问`127.0.0.1:8001`。
+
 > **2026-10-19 收盘小结（第1步：真实Policy单独接新核心）——未通过，明天继续。** 写开关已关(显式False)、8001重启为只读(write_ready=false)、Policy服务已停(disabled)。
 > - 已证实：Policy在新核心上连接/同步/重启/跨日保护手动Start/不重发UNKNOWN都正常；13:24柜台断线导致两笔UNKNOWN（见下条）；14:55 Policy自己决定open_probe并下单（601398 BUY500），到网关这段通，但被拒"instrument is unowned or belongs to another strategy"（证券须先`register_security`登记归属，601398是我临时新增的，未登记）。
 > - **修了Policy的一个真缺陷（9a87c79已推）**：有UNKNOWN submit时EVENT分支每个事件都重同步、同步又回放事件→正反馈，队列涨到3.4万、行情基本停摆；现在两处共用5秒间隔`_resync_due()`，重启后队列为0。

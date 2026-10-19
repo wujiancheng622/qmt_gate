@@ -562,3 +562,9 @@ def test_prepare_history_refusals_send_nothing(kwargs, args, error):
         p.prepare_history(*args)
     assert len(t.calls) == before
     p.stop()
+
+
+def test_core_sector_list_is_the_measured_known_names():
+    from qmt_bridge.core_provider import _CoreMarketData
+    names = _CoreMarketData.KNOWN_SECTORS
+    assert "沪深300" in names and "沪深A股" in names and len(set(names)) == len(names) > 20
