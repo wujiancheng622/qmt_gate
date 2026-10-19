@@ -1,6 +1,6 @@
 """Data-quality checks on daily history served by the research market service (read-only).
 
-python scripts/query_integrity.py [host:port] [sector] [start]
+python scripts/query_integrity.py [host:port] [sector | @codes_file] [start]
 Checks per stock: sorted unique dates, OHLC sanity, no NaN/negative, trading-day gaps
 against the exchange calendar (after the first bar), and front-adjust consistency
 (last adjusted close == raw close when no dividend is pending).
@@ -29,7 +29,8 @@ def day(ms):
 
 calendar = get("/api/v1/trading_dates", market="SH", start_time=START, end_time=END)["calendar"]
 cal_set = set(calendar)
-codes = get("/api/v1/sector_stocks", sector_name=SECTOR)["stocks"]
+codes = (open(SECTOR[1:]).read().split() if SECTOR.startswith("@")
+         else get("/api/v1/sector_stocks", sector_name=SECTOR)["stocks"])
 problems = {}
 total_rows = 0
 for i, code in enumerate(codes):
