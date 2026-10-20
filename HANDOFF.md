@@ -1,5 +1,6 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-20 午 柜台在线闸已实现并上线（8001）。** 下单前读QMT消息日志`XtClient_Message_<日期>.log`（登录成功=在线；登录失败/连接已断开/重连失败/存在未登录的账号=不在线）+核心`query_account_status`（只能关闸），任一不在线就拒单；拒单是**durable 409 NOT_SUBMITTED**（不是503）——Policy只把这种当干净失败，收到503会把该股票锁进UNKNOWN恢复流程；"写入未就绪"也改走此路径。真实日志回放：10-19 13:13:45关、13:29:05开；10-20 08:15–08:33关。说明`docs/guides/broker_link_gate.md`，测试`tests/test_broker_link.py`，`/health.broker_account_status`。QMT升级后要复查日志文字。
 > **2026-10-20 手续费规则补充**：用户补充"场内基金（LOF/ETF/REITs）都是万0.5"，并给了8笔补充成交（510300/森马/中国通号/东方财富）；规则的基金费率由"假设"变为"确认"，识别范围扩大到上海50/51/52/56/58与深圳15/16/18。27笔真实成交26笔复现（25精确+2差0.01，1笔为旧费率万1）。
 
 > **2026-10-20 手续费改用固定规则并自动最终确认（解决"费用永远未确认"）。** 依据用户提供的国金实盘截图（佣金设万0.85不免五）逐笔对账19笔，规则见`docs/guides/fee_rule.md`、`services/fees.py`、`scripts/check_fee_rule.py`（17精确+2差0.01）。网关：开关`SHARED_ACCOUNT_FEE_RULE`（backend.env已开）；订单终态后按规则算总费并经账本`settle`通道最终确认，预留上限按规则最坏值+10%（避免5.01元>5.00预留被误冻结）。历史22笔"未确认"已一次性补确认（备份`data/policy_step1_20261020/shared_account_before_fee_sweep.sqlite3`），现仅剩受保护的4482。现场验证：sim_grid买601288=501分、sim_rot买510050=500分，均自动final=规则值。影响：此前QMT暂记费用偏低，policy补扣91.01元、etf_probe 24.35元、sim_grid 13.11、sim_rot 4.91；之后策略间划拨不再被"未确认费用"阻塞。

@@ -619,6 +619,8 @@ class QMTService(XtQuantTraderCallback):
         self.bridge_version_match = False
         self.write_ready = False
         self.write_block_reason = "bridge not connected"
+        self.last_account_status = None   # core account status seen by the link gate (0 = logged in)
+        self._link_gate = None   # BrokerLinkGate, built on first use when QMT_CLIENT_LOG_DIR is set
         # 最近一次 ping 成功的时间。`connected` 由心跳维护，最长可能落后一个心跳
         # 周期，所以把时间戳一并暴露给 /health，让调用方自己判断新鲜度。
         self.last_ping_at: float = 0.0
@@ -1018,6 +1020,7 @@ class QMTService(XtQuantTraderCallback):
             return False
         if self._uses_core_readonly():
             provider = self._core_provider
+            link_reason = self.broker_link_reason()
             reasons = [reason for failed, reason in (
                 (not getattr(self, "connected", False), "bridge not connected"),
                 (not getattr(self, "bridge_version_match", False), "core identity mismatch"),
@@ -1026,6 +1029,7 @@ class QMTService(XtQuantTraderCallback):
                  + ("; core event pipe not connected (known QMT-side startup race: fully restart QMT)"
                     if settings.TRADING_ENABLED and getattr(self, "_core_writable", False)
                     and not provider.events_ready() else "")),
+                (bool(link_reason), link_reason or ""),
             ) if failed]
             self.write_ready = not reasons
             self.write_block_reason = "; ".join(reasons)
@@ -1043,6 +1047,35 @@ class QMTService(XtQuantTraderCallback):
         self.write_ready = not reasons
         self.write_block_reason = "; ".join(reasons)
         return self.write_ready
+
+    def broker_link_reason(self) -> str | None:
+        """Why QMT is not logged in to the broker counter, None when it is (or the check is not configured)."""
+        log_dir = getattr(settings, "QMT_CLIENT_LOG_DIR", "")
+        if not log_dir:
+            return None
+        if self._link_gate is None:
+            from .broker_link import BrokerLinkGate
+            self._link_gate = BrokerLinkGate(log_dir, self._broker_account_status)
+        return self._link_gate.reason()
+
+    def _broker_account_status(self) -> int | None:
+        """The core's account status code (0 = logged in); None if it reports nothing."""
+        rows = self.trader.client.call("query_account_status", {})
+        if not rows:
+            return None
+        row = rows[0]
+        value = row.get("status") if isinstance(row, dict) else getattr(row, "status", None)
+        self.last_account_status = int(value) if value is not None else None
+        return self.last_account_status
+
+    def submit_block_reason(self) -> str | None:
+        """Why an order must not be sent now (None = ok). Used before any reservation is made, so a refusal
+        is a durable NOT_SUBMITTED that the caller can treat as a clean failure rather than an unknown send."""
+        if self._uses_core_readonly():
+            self._update_write_ready()
+        if not getattr(self, "connected", False) or not getattr(self, "write_ready", False):
+            return f"broker write path not ready: {getattr(self, 'write_block_reason', 'unknown')}"
+        return None
 
     def _assert_write_ready(self) -> None:
         """Fail closed for every order/cancel operation."""

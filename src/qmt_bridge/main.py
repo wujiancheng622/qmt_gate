@@ -134,6 +134,7 @@ async def health():
         "bridge_version_match": getattr(qmt_service, "bridge_version_match", False),
         "write_ready": getattr(qmt_service, "write_ready", False),
         "write_block_reason": getattr(qmt_service, "write_block_reason", "unknown"),
+        "broker_account_status": getattr(qmt_service, "last_account_status", None),
     }
 
 

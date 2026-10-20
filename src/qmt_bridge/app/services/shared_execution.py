@@ -284,6 +284,10 @@ class SharedOrderCoordinator:
         original = self.ledger.find_request(strategy, request.request_id, submission)
         if original is not None:
             return self._replay_response(original)
+        block = getattr(self.broker, "submit_block_reason", None)
+        reason = block() if block is not None else None
+        if reason:
+            raise AccountBlocked(reason)   # becomes a durable NOT_SUBMITTED refusal in submit()
         current = self._require_session() if self.require_market_session else self.market_clock()
         requested = self._price_cents_ceiling(request.limit_price)
         intended_send = request.limit_price if request.send_price is None else request.send_price

@@ -174,6 +174,8 @@ class Settings:
             os.getenv("SHARED_ACCOUNT_ORDER_WRITES_ENABLED", "False").strip().lower() == "true"
         )
         # Final fees from the fixed rule in services/fees.py instead of the counter's report.
+        # QMT userdata/log directory; set => orders are refused while QMT is logged out of the broker counter.
+        self.QMT_CLIENT_LOG_DIR = os.getenv("QMT_CLIENT_LOG_DIR", "").strip()
         self.SHARED_ACCOUNT_FEE_RULE = os.getenv("SHARED_ACCOUNT_FEE_RULE", "True").strip().lower() == "true"
         self.SHARED_ACCOUNT_TOKENS = {}
         if self.SHARED_ACCOUNT_MODE != "off":

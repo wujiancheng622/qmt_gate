@@ -285,8 +285,8 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
             or not settings.SHARED_ACCOUNT_ORDER_WRITES_ENABLED
             or not settings.TRADING_ENABLED):
         raise HTTPException(status_code=403, detail="Shared-account order writes not enabled")
-    if not qmt_service.connected or not qmt_service.write_ready:
-        raise HTTPException(status_code=503, detail="Broker write path is not ready")
+    # "Not ready" is refused inside submit() as a durable NOT_SUBMITTED (409), not a bare 503: a caller that
+    # sees a 503 cannot tell whether the order was sent and must treat it as unknown.
     return await _call_api(coordinator.submit, strategy_id, request)
 
 
