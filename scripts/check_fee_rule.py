@@ -1,4 +1,4 @@
-"""Check the candidate fee rule against every settled trade in the user's screenshots (20 distinct trades)."""
+"""Check the candidate fee rule against every settled trade in the user's screenshots (27 distinct trades)."""
 from decimal import Decimal as D, ROUND_HALF_UP
 
 # (security, name, date, side, price, qty, amount_shown, commission, transfer_fee, stamp_tax)
@@ -22,10 +22,19 @@ TRADES = [
     ("603259", "药明康德", "2026-02-24", "S", "102.83", 600, "61698.00", "5.27", "0.62", "30.85"),
     ("601398", "工商银行", "2025-12-04", "B", "8.05", 100, "805.00", "5.00", "0.01", "0.00"),
     ("601398", "工商银行", "2025-12-08", "S", "8.01", 100, "801.00", "5.00", "0.01", "0.40"),
+    # supplementary records (2026-10-20, second archive)
+    ("510300", "沪深300ETF", "2025-12-04", "B", "4.6510", 100, "465.10", "5.00", "0.00", "0.00"),
+    ("510300", "沪深300ETF", "2025-12-05", "S", "4.6610", 100, "466.10", "5.00", "0.00", "0.00"),
+    ("002563", "森马服饰", "2025-12-04", "B", "5.76", 100, "576.00", "5.00", "0.00", "0.00"),
+    ("002563", "森马服饰", "2025-12-08", "S", "5.75", 100, "575.00", "5.00", "0.00", "0.29"),
+    ("688009", "中国通号", "2026-04-20", "B", "5.39", 200, "1078.00", "5.00", "0.01", "0.00"),
+    ("688009", "中国通号", "2026-04-27", "B", "5.23", 300, "1569.00", "5.00", "0.02", "0.00"),
+    ("300059", "东方财富", "2026-04-30", "B", "20.85", 100, "2085.00", "5.00", "0.00", "0.00"),
+    ("300059", "(name hidden, Shenzhen stock)", "2026-06-04", "S", "18.58", 300, "5574.00", "5.00", "0.00", "2.79"),
 ]
 
 STOCK_RATE = D("0.0000854")      # fitted: nominal 0.85 (per ten thousand), no waiver of the 5 yuan minimum
-ETF_RATE = D("0.00005")          # ETF: only known to be <= 0.0000579 (5.00 charged on 86k); assumed
+ETF_RATE = D("0.00005")          # all on-exchange funds (ETF/LOF/REITs): 0.5 per ten thousand, stated by the user
 MIN_COMMISSION = D("5.00")
 TRANSFER_RATE = D("0.00001")     # 0.001%, Shanghai stocks only
 STAMP_RATE = D("0.0005")         # 0.05%, stock sells only
@@ -36,7 +45,7 @@ def cents(x):
 
 
 def kind(code):
-    if code.startswith(("51", "56", "58", "15", "16")):
+    if code.startswith(("50", "51", "52", "56", "58", "15", "16", "18")):
         return "ETF"
     return "STOCK"
 

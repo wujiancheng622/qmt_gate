@@ -18,6 +18,10 @@ REAL = [
     ("513300.SH", "S", "86364.80", "5.00"), ("300476.SZ", "B", "26470.00", "5.00"),
     ("300476.SZ", "S", "78345.00", "45.87"), ("603259.SH", "S", "61698.00", "36.74"),
     ("601398.SH", "B", "805.00", "5.01"), ("601398.SH", "S", "801.00", "5.41"),
+    ("510300.SH", "B", "465.10", "5.00"), ("510300.SH", "S", "466.10", "5.00"),
+    ("002563.SZ", "B", "576.00", "5.00"), ("002563.SZ", "S", "575.00", "5.29"),
+    ("688009.SH", "B", "1078.00", "5.01"), ("688009.SH", "B", "1569.00", "5.02"),
+    ("300059.SZ", "B", "2085.00", "5.00"), ("300059.SZ", "S", "5574.00", "7.79"),
 ]
 
 
@@ -25,6 +29,13 @@ REAL = [
 def test_rule_reproduces_real_statements_within_one_cent_per_item(security, side, amount, shown):
     got = D(fee_cents(security, "BUY" if side == "B" else "SELL", int(D(amount) * 100))) / 100
     assert abs(got - D(shown)) <= D("0.02"), (got, shown)   # up to 0.01 on two of the three items
+
+
+def test_all_on_exchange_funds_use_the_fund_rate_and_have_no_transfer_fee_or_stamp_tax():
+    gross = 200_000_00   # 200,000 yuan: above the minimum, so the rate shows
+    for code in ("510300.SH", "588000.SH", "508000.SH", "159915.SZ", "161725.SZ", "180101.SZ"):
+        assert fee_cents(code, "BUY", gross) == fee_cents(code, "SELL", gross) == 1000   # 0.5 per ten thousand
+    assert fee_cents("600036.SH", "BUY", gross) > 1000 + 0                               # stocks pay more
 
 
 def test_ordinary_cases_are_exact():
