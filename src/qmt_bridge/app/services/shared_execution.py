@@ -16,6 +16,7 @@ import uuid
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+from .fees import fee_cents
 from .shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger, rounded_broker_fee_cents, to_cents
 from ...cancel_dispatch import CancelNotDispatched
 
@@ -35,10 +36,20 @@ class StrategyOrder:
 class SharedOrderCoordinator:
     def __init__(self, ledger: SharedAccountLedger, *, broker,
                  require_market_session: bool = True,
-                 market_clock: Callable[[], datetime] | None = None):
+                 market_clock: Callable[[], datetime] | None = None,
+                 fee_rule: bool | None = None):
         self.ledger, self.broker = ledger, broker
+        self._fee_rule = fee_rule
         self.require_market_session = require_market_session
         self.market_clock = market_clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
+
+    @property
+    def fee_rule(self) -> bool:
+        """True: final fees come from services/fees.py instead of the counter's report."""
+        if self._fee_rule is not None:
+            return self._fee_rule
+        from ..core.config import settings
+        return bool(getattr(settings, "SHARED_ACCOUNT_FEE_RULE", False))
 
     def _require_session(self) -> datetime:
         current = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
@@ -292,6 +303,10 @@ class SharedOrderCoordinator:
         # sale taxes. This is NOT the fee actually booked on eventual fills.
         conservative_fee = int((Decimal(cap_gross) * Decimal("0.002")).to_integral_value(rounding=ROUND_CEILING))
         fees = max(to_cents(request.fee_ceiling, round_up=True), conservative_fee, 500)
+        if self.fee_rule:
+            # The rule's fee on the worst-case amount (+10%) must fit, or the final settlement would be refused.
+            side_ = "BUY" if request.direction == 23 else "SELL"
+            fees = max(fees, fee_cents(request.stock_code, side_, cap_gross) * 11 // 10 + 1)
         side = "BUY" if request.direction == 23 else "SELL"
         day = current.strftime("%Y%m%d")
         from qmt_bridge.app.schemas.models import Direction, OrderRequest
@@ -474,6 +489,10 @@ class SharedOrderCoordinator:
                 self.ledger.close_sell_execution(intent_id)
                 result = {**self.ledger.intent_view(intent_id), "reconciled": False}
             total_fee = rounded_broker_fee_cents(total_fee_raw)
+            rule_final = self.fee_rule and bool(result['filled'])
+            if rule_final:
+                total_fee, known_fee = fee_cents(intent["security"], intent["side"],
+                                                 self.ledger.fill_gross_cents(intent_id)), True
             if result['filled'] and (not known_fee or total_fee <= 0):
                 if intent['side'] == 'BUY':
                     self.ledger.retain_closed_buy_fee_budget(intent_id)
@@ -484,7 +503,7 @@ class SharedOrderCoordinator:
             # A verified terminal sale with ZERO fills incurs no stock sale
             # stamp tax. It must release reserved sellable shares, otherwise
             # a completely cancelled Policy SELL is permanently stuck.
-            if intent["side"] == "SELL" and strategy == "policy" and result["filled"]:
+            if intent["side"] == "SELL" and strategy == "policy" and result["filled"] and not rule_final:
                 if total_fee > intent["fee_cap_cents"]:
                     self.ledger.set_blocked()
                     raise AccountBlocked("stock sale fees exceed reserved budget; reconcile")
@@ -498,6 +517,9 @@ class SharedOrderCoordinator:
                 self.ledger.set_blocked()
                 raise AccountBlocked('native fees exceed reserved budget; reconcile')
             self.ledger.close_native_execution(intent_id, total_fee if known_fee else 0)
+            if rule_final:
+                self.ledger.settle(intent_id, total_fee)
+                return {**self.ledger.intent_view(intent_id), "reconciled": True, "reason": "FINAL_FEE_RULE"}
             return {**self.ledger.intent_view(intent_id), "reconciled": False,
                     "reason": 'FINAL_FEE_UNCONFIRMED'}
         return {**result, "reason": "BROKER_ORDER_STILL_WORKING"}

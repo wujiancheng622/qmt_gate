@@ -842,6 +842,10 @@ class SharedAccountLedger:
                 "SELECT 1 FROM children WHERE intent_id=? AND event_json IS NULL LIMIT 1",
                 (intent_id,intent_id)).fetchone())
 
+    def fill_gross_cents(self, intent_id: str) -> int:
+        with self._transaction() as db:
+            return db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?", (intent_id,)).fetchone()[0]
+
     def fill_fee_summary(self, intent_id: str) -> tuple[Decimal, bool]:
         """Use durable deduplicated fees rather than a possibly incomplete fresh list."""
         with self._transaction() as db:
