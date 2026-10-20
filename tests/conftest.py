@@ -25,6 +25,9 @@ os.environ.setdefault("LOG_TO_FILE", "False")
 os.environ["TRADING_ENABLED"] = "False"
 os.environ["SHARED_ACCOUNT_MODE"] = "off"
 os.environ["SHARED_ACCOUNT_ORDER_WRITES_ENABLED"] = "False"
+# The fixed fee rule is on by default; the older tests exercise the counter-reported-fee path,
+# and tests/test_fee_rule.py turns the rule on explicitly.
+os.environ["SHARED_ACCOUNT_FEE_RULE"] = "False"
 # The account id the compat layer would otherwise read from the real client
 # config file sitting in the project root.
 os.environ.setdefault("BIGQMT_ACCOUNT_ID", "test-account")

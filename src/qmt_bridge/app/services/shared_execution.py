@@ -49,7 +49,7 @@ class SharedOrderCoordinator:
         if self._fee_rule is not None:
             return self._fee_rule
         from ..core.config import settings
-        return bool(getattr(settings, "SHARED_ACCOUNT_FEE_RULE", False))
+        return bool(getattr(settings, "SHARED_ACCOUNT_FEE_RULE", True))
 
     def _require_session(self) -> datetime:
         current = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
