@@ -561,3 +561,20 @@ def test_concurrent_local_change_during_position_observation_is_retried(make_coo
     ledger, broker, sender = make_coordinator(RacingBroker())
     sender.submit("etf_probe", buy())
     assert calls["n"] >= 2 and len(broker.calls) == 1
+
+
+def test_operator_can_close_an_unsent_unknown_order_and_release_its_reserve(make_coordinator):
+    ledger, broker, sender = make_coordinator(FakeBroker(raises=True))
+    reply = sender.submit("etf_probe", buy())
+    assert reply["status"] == "UNKNOWN"
+    held = ledger.view("etf_probe")["reserved_cash"]
+    assert held != "0"
+    with pytest.raises(ValueError):
+        ledger.resolve_unsent(reply["intent_id"], "short")
+    out = ledger.resolve_unsent(reply["intent_id"], "broker order list and positions show it never arrived (test)")
+    assert out["state"] == "DONE" and out["released_cents"] > 0
+    view = ledger.intent_view(reply["intent_id"])
+    assert view["state"] == "DONE" and view["local_rejection"].startswith("operator closed unsent order")
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+    with pytest.raises(AccountBlocked):
+        ledger.resolve_unsent(reply["intent_id"], "second attempt should be refused, already done")

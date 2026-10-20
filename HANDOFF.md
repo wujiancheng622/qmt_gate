@@ -1,5 +1,7 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-20 第1步判定通过；两笔UNKNOWN已结案；WSL推送改走Windows通道。** ①账本新增`SharedAccountLedger.resolve_unsent(intent_id, evidence)`（仅UNKNOWN、无子单无成交无临时单号才允许，必须附20字以上书面证据；释放预留、买单加回全局额度、写入local_rejection让策略当作被拒；有测试）。用它结案昨天13:24柜台断线期间的600875买800（19430.79元）与603259买100（15904.75元），证据：QMT日志Proxy client not logged 13:13–13:29、核心"order not found"、无子单无成交、柜台持仓=账本归属（3500/500）；操作前备份`data/policy_step1_20261020/shared_account_before_resolve_unsent.sqlite3`。结案后Policy认账、同步循环停止，可用资金512461.82。剩余未完结仅4482（002236，预留1380，受保护未动）。②WSL到外网（含GitHub、百度）从curl看全部卡住（连接阶段不通），但bash /dev/tcp直连真实IP可通，疑与Clash TUN+WSL镜像网络（假IP 198.18.x）有关，未查明；WSL内SSH与HTTPS都不稳，**推送WSL仓库统一用`scripts/push_wsl_repo.ps1`（Windows git走HTTPS）**。WSL里GitHub远端已全部改成https地址，并配置credential.helper借用Windows的Git Credential Manager。
+
 > **2026-10-20 第1步（真实Policy单独接入新核心）主线通过。** 前置：09:15 QMT自动重启时核心的事件推送线程崩溃（`ctypes.wintypes 无 HANDLE`），8001写开关打不开；在同一QMT会话里重启策略被核心拒绝（"Core update requires a clean QMT session; no hot replacement"），**需完整重启QMT**后事件管道恢复、write_ready=True。账本已用`register_security`登记601398.SH给policy（备份`data/policy_step1_20261020/`，其余16条不变）。09:34 Policy**自己决策**open_probe BUY601398 500股→网关→柜台1008成交500→账本DONE预留0→Policy持仓500/成本8.64/冻结预算15680与账本一致，手续费91分UNCONFIRMED；重启Policy后持仓/成本/成交笔数不变（无重复记账）。Policy用正常代码（14:50截止未改）。
 > - **未测到（无法在不改Policy规则下触发）**：Policy自己的撤单（仅在在途单超5分钟或14:50触发，而Policy用价格0的对手方最优单秒成交）、SELL与T+1（明日）、尾盘撤单、重启时有在途单。两笔昨天的UNKNOWN（600875买800、603259买100，柜台断线期间未送达）仍未结案，待用户批准结案方案。
 

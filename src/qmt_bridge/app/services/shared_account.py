@@ -580,6 +580,33 @@ class SharedAccountLedger:
                 raise AccountBlocked("not a sent/unknown order")
             db.execute("UPDATE intents SET state='UNKNOWN' WHERE intent_id=?", (intent_id,))
 
+    def resolve_unsent(self, intent_id: str, evidence: str) -> dict:
+        """Operator close-out of an UNKNOWN order that provably never reached the broker.
+
+        Only for state UNKNOWN with no broker child, no fill and no provisional
+        ack. The caller must have checked the broker side and states that proof
+        in `evidence`; it is stored with the intent. Releases exactly what
+        `reject_unsubmitted` releases, so the strategy sees an ordinary refusal.
+        """
+        if type(evidence) is not str or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required to close an unknown order")
+        with self._transaction() as db:
+            row = self._intent(db, intent_id)
+            if row["state"] != "UNKNOWN" or row["filled"] or row["provisional_ack"]:
+                raise AccountBlocked("only an unfilled, unacknowledged UNKNOWN order can be closed this way")
+            if db.execute("SELECT 1 FROM children WHERE intent_id=?", (intent_id,)).fetchone() or                db.execute("SELECT 1 FROM fills WHERE intent_id=?", (intent_id,)).fetchone():
+                raise AccountBlocked("order has broker children or fills; reconcile instead")
+            if row["side"] == "BUY":
+                db.execute("UPDATE control SET headroom=headroom+? WHERE id=1", (row["remaining_reserve"],))
+            else:
+                db.execute("UPDATE instruments SET sellable=sellable+? WHERE security=?", (row["quantity"], row["security"]))
+            body = json.loads(row["request_body"])
+            body["local_rejection"] = "operator closed unsent order: " + evidence.strip()
+            db.execute("UPDATE intents SET state='DONE',remaining_reserve=0,request_body=? WHERE intent_id=?",
+                       (json.dumps(body), intent_id))
+            db.execute("UPDATE fee_accounting SET booked_cents=0,final_cents=0 WHERE intent_id=?", (intent_id,))
+        return {"intent_id": intent_id, "state": "DONE", "released_cents": row["remaining_reserve"]}
+
     def cancel_requested(self, strategy: str, intent_id: str) -> list[tuple[str, str, str]]:
         """One durable cancellation attempt owned by the requesting strategy.
 
