@@ -174,6 +174,9 @@ class Settings:
             os.getenv("SHARED_ACCOUNT_ORDER_WRITES_ENABLED", "False").strip().lower() == "true"
         )
         # Final fees from the fixed rule in services/fees.py instead of the counter's report.
+        # False: the account-wide /ws/events (every strategy's orders, no token) is refused in enforced shared mode;
+        # strategies use /strategy-accounts/{id}/ws instead.
+        self.WS_GLOBAL_EVENTS_ENABLED = os.getenv("WS_GLOBAL_EVENTS_ENABLED", "True").strip().lower() == "true"
         # QMT userdata/log directory; set => orders are refused while QMT is logged out of the broker counter.
         self.QMT_CLIENT_LOG_DIR = os.getenv("QMT_CLIENT_LOG_DIR", "").strip()
         self.SHARED_ACCOUNT_FEE_RULE = os.getenv("SHARED_ACCOUNT_FEE_RULE", "True").strip().lower() == "true"

@@ -439,3 +439,45 @@ def test_trade_events_and_trade_queries_use_the_same_field_names():
         assert field in got, "成交字段缺失: %s" % field
     assert got["side"] == "SELL"
     assert got["traded_time"] == 1788746422
+
+
+# ------------------------------------------------ per-strategy stream (shared account)
+
+
+def test_strategy_stream_carries_only_the_strategys_own_order_events():
+    import tempfile, time
+    from pathlib import Path
+    from qmt_bridge.app.routers.api import event_for_strategy
+    from qmt_bridge.app.services.shared_account import SharedAccountLedger
+    from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator, StrategyOrder
+    from test_shared_execution_offline import FakeBroker, OpeningHolding
+
+    with tempfile.TemporaryDirectory() as folder:
+        ledger = SharedAccountLedger(Path(folder) / "s.sqlite", "broker-mock")
+        ledger.initialize({"policy": 50_000_000, "etf_probe": 50_000_000}, 912_609_820,
+                          (OpeningHolding("600036.SH", "policy", 1000, 1000),), observed_at=time.time())
+        ledger.register_security("510300.SH", "ETF", "etf_probe")
+        ledger.set_trading(True)
+        coord = SharedOrderCoordinator(ledger, broker=FakeBroker(), require_market_session=False)
+        coord.submit("etf_probe", StrategyOrder("ev-1", "510300.SH", 100, 23, "4.00", "5", order_remark="ETFS:BUY:510300|tid=ev-1"))
+
+        def hint(remark, kind="CORE_EXEC_HINT"):
+            return {"type": kind, "data": {"order_remark": remark, "order_id": "9"}}
+
+        assert event_for_strategy(ledger, "etf_probe", hint("ETFS:BUY:510300|tid=ev-1"))
+        assert event_for_strategy(ledger, "etf_probe", hint("ETFS:BUY:510300|tid=ev-1", "TRADE_REPORT"))
+        assert not event_for_strategy(ledger, "policy", hint("ETFS:BUY:510300|tid=ev-1"))      # someone else's order
+        assert not event_for_strategy(ledger, "etf_probe", hint("POLICY:BUY:600036|tid=zz"))   # unknown remark
+        assert not event_for_strategy(ledger, "etf_probe", hint(""))                           # no remark
+        assert not event_for_strategy(ledger, "etf_probe", {"type": "ASSET_UPDATE", "data": {"cash": 1}})  # account-wide
+        assert event_for_strategy(ledger, "etf_probe", {"type": "ERROR", "data": {"message": "x"}})
+
+
+def test_sdk_uses_the_strategy_stream_when_given_an_identity():
+    plain = QMTClient(QMTClientConfig(host="h", port=1))
+    assert plain.ws_url.endswith("/api/v1/ws/events") and plain._ws_headers is None
+    scoped = QMTClient(QMTClientConfig(host="h", port=1, strategy_id="policy", strategy_token="t0k"))
+    assert scoped.ws_url.endswith("/api/v1/strategy-accounts/policy/ws")
+    assert scoped._ws_headers == {"x-strategy-token": "t0k"}
+    with pytest.raises(ValueError):
+        QMTClient(QMTClientConfig(host="h", port=1, strategy_id="../x", strategy_token="t"))

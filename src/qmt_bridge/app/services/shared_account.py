@@ -1389,6 +1389,14 @@ class SharedAccountLedger:
                 identities.append(identity)
             return tuple(identities)
 
+    def owns_order_remark(self, strategy: str, remark: str) -> bool:
+        """True when this strategy created an order carrying exactly this remark (used to scope event streams)."""
+        if not remark:
+            return False
+        with self._transaction() as db:
+            return db.execute("SELECT 1 FROM intents WHERE strategy_id=? AND order_remark=? LIMIT 1",
+                              (strategy, remark)).fetchone() is not None
+
     def pending_intents(self, strategy: str) -> list[dict]:
         """Durable recovery cursor; also covers UNKNOWN without an order ID."""
         with self._transaction() as db:

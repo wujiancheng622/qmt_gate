@@ -607,3 +607,33 @@ def test_duplicate_order_remark_is_a_clear_refusal_not_a_server_error(make_coord
     assert "already used today" in str(rejected.value)
     assert ledger.view("etf_probe")["reserved_cash"] != "0"  # first order's reserve unaffected
     assert len(broker.calls) == 1
+
+
+def test_account_snapshot_rereads_after_a_concurrent_change_but_not_an_unreconciled_fill(make_coordinator, monkeypatch):
+    ledger, broker, sender = make_coordinator()
+    real = sender._account_snapshot_once
+    calls = []
+
+    def flaky(strategy):
+        calls.append(1)
+        if len(calls) < 3:
+            raise AccountBlocked("local account changed during broker position observation; retry query")
+        return real(strategy)
+
+    monkeypatch.setattr(sender, "_account_snapshot_once", flaky)
+    monkeypatch.setattr("qmt_bridge.app.services.shared_execution.time.sleep", lambda s: None)
+    assert sender.account_snapshot("etf_probe")["valuation_source"] == "BROKER_POSITIONS_CURRENT" and len(calls) == 3
+
+    calls.clear()
+    monkeypatch.setattr(sender, "_account_snapshot_once",
+                        lambda s: calls.append(1) or (_ for _ in ()).throw(AccountBlocked("pending snapshot quantity requires execution reconciliation before valuation")))
+    with pytest.raises(AccountBlocked):
+        sender.account_snapshot("etf_probe")
+    assert len(calls) == 3                                 # re-read, then refused
+
+    calls.clear()
+    monkeypatch.setattr(sender, "_account_snapshot_once",
+                        lambda s: calls.append(1) or (_ for _ in ()).throw(AccountBlocked("broker position account identity mismatch")))
+    with pytest.raises(AccountBlocked):
+        sender.account_snapshot("etf_probe")
+    assert len(calls) == 1                                 # a real inconsistency is not retried

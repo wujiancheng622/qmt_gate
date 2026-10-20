@@ -58,6 +58,9 @@ class QMTClientConfig:
     timeout: int = 60  # 请求超时（秒）
     max_retries: int = 3  # 最大重试次数
     retry_delay: float = 1.0  # 重试延迟（秒）
+    # Shared-account strategies: with both set, the event stream is this strategy's own (/strategy-accounts/{id}/ws).
+    strategy_id: str = ""
+    strategy_token: str = ""
 
 
 class OrderNotSubmittedError(RuntimeError):
@@ -80,6 +83,12 @@ class QMTClient:
         self.base_url = f"http://{config.host}:{config.port}/api/v1"
         # ws_url 对应订单/成交事件的实时推送通道。
         self.ws_url = f"ws://{config.host}:{config.port}/api/v1/ws/events"
+        self._ws_headers = None
+        if config.strategy_id and config.strategy_token:
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", config.strategy_id):
+                raise ValueError("invalid strategy id")
+            self.ws_url = f"ws://{config.host}:{config.port}/api/v1/strategy-accounts/{config.strategy_id}/ws"
+            self._ws_headers = {"x-strategy-token": config.strategy_token}
         self.running = False
 
         # 事件回调。同步函数和 async 函数都支持，不设置就是不关心该类事件。
@@ -614,7 +623,7 @@ class QMTClient:
                 continue
             try:
                 async with aiohttp.ClientSession(timeout=ws_timeout) as session:
-                    async with session.ws_connect(self.ws_url, heartbeat=30) as ws:
+                    async with session.ws_connect(self.ws_url, heartbeat=30, headers=self._ws_headers) as ws:
                         logger.info("WebSocket Connected")
                         # Bound idle reads so stop() is observed even when no
                         # events arrive. An unbounded async-for waited forever

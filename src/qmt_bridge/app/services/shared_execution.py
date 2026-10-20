@@ -573,7 +573,21 @@ class SharedOrderCoordinator:
                 "orders": results, "confirmed": False}
 
     def account_snapshot(self, strategy: str) -> dict:
-        """Strategy virtual equity based on its own broker-confirmed shares."""
+        """Strategy virtual equity based on its own broker-confirmed shares.
+
+        Another strategy's concurrent trade moves the ledger or the broker positions between the two reads (4% of
+        reads in a 2-strategy stress run). A mismatch caused by that clears on a re-read, so re-read a few times
+        before refusing; an unreconciled fill of this strategy stays refused."""
+        for attempt in range(3):
+            try:
+                return self._account_snapshot_once(strategy)
+            except AccountBlocked as exc:
+                transient = "retry query" in str(exc) or "pending snapshot quantity" in str(exc)
+                if not transient or attempt == 2:
+                    raise
+                time.sleep(0.3)
+
+    def _account_snapshot_once(self, strategy: str) -> dict:
         broker_positions = self._check_broker_identity_and_positions()
         snapshot = self.ledger.view(strategy)
         rows = {row.get("stock_code"): row for row in broker_positions}

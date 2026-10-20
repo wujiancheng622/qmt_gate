@@ -729,6 +729,59 @@ async def download_history_data(stock_code: str, period: str = "1d", start_time:
     return {"status": "download_initiated", "stock_code": stock_code}
 
 
+_SCOPED_ORDER_EVENTS = ("ORDER_UPDATE", "TRADE_REPORT", "CORE_EXEC_HINT", "ORDER_ERROR", "CANCEL_ERROR")
+
+
+def event_for_strategy(ledger: SharedAccountLedger, strategy_id: str, event: dict) -> bool:
+    """A strategy's own stream: its orders' events (matched by the remark it created) and service-level errors.
+
+    Account-wide facts (ASSET_UPDATE: the whole account's cash) and other strategies' orders are never forwarded."""
+    kind = event.get("type")
+    if kind == "ERROR":
+        return True
+    if kind not in _SCOPED_ORDER_EVENTS:
+        return False
+    data = event.get("data")
+    return isinstance(data, dict) and ledger.owns_order_remark(strategy_id, str(data.get("order_remark") or ""))
+
+
+@router.websocket("/strategy-accounts/{strategy_id}/ws")
+async def strategy_websocket(websocket: WebSocket, strategy_id: str):
+    """Per-strategy event stream: only this strategy's order/trade events. Token in the x-strategy-token header."""
+    try:
+        ledger = _authorized_ledger(strategy_id, websocket.headers.get("x-strategy-token"))
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    hub = qmt_service.events
+    subscriber = hub.subscribe()
+
+    async def forward_events():
+        while True:
+            event = await subscriber.get()
+            if await asyncio.to_thread(event_for_strategy, ledger, strategy_id, event):
+                await websocket.send_json(event)
+
+    async def wait_for_disconnect():
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+
+    tasks = [asyncio.create_task(wait_for_disconnect()), asyncio.create_task(forward_events())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except Exception:
+        logger.info("strategy WebSocket closed", exc_info=logger.isEnabledFor(logging.DEBUG))
+    finally:
+        for task in tasks:
+            task.cancel()
+        hub.unsubscribe(subscriber)
+
+
 @router.websocket("/ws/events")
 async def websocket_endpoint(websocket: WebSocket):
     """WebSocket 事件流接口。
@@ -742,6 +795,9 @@ async def websocket_endpoint(websocket: WebSocket):
     这里 `await sub.get()` 是真正的挂起等待，不再每 10ms 空转一次。
     """
 
+    if settings.SHARED_ACCOUNT_MODE == "enforced" and not settings.WS_GLOBAL_EVENTS_ENABLED:
+        await websocket.close(code=1008)      # account-wide stream refused; use /strategy-accounts/{id}/ws
+        return
     await websocket.accept()
     hub = qmt_service.events
     subscriber = hub.subscribe()

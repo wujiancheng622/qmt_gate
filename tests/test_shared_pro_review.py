@@ -168,10 +168,9 @@ def test_review_snapshot_racing_a_fill_must_not_permanently_block_account(make_c
         return stale
 
     broker.get_positions = racing_positions
-    with pytest.raises(AccountBlocked):
-        sender.account_snapshot("policy")
-    assert ledger.view("policy")["blocked"] is False, "a locally stale snapshot is not an external inventory break"
+    # The first read is stale; the snapshot re-reads once and returns the settled state instead of refusing.
     assert sender.account_snapshot("policy")["positions"][0]["quantity"] == 1100
+    assert ledger.view("policy")["blocked"] is False, "a locally stale snapshot is not an external inventory break"
 
 
 def test_review_cash_observation_before_completed_buy_cannot_restore_spent_headroom(make_coordinator):
