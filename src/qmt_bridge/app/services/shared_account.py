@@ -360,11 +360,16 @@ class SharedAccountLedger:
                            (intent_id,))
             else:
                 body = json.dumps({"submission": submission, "local_rejection": reason})
-                db.execute("""INSERT INTO intents(intent_id,strategy_id,request_id,request_body,
+                sql = """INSERT INTO intents(intent_id,strategy_id,request_id,request_body,
                     security,side,quantity,price_cap_cents,fee_cap_cents,remaining_reserve,state,day,
-                    created_at,order_remark) VALUES(?,?,?,?,?,?,?,0,0,0,'DONE',?,?,?)""",
-                           (intent_id, strategy, request_id, body, security, side, quantity,
-                            trade_day, time.time(), remark))
+                    created_at,order_remark) VALUES(?,?,?,?,?,?,?,0,0,0,'DONE',?,?,?)"""
+                args = (intent_id, strategy, request_id, body, security, side, quantity, trade_day, time.time())
+                try:
+                    with db:  # savepoint: a duplicate remark must not poison the transaction
+                        db.execute(sql, args + (remark,))
+                except sqlite3.IntegrityError:
+                    # Same (day, remark) as an earlier order: keep the refusal on record under a derived remark.
+                    db.execute(sql, args + (f"{remark}|rejected:{intent_id[:8]}",))
                 db.execute('INSERT INTO fee_accounting(intent_id,booked_cents,final_cents) VALUES(?,0,0)',
                            (intent_id,))
             return {"intent_id": intent_id, "request_id": request_id, "state": "DONE", "provisional_ack": None,
@@ -541,6 +546,8 @@ class SharedAccountLedger:
                 if quantity > position["sellable"] or quantity > position["quantity"]:
                     raise AccountBlocked("strategy sellable shares insufficient")
                 db.execute("UPDATE instruments SET sellable=sellable-? WHERE security=?", (quantity, security))
+            if db.execute("SELECT 1 FROM intents WHERE day=? AND order_remark=?", (trade_day, remark)).fetchone():
+                raise AccountBlocked("order_remark already used today; each order needs a unique remark")
             db.execute("""INSERT INTO intents(intent_id,strategy_id,request_id,request_body,security,side,
                 quantity,price_cap_cents,fee_cap_cents,remaining_reserve,state,day,created_at,order_remark)
                 VALUES(?,?,?,?,?,?,?,?,?,?, 'PREPARED', ?,?,?)""",

@@ -592,3 +592,18 @@ def test_add_strategy_allocates_from_unallocated_broker_cash_and_is_audited(make
         ledger.add_strategy("huge", "STOCK", 10 ** 15, "more than the broker has")
     with pytest.raises(ValueError):
         ledger.add_strategy("x", "STOCK", 100, "")
+
+
+def test_duplicate_order_remark_is_a_clear_refusal_not_a_server_error(make_coordinator):
+    from qmt_bridge.app.services.shared_account import AdmissionRejected
+    ledger, broker, sender = make_coordinator()
+    from dataclasses import replace
+    first = replace(buy("r-one"), order_remark="SAME:REMARK")
+    ledger.register_security("510500.SH", "ETF", "etf_probe")
+    second = replace(buy("r-two"), stock_code="510500.SH", order_remark="SAME:REMARK")
+    sender.submit("etf_probe", first)
+    with pytest.raises(AdmissionRejected) as rejected:
+        sender.submit("etf_probe", second)
+    assert "already used today" in str(rejected.value)
+    assert ledger.view("etf_probe")["reserved_cash"] != "0"  # first order's reserve unaffected
+    assert len(broker.calls) == 1
