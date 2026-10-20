@@ -1,5 +1,8 @@
 # 交接说明（qmt_gate）
 
+> **2026-10-20 第1步（真实Policy单独接入新核心）主线通过。** 前置：09:15 QMT自动重启时核心的事件推送线程崩溃（`ctypes.wintypes 无 HANDLE`），8001写开关打不开；在同一QMT会话里重启策略被核心拒绝（"Core update requires a clean QMT session; no hot replacement"），**需完整重启QMT**后事件管道恢复、write_ready=True。账本已用`register_security`登记601398.SH给policy（备份`data/policy_step1_20261020/`，其余16条不变）。09:34 Policy**自己决策**open_probe BUY601398 500股→网关→柜台1008成交500→账本DONE预留0→Policy持仓500/成本8.64/冻结预算15680与账本一致，手续费91分UNCONFIRMED；重启Policy后持仓/成本/成交笔数不变（无重复记账）。Policy用正常代码（14:50截止未改）。
+> - **未测到（无法在不改Policy规则下触发）**：Policy自己的撤单（仅在在途单超5分钟或14:50触发，而Policy用价格0的对手方最优单秒成交）、SELL与T+1（明日）、尾盘撤单、重启时有在途单。两笔昨天的UNKNOWN（600875买800、603259买100，柜台断线期间未送达）仍未结案，待用户批准结案方案。
+
 > **2026-10-20 8002研发行情服务验收结论：可用于生产研究回测。** ①全市场数据检测：沪深A股5226只、10,525,492行十年日线，仅13只被标出且无任何数据不一致（OHLC/NaN/排序/非交易日/复权前后均通过）：2只无数据（皇冠新材001381、通则康威301718，终端OpenDate=19700101占位，新股未成交）、4只长期停牌（深深房A、盈方微、皇台酒业、沙钢股份）、7只最后一根早于日历（停牌/退市/合并）。②12小时浸泡：538个采样分钟、8064次请求仅1次失败（00:00:23交易日翻日时心跳断开约5秒后自动重连，该分钟1次503，属预期），同一进程全程，内存43–112MB无增长、句柄314–317平稳、线程40，p50从140ms降到约94ms，p95约115ms，最大单次3.7秒。③QMT重启后8002约9秒自动重连（10-19 19:46实测）。④36只R5 ETF完整性与back_ratio仅在分红日跳变均通过。限制见`docs/guides/research_query.md`（分钟线仅近一年、板块成分非时点、无财务数据、ETF上市日OpenDate=0需Tushare补）。以后改动行情相关代码须先跑`query_smoke.py`/`query_stress.py`/`query_integrity.py`。
 
 > **2026-10-19 夜 文档已按"两个服务"更新**：README顶部、AGENTS.md、docs/guides/{architecture,deployment,sdk_guide,research_query}.md、`docs/guides/market.env.example`。研发/回测连8002，实盘连8001。验证：QMT重启后8002约9秒自动重连、自检26/26；沪深300/中证500/36只ETF（含back_ratio只在分红日跳变）数据质量通过；全市场检测（`data/integrity_20261019/full_market.txt`）与12小时浸泡（`data/soak_20261019/soak.csv`，`scripts/query_soak.py`）过夜运行，待次日汇总后给出正式生产可用结论。
