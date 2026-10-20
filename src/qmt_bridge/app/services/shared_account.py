@@ -465,7 +465,12 @@ class SharedAccountLedger:
                 db.execute("UPDATE instruments SET blocked=1 WHERE security=?", (security,))
 
     def register_security(self, security: str, asset_type: str, owner: str) -> None:
-        """Preapprove a verified instrument, never infer asset class from ticker."""
+        """Preapprove a verified instrument, never infer asset class from ticker.
+
+        Usage convention (user's decision, 2026-10-20): one security belongs to exactly one strategy, and the user
+        guarantees by hand that a stock strategy and an ETF strategy never trade the same security. Two strategies
+        wanting the same security is therefore not a supported case; it is simply refused at order time (the owner
+        check in reserve()), with no extra handling."""
         if not security or asset_type not in ("STOCK", "ETF"):
             raise ValueError("verified security and asset class required")
         with self._transaction() as db:
