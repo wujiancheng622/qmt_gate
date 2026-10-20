@@ -1022,7 +1022,10 @@ class QMTService(XtQuantTraderCallback):
                 (not getattr(self, "connected", False), "bridge not connected"),
                 (not getattr(self, "bridge_version_match", False), "core identity mismatch"),
                 (not settings.TRADING_ENABLED, "TRADING_ENABLED=False"),
-                (not provider._armed or provider._latched, "core writes not armed"),
+                (not provider._armed or provider._latched, "core writes not armed"
+                 + ("; core event pipe not connected (known QMT-side startup race: fully restart QMT)"
+                    if settings.TRADING_ENABLED and getattr(self, "_core_writable", False)
+                    and not provider.events_ready() else "")),
             ) if failed]
             self.write_ready = not reasons
             self.write_block_reason = "; ".join(reasons)

@@ -578,3 +578,17 @@ def test_operator_can_close_an_unsent_unknown_order_and_release_its_reserve(make
     assert ledger.view("etf_probe")["reserved_cash"] == "0"
     with pytest.raises(AccountBlocked):
         ledger.resolve_unsent(reply["intent_id"], "second attempt should be refused, already done")
+
+
+def test_add_strategy_allocates_from_unallocated_broker_cash_and_is_audited(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    assert ledger.add_strategy("sim_grid", "STOCK", 5_000_000, "offline test") is True
+    assert ledger.add_strategy("sim_grid", "STOCK", 5_000_000, "offline test") is False
+    ledger.register_security("601288.SH", "STOCK", "sim_grid")
+    assert ledger.view("sim_grid")["available_cash"] == "50000"
+    with pytest.raises(AccountBlocked):
+        ledger.add_strategy("sim_grid", "ETF", 1, "wrong asset class")
+    with pytest.raises(AccountBlocked):
+        ledger.add_strategy("huge", "STOCK", 10 ** 15, "more than the broker has")
+    with pytest.raises(ValueError):
+        ledger.add_strategy("x", "STOCK", 100, "")

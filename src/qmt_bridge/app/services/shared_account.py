@@ -1275,6 +1275,31 @@ class SharedAccountLedger:
         if changed:
             raise AccountBlocked("broker/strategy owned shares differ; manual reconciliation needed")
 
+    def add_strategy(self, strategy_id: str, asset_type: str, cash_cents: int, reason: str) -> bool:
+        """Allocate a new strategy's capital out of broker cash nobody owns yet.
+
+        Idempotent for the same arguments. Other strategies are not touched, so
+        pending orders elsewhere do not matter; the sum of all allocations must
+        still fit inside the last observed broker cash. Audited in `transfers`.
+        """
+        if (not strategy_id or asset_type not in ("STOCK", "ETF") or not reason
+                or type(cash_cents) is not int or cash_cents <= 0):
+            raise ValueError("explicit strategy id, asset type, positive cash and reason required")
+        with self._transaction() as db:
+            ctrl = self._control(db)
+            old = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (strategy_id,)).fetchone()
+            if old:
+                if old["asset_type"] != asset_type:
+                    raise AccountBlocked("strategy already exists with another asset class")
+                return False
+            allocated = db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies").fetchone()[0]
+            if allocated + cash_cents > ctrl["broker_available"]:
+                raise AccountBlocked("allocation exceeds unallocated broker cash")
+            db.execute("INSERT INTO strategies VALUES(?,?,?)", (strategy_id, cash_cents, asset_type))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       ("add-strategy:" + strategy_id, "UNALLOCATED", strategy_id, cash_cents, reason, time.time()))
+            return True
+
     def transfer(self, transfer_id: str, source: str, destination: str, amount_cents: int, reason: str) -> bool:
         """Explicit cash-only movement. Never disguise a transfer as strategy P&L."""
         if (not transfer_id or not source or not destination or source == destination
