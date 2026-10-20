@@ -1,6 +1,6 @@
 """Step 2 (next trading day): really SELL yesterday's shares with sim_grid and sim_rot (T+1) and check the money.
 
-python step2_sell.py [shares_per_security=100]
+python step2_sell.py [shares_per_security=100] [strategy ...]   (default: sim_grid sim_rot)
 
 For every security a strategy holds that is sellable today: SELL min(shares, sellable) at the best bid
 (sim_grid sends price 0 on its first sell, the way Policy does). Then, per order, check that the ledger's final fee
@@ -20,10 +20,12 @@ from qmt_bridge.app.services.fees import fee_cents
 
 B = "http://127.0.0.1:8001"
 DAY = datetime.datetime.now().strftime("%Y%m%d")
-REMARK = {"sim_grid": "POLICY:SELL:{code}|tid={rid}", "sim_rot": "ETFS:" + DAY + ":SELL:{code}|tid={rid}"}
-FEE = {"sim_grid": "5", "sim_rot": "20"}
-OTHERS = ("policy", "etf_probe")
-TOK = {k: settings.SHARED_ACCOUNT_TOKENS[k] for k in list(REMARK) + list(OTHERS)}
+REMARK = {"sim_grid": "POLICY:SELL:{code}|tid={rid}", "sim_rot": "ETFS:" + DAY + ":SELL:{code}|tid={rid}",
+          "etf_probe": "ETFS:" + DAY + ":SELL:{code}|tid={rid}"}
+FEE = {"sim_grid": "5", "sim_rot": "20", "etf_probe": "20"}
+WHOS = sys.argv[2:] or ["sim_grid", "sim_rot"]
+OTHERS = tuple(w for w in ("policy", "etf_probe") if w not in WHOS)
+TOK = {k: settings.SHARED_ACCOUNT_TOKENS[k] for k in set(REMARK) | set(OTHERS) | {"policy"}}
 PROBLEMS, LOG = [], []
 
 
@@ -98,14 +100,14 @@ def sell_one(who, code, qty, first):
     pa = next((p for p in after["positions"] if p["security"] == code), {"quantity": 0, "sellable": 0})
     if pa["quantity"] != pb["quantity"] - filled or pa["sellable"] != pb["sellable"] - filled:
         PROBLEMS.append(f"{who} SELL {code}: position/sellable {pb['quantity']}/{pb['sellable']} -> {pa['quantity']}/{pa['sellable']} (filled {filled})")
-    if after.get("reserved_cash") != "0" and who in REMARK:
+    if after.get("reserved_cash") != "0" and who in ("sim_grid", "sim_rot"):
         PROBLEMS.append(f"{who} reserve not released after SELL {code}: {after.get('reserved_cash')}")
 
 
 def main():
     shares = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     others_before = {w: acct(w) for w in OTHERS}
-    for who in REMARK:
+    for who in WHOS:
         held = [p for p in acct(who)["positions"] if p["quantity"] and p["sellable"] > 0]
         LOG.append({"who": who, "sellable_positions": [(p["security"], p["quantity"], p["sellable"]) for p in held]})
         for i, p in enumerate(held):
