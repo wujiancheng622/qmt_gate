@@ -57,3 +57,18 @@ def test_rule_is_the_final_fee_when_enabled(make_coordinator):  # noqa: F811
     assert not ledger.has_pending_intents()
     assert ledger.view("etf_probe")["reserved_cash"] == "0"
     assert ledger.view("etf_probe")["accounting_cash"] == "499555"   # 500000 - 440 - 5.00
+
+
+def test_one_order_filled_in_several_trades_pays_the_minimum_once(make_coordinator):  # noqa: F811
+    """国金按委托单收费：一个委托分成几笔成交只收一次最低5元；两个委托各收一次。"""
+    ledger, broker, _ = make_coordinator()
+    sender = SharedOrderCoordinator(ledger, broker=broker, require_market_session=False, fee_rule=True)
+    intent = sender.submit("etf_probe", StrategyOrder("one-order", "510300.SH", 300, 23, "4.40", "10"))["intent_id"]
+    _broker_order(broker, volume=300, status=56, filled=300)
+    for n in range(3):
+        _broker_trade(broker, quantity=100, price=4.4, fee=0.044, trade_id=f"deal{n}")
+    result = sender.refresh("etf_probe", intent)
+    assert result["reason"] == "FINAL_FEE_RULE" and result["final_fee_cents"] == 500   # not 3 x 500
+
+    # per-order basis in the rule itself: two orders of 100 each pay 2 x 5.00 (not one 5.00 on the merged amount)
+    assert fee_cents("510300.SH", "BUY", 44_000) * 2 == 1000
