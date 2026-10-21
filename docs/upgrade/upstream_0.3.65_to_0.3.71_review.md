@@ -51,3 +51,28 @@
 - `query_stress.py`：10/10（300 只×10 年日线 716,096 行无坏数据，237 秒；12 线程 240 次混合查询全 200，28 秒；600519 分钟线 4.5 万/5.8 万根；错误提示 5 项均 422 且信息清楚）。
 - `query_integrity.py` 沪深300：300 只、716,692 行，仅 600837.SH（2025-02 起无数据）、601989.SH（2025-08 起无数据）被标出，均为已合并/退市，与 10-19 一致。
 - 原始输出：`data/upgrade_baseline_20261021/`（本地，不进 git）。升级后用同样三条命令复测，对照上面三项。
+
+## 升级执行记录（2026-10-21 盘中）
+
+**构建流程（可重复，全部离线）**：
+1. 上游 0.3.71 源码解压到 `data/upstream_0.3.71/`（提交 `07642cd6…`）。
+2. 把 `data/demo_pipe_20261014/` 里的构建链脚本复制到临时目录，提交号/版本改成 0.3.71，依次运行 `build_readonly_demo.py` → `core-parity/build_core_demo.py`（其中 2 处替换点对不上：正是上游 #421 已自带的修复，替换函数改成"只记录、不中断"）→ `build_fixed_trade_demo.py` → `build_fill_trade_demo.py`（需要 `root-trade-manifest.json`、`root-fill-manifest.json`、`owned_fixed_transition.py`、`core-build.json` 在同目录），得到 `QMT_FIXED_FILL_DEMO.py`。
+3. 删掉其中两行未使用的 `import threading/ctypes as _fixed_transition_*`，保存为 `data/demo_pipe_20261021/QMT_FIXED_FILL_DEMO_071.py`。
+4. `PYTHONPATH=scripts python scripts/build_qmt_core.py --base <上一步文件> --tools-dir data/upstream_0.3.71/tools --account-id <账号> --pipe-name qmt_gate_core --controller-key-file data/qmt_core/controller-key.txt --output data/qmt_core_071/QMT_CORE.py`。
+5. 同一流程在 0.3.65 基线上重建出的核心与已部署的 `data/qmt_core/QMT_CORE.py` **逐字节一致**（GBK 文件与 UTF-8 复制文件都一致），所以第 3、4 步的"去两行 import"和构建器本身没有引入差异。
+6. 网关：`core_provider.SOURCE_COMMIT/SDK_VERSION`、`scripts/build_qmt_core.py`、`scripts/qmt_core_readonly.py` 改为 0.3.71 / `07642cd6…`；`runtime/service/{backend,market}.env` 的 `QMT_CORE_SDK_PATH` 指向 `data/upstream_0.3.71/src`；测试里的 SDK/基线路径同步（`test_qmt_core_builder` 用 0.3.71 基线实际构建并离线初始化新核心）。完整测试通过。
+7. 部署：用户把 `data/qmt_core_071/QMT_CORE_COPY_UTF8.txt` 粘贴替换策略 `QMT_RO_PIPE_DEMO`、重启 QMT 并运行。
+
+**回退**：`data/qmt_core/QMT_CORE_COPY_UTF8.txt`（0.3.65）粘贴回策略，`git revert` 这次提交（或把 `SDK_VERSION/SOURCE_COMMIT` 改回 0.3.65/`0aca9d5a…`），两个 env 的 `QMT_CORE_SDK_PATH` 改回 `data/demo_pipe_20261014/upstream/src`，重启 QMT、8001、8002。
+
+**验证（0.3.71 核心，模拟盘）**：
+- 8001/8002 重启后 `bridge_version_match=True`，客户端/服务端均 0.3.71，8001 `write_ready=True`（事件管道第一次就连上，没有再出现 wintypes 崩溃）。
+- 4 个策略账户读取正常，Policy 重连后心跳正常。
+- **QMT 重启带在途单**（`scripts/step2_restart_inflight.py`）：sim_grid、sim_rot 各一笔远价买单，完整重启 QMT（13:54:20 启动、13:54:29 登录成功，核心约 30 秒内恢复）后：柜台订单 2621/2622 仍为已报状态，**备注原样保留**；账本两笔仍 ACTIVE；撤单干净、预留回 0。
+
+### 升级后 8002 复测（0.3.71 核心）
+
+- `query_smoke.py`：26/26（两次）。
+- `query_stress.py`：**预热后 10/10**，300 只×10 年日线 716,096 行、0 坏批次（与升级前完全一致），66 秒；240 次混合查询 12 线程全 200；分钟线、错误提示全部通过。
+- **冷启动瞬时失败（如实记录）**：QMT 刚重启后（13:54）立刻同时跑三项测试，压测有 2 批失败（一次 500 `native overlapping bars disagree`、一次 504 `QMT operation timeout`），完整性检查出现 503；这些发生在核心重启的那十几秒和之后第一次冷读取期间。同样两批单独重复 6 次全部 200（各约 4.7 秒），预热后整套压测 10/10。**QMT 重启后的前几分钟，大批量历史查询客户端应当重试。**
+- `query_integrity.py` 沪深 300：原始行数 716,692 与基线完全一致；盘中跑出 7 只"最后一根前复权收盘 ≠ 原始收盘"（差 0.02 到 0.03 元）：其中 5 只是盘中最后一根实时 K 线在两次请求之间价格变动造成（基线是午休时跑的，价格静止；事后同一只股票原始/前复权最后一根完全相等），另 2 只是已知的合并退市。**收盘后用静态数据再跑一次确认**（待做）。

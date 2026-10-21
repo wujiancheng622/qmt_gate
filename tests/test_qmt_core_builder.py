@@ -13,8 +13,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "data/shared_resume_20261015/QMT_WORKING_20261015.py"
-TOOLS = ROOT / "data/demo_pipe_20261014/upstream/tools"
+BASE = ROOT / "data/demo_pipe_20261021/QMT_FIXED_FILL_DEMO_071.py"
+TOOLS = ROOT / "data/upstream_0.3.71/tools"
 
 CHILD = r'''
 import ast, contextlib, copy, datetime, importlib.util, io, json, pathlib, sys, time, tokenize
@@ -22,12 +22,12 @@ from types import SimpleNamespace
 root = pathlib.Path(sys.argv[1])
 sys.path.insert(0, str(root / 'scripts'))
 import build_qmt_core as builder
-with tokenize.open(root / 'data/shared_resume_20261015/QMT_WORKING_20261015.py') as source:
+with tokenize.open(root / 'data/demo_pipe_20261021/QMT_FIXED_FILL_DEMO_071.py') as source:
     base = source.read()
 key = 'offline-builder-control-key-0000000000000000000'
 account = '12345678'
 output, build_report = builder.build(base, account, 'offline_core_no_pipe', key,
-                                    root / 'data/demo_pipe_20261014/upstream/tools')
+                                    root / 'data/upstream_0.3.71/tools')
 ast.parse(output, feature_version=(3,6))
 tree = ast.parse(output)
 sources = builder._module_sources(tree)
@@ -99,7 +99,7 @@ with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
     assert wrapped.market_data.native_xtdata_enabled is False
     callbacks=[]
     original_publish=strategy._publish_exec_event
-    strategy._publish_exec_event=lambda kind,obj,context_info=None:callbacks.append(kind)
+    strategy._publish_exec_event=lambda kind,obj,context_info=None,normalized_event=None:callbacks.append(kind)
     strategy.order_callback(context,object())
     strategy.deal_callback(context,object())
     strategy._publish_exec_event=original_publish
@@ -109,7 +109,7 @@ with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
     assert info['bridge_family'] == builder.FAMILY
     assert info['core_protocol'] == 1 and info['native_sdk_enabled'] is False
     assert info['business_in_qmt'] is False
-    assert info['source_commit']=='0aca9d5ac15f5cce3a44e24e6acd0bb100aaae77'
+    assert info['source_commit']=='07642cd67612c81f5e4501085a66bb362066a6ea'
     assert 'demo_phase' not in info
     assert info['execution_authorization']['auth_enabled'] is True
     assert key not in json.dumps(info)

@@ -32,7 +32,7 @@ class T:
  def _write(self,h,b):self.r=json.loads(b);self.calls.append((self.r['method'],self.r['params']))
  def _read_with_watchdog(self,h,t):
   r=self.r;m=r['method']
-  if m=='get_deployment_info':d=dict(bridge_family='qmt-gate-core-pipe-v1',core_protocol=1,native_sdk_enabled=False,business_in_qmt=False,version='0.3.65',source_commit=SOURCE_COMMIT,execution_authorization=dict(account_id=r['account_id'],auth_scheme='hmac-sha256-v1',auth_enabled=True,max_ttl=120,session_id='offline-session-123456789'))
+  if m=='get_deployment_info':d=dict(bridge_family='qmt-gate-core-pipe-v1',core_protocol=1,native_sdk_enabled=False,business_in_qmt=False,version='0.3.71',source_commit=SOURCE_COMMIT,execution_authorization=dict(account_id=r['account_id'],auth_scheme='hmac-sha256-v1',auth_enabled=True,max_ttl=120,session_id='offline-session-123456789'))
   elif m=='ping':d={'pong':True}
   elif m=='get_trading_calendar':d=[DAY]
   elif m=='get_ticks':d={'600875.SH':{'lastPrice':22.0,'time':1,'openInt':13,'stockStatus':3}}
@@ -54,7 +54,7 @@ class C:
  def stop(self):self._running=False;self._client_handle=None
 made=[]
 def factory(*,account_id,trade_day):
- p=CoreProvider(sdk=sdk,sdk_version='0.3.65',transport=T(),event_channel=C(),account_id=account_id,trade_day=trade_day,pipe_name='offline',secret='offline-test-secret-0123456789abcdef')
+ p=CoreProvider(sdk=sdk,sdk_version='0.3.71',transport=T(),event_channel=C(),account_id=account_id,trade_day=trade_day,pipe_name='offline',secret='offline-test-secret-0123456789abcdef')
  made.append(p);return p
 s=QMTService.for_core_writable(provider_factory=factory,account_id='12345678')
 s._start_heartbeat=lambda:None

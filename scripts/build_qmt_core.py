@@ -224,7 +224,7 @@ def _patch_rpc(source, key):
     info.body = [n for n in info.body if not (isinstance(n,ast.Expr) and isinstance(n.value,ast.Call)
                  and isinstance(n.value.func,ast.Attribute) and n.value.func.attr == 'update'
                  and 'demo_phase' in ast.unparse(n))]
-    info.body[-1:-1] = ast.parse("info.update(bridge_family=" + repr(FAMILY) + ", core_protocol=1, source_commit='0aca9d5ac15f5cce3a44e24e6acd0bb100aaae77', native_sdk_enabled=False, business_in_qmt=False)\ninfo['execution_authorization'] = self._core_gate().metadata()").body
+    info.body[-1:-1] = ast.parse("info.update(bridge_family=" + repr(FAMILY) + ", core_protocol=1, source_commit='07642cd67612c81f5e4501085a66bb362066a6ea', native_sdk_enabled=False, business_in_qmt=False)\ninfo['execution_authorization'] = self._core_gate().metadata()").body
     service = next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name == 'RedisPubSubRpcService')
     process = next(n for n in service.body if isinstance(n,ast.FunctionDef) and n.name == 'process_request')
     claim = next(i for i,n in enumerate(process.body) if isinstance(n,ast.Assign)

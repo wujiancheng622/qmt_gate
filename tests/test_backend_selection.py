@@ -12,7 +12,7 @@ import textwrap
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PINNED = ROOT / "data/demo_pipe_20261014/upstream/src"
+PINNED = ROOT / "data/upstream_0.3.71/src"
 
 
 def run(code, tmp_path, **env):
@@ -139,7 +139,7 @@ def test_core_selects_pinned_keyless_readonly_provider(tmp_path):
         from qmt_bridge.app.routers import api
         from qmt_bridge.app.services import qmt_handler as h
         s = h.qmt_service
-        assert pkg.__version__ == '0.3.65', pkg.__version__
+        assert pkg.__version__ == '0.3.71', pkg.__version__
         assert api.qmt_service is s and main.qmt_service is s
         assert s._uses_core_readonly() and h.QMTService._instance is None
         p = s._core_provider

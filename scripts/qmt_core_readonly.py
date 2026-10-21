@@ -35,8 +35,8 @@ def _load_transport(source, account_id, pipe_name):
     except ValueError:
         raise ValueError('transport imported from a different source tree') from None
     version = importlib.import_module('bigqmt_signal_trader.version')
-    if version.__version__ != '0.3.65':
-        raise ValueError('reviewed upstream0.3.65 source required')
+    if version.__version__ != '0.3.71':
+        raise ValueError('reviewed upstream0.3.71 source required')
     return module.NamedPipeTransport(account_id=account_id, pipe_name=pipe_name,
                                      connect_timeout_seconds=2)
 

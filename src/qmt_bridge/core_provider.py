@@ -17,8 +17,8 @@ from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_re
 from .core_broker import CoreRpcClient
 from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_call_sender
 
-SOURCE_COMMIT = "0aca9d5ac15f5cce3a44e24e6acd0bb100aaae77"
-SDK_VERSION = "0.3.65"
+SOURCE_COMMIT = "07642cd67612c81f5e4501085a66bb362066a6ea"
+SDK_VERSION = "0.3.71"
 EXEC_TOPICS = ("exec:order", "exec:trade", "exec:order_error", "exec:cancel_error")
 
 

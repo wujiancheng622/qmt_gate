@@ -14,7 +14,7 @@ ACCOUNT = "12345678"
 
 
 def info():
-    return dict(version="0.3.65", source_commit=SOURCE_COMMIT,
+    return dict(version="0.3.71", source_commit=SOURCE_COMMIT,
                 bridge_family="qmt-gate-core-pipe-v1", core_protocol=1,
                 account_id=ACCOUNT, native_sdk_enabled=False, business_in_qmt=False,
                 execution_authorization=dict(account_id=ACCOUNT, auth_scheme="hmac-sha256-v1",
@@ -134,7 +134,7 @@ def test_explicit_instance_preserves_default_singleton_and_constructs_without_st
     assert s.connected is False
     s.start()
     assert s.connected and s.bridge_version_match
-    assert s.server_bridge_version == "0.3.65" and s.client_bridge_version == "0.3.65"
+    assert s.server_bridge_version == "0.3.71" and s.client_bridge_version == "0.3.71"
     assert s.write_ready is False and made[0].callback is s
     assert s.get_assets().cash == 1000 and s.get_positions() == []
     assert s.query_orders() == [] and s.query_trades() == []

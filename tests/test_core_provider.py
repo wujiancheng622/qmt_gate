@@ -21,7 +21,7 @@ ORDER = dict(stock_code="600875.SH", order_type=23, order_volume=100,
 def deployment():
     return dict(bridge_family="qmt-gate-core-pipe-v1", core_protocol=1,
                 native_sdk_enabled=False, business_in_qmt=False,
-                source_commit=SOURCE_COMMIT, version="0.3.65", account_id=ACCOUNT,
+                source_commit=SOURCE_COMMIT, version="0.3.71", account_id=ACCOUNT,
                 execution_authorization=dict(account_id=ACCOUNT,
                     auth_scheme="hmac-sha256-v1", auth_enabled=True,
                     max_ttl=120, session_id="original-session-12345678"))
@@ -110,7 +110,7 @@ SDK = SimpleNamespace(BigQmtXtTrader=Trader, BigQmtXtData=Data,
 
 def make(*, secret=b"a" * 32, sdk=SDK, **changes):
     t, c = Transport(), Channel()
-    options = dict(sdk=sdk, sdk_version="0.3.65", transport=t, event_channel=c,
+    options = dict(sdk=sdk, sdk_version="0.3.71", transport=t, event_channel=c,
                    account_id=ACCOUNT, trade_day=DAY, pipe_name="offline-core",
                    secret=secret, day_clock=lambda: DAY)
     options.update(changes)
@@ -461,7 +461,7 @@ class T:
  def _write(self,h,b):self.r=json.loads(b);self.calls.append(self.r['method'])
  def _read_with_watchdog(self,h,t):
   r=self.r;m=r['method']
-  if m=='get_deployment_info':d=dict(bridge_family='qmt-gate-core-pipe-v1',core_protocol=1,native_sdk_enabled=False,business_in_qmt=False,version='0.3.65',source_commit=SOURCE_COMMIT,execution_authorization=dict(account_id=r['account_id'],auth_scheme='hmac-sha256-v1',auth_enabled=True,max_ttl=120,session_id='offline-session-123456789'))
+  if m=='get_deployment_info':d=dict(bridge_family='qmt-gate-core-pipe-v1',core_protocol=1,native_sdk_enabled=False,business_in_qmt=False,version='0.3.71',source_commit=SOURCE_COMMIT,execution_authorization=dict(account_id=r['account_id'],auth_scheme='hmac-sha256-v1',auth_enabled=True,max_ttl=120,session_id='offline-session-123456789'))
   elif m=='get_asset':d={'cash':1000,'total_asset':2500,'frozen_cash':0,'market_value':1500}
   elif m=='get_instrument':d={'InstrumentName':'example'}
   elif m=='get_market_data_ex':d={'600875.SH':{'__bigqmt_type__':'DataFrame','records':[{'stime':'20261016141500' if r['params'].get('period')=='1m' else '20261015150000','open':21,'high':23,'low':20,'close':22,'volume':1000,'amount':22000}]}}
@@ -480,7 +480,7 @@ class C:
   self._subscriber_stop=threading.Event();self._sub_thread=types.SimpleNamespace(is_alive=lambda:self._running)
  def active_subscribers(self):return int(self._running)
  def stop(self):self._running=False;self._client_handle=None
-t=T();c=C();p=CoreProvider(sdk=sdk,sdk_version='0.3.65',transport=t,event_channel=c,account_id='12345678',trade_day='20261016',pipe_name='offline-no-connect',day_clock=lambda:'20261016')
+t=T();c=C();p=CoreProvider(sdk=sdk,sdk_version='0.3.71',transport=t,event_channel=c,account_id='12345678',trade_day='20261016',pipe_name='offline-no-connect',day_clock=lambda:'20261016')
 assert not t.calls
 class Callback:
  def __init__(self):self.orders=[]
@@ -516,7 +516,7 @@ if saved.exists():
  rows=[r for r in rows if r.get('kind')=='raw_native_pipe_event_before_sdk' and r.get('topic')=='exec:order' and r.get('data',{}).get('order_sys_id')=='4526']
  assert rows
  raw=rows[-1]['data'];assert raw['_native_source']['m_nDirection']==48 and raw['_native_source']['m_nOffsetFlag']==49
- c2=C();t2=T();p2=CoreProvider(sdk=sdk,sdk_version='0.3.65',transport=t2,event_channel=c2,account_id=raw['account_id'],trade_day='20261016',pipe_name='offline-no-connect',day_clock=lambda:'20261016')
+ c2=C();t2=T();p2=CoreProvider(sdk=sdk,sdk_version='0.3.71',transport=t2,event_channel=c2,account_id=raw['account_id'],trade_day='20261016',pipe_name='offline-no-connect',day_clock=lambda:'20261016')
  cb2=Callback();p2.start(cb2);c2.cb('exec:order',raw)
  assert len(cb2.orders)==1 and cb2.orders[0].order_type==24
  assert str(cb2.orders[0].order_sysid)=='4526'

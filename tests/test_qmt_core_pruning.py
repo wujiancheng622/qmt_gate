@@ -15,7 +15,7 @@ SPEC.loader.exec_module(pruning)
 
 @pytest.fixture
 def actual_sources():
-    source_root = ROOT / "data/demo_pipe_20261014/upstream/src"
+    source_root = ROOT / "data/upstream_0.3.71/src"
     if not (source_root / "bigqmt_signal_trader_strategy.py").is_file():
         pytest.skip("private pinned upstream source checkout is not available")
     sources = {
