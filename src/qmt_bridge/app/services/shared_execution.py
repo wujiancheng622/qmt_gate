@@ -90,12 +90,15 @@ class SharedOrderCoordinator:
 
     @staticmethod
     def _retry_observation(observe):
-        for attempt in range(3):
+        # Several strategies submitting in the same second keep moving the ledger under each other's broker
+        # observation (3 simultaneous sells: one lost 3 of 3 tries). Retry a few more times with a short backoff.
+        for attempt in range(6):
             try:
                 return observe()
             except AccountBlocked as exc:
-                if "retry query" not in str(exc) or attempt == 2:
+                if "retry query" not in str(exc) or attempt == 5:
                     raise
+                time.sleep(0.05 * (attempt + 1) * (1 + (hash(time.monotonic_ns()) % 3)))
 
     def _observe_broker_cash(self) -> None:
         """Refill buying power only at a fresh, completely idle broker boundary.
