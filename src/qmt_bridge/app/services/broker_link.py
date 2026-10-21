@@ -17,6 +17,7 @@ Unreadable log directory -> closed. No such line in the last few days -> nothing
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -65,7 +66,9 @@ def log_state(log_dir: str, today: str, days_back: int = _DAYS_BACK) -> tuple[bo
             stamp_text = line[:19]
             if is_open:
                 return True, ""
-            return False, f"broker counter link down (QMT log {stamp_text}: {line.split('msg: ', 1)[-1][:60].strip()})"
+            text = re.sub(r"\d{6,}", "<n>", line.split("msg: ", 1)[-1])      # never echo the account number
+            text = text.split(", account:")[0].strip()
+            return False, f"broker counter link down (QMT log {stamp_text}: {text[:60]})"
     return True, ""
 
 

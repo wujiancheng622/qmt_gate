@@ -27,6 +27,8 @@ def test_down_then_up_follows_the_newest_event(tmp_path):
     write(tmp_path, "20261019", NOISE, ORDER, DISC, DOWN, RETRY)
     ok, why = log_state(str(tmp_path), "20261019")
     assert not ok and "13:13:47" in why
+    write(tmp_path, "20261019", DOWN)
+    assert "8880000001" not in log_state(str(tmp_path), "20261019")[1]          # account number is masked
     write(tmp_path, "20261019", NOISE, DISC, DOWN, RETRY, RECONN, INIT)
     assert log_state(str(tmp_path), "20261019")[0] is False    # service back, account still initialising
     write(tmp_path, "20261019", NOISE, DISC, DOWN, RETRY, RECONN, INIT, UP)
