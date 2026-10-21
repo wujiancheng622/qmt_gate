@@ -35,3 +35,12 @@
 - 核心是交易路径的一部分，升级要在收盘后做，且必须有可回退的 0.3.65 备份。
 - 本地补丁（`prepare_history` 等）基于 0.3.65 的内部结构；上游改过 `exec_events.py`、`order_remarks.py`、`redis_rpc.py`、`local_cache.py`、`quote_subscription_manager.py`、`whole_quote_session.py`、策略文件，需要逐个确认没有改变我们依赖的行为。
 - 备注日志会往 QMT 的 `python/state/order_identity` 写文件（设置 `BIGQMT_ORDER_IDENTITY_DIR` 可固定目录）。
+
+## 对 8002 研发行情服务的影响
+
+8002（`QMT_ROLE=market`）和 8001 共用同一个核心和同一份网关代码，所以：
+
+- 升级要完整重启 QMT，8002 会中断再自动重连（10-19 实测约 9 秒）。
+- `core_provider.SDK_VERSION` 的 0.3.65 检查对 8001、8002 都生效：升级时**两个服务都要换成 0.3.71 的 SDK 目录并一起重启**。
+- 上游改动里和行情查询有关的只有两处：`xtquant_compat.get_market_data_ex` 把 `subscribe` 参数一路传下去（K 线主路径）；`local_cache.py` 加跨进程锁（我们 `local_cache_enabled: False`，无影响）。备注恢复、wintypes、批量退订、Redis 都不在 8002 的路径上。
+- 升级后重测：`scripts/query_smoke.py`（26 项）、`scripts/query_stress.py`、`scripts/query_integrity.py`（沪深300子集），再让 8002 连续跑一晚观察报错和句柄；不重做全市场完整性检查和 12 小时浸泡。
