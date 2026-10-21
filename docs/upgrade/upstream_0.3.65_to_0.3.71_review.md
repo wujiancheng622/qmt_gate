@@ -44,3 +44,10 @@
 - `core_provider.SDK_VERSION` 的 0.3.65 检查对 8001、8002 都生效：升级时**两个服务都要换成 0.3.71 的 SDK 目录并一起重启**。
 - 上游改动里和行情查询有关的只有两处：`xtquant_compat.get_market_data_ex` 把 `subscribe` 参数一路传下去（K 线主路径）；`local_cache.py` 加跨进程锁（我们 `local_cache_enabled: False`，无影响）。备注恢复、wintypes、批量退订、Redis 都不在 8002 的路径上。
 - 升级后重测：`scripts/query_smoke.py`（26 项）、`scripts/query_stress.py`、`scripts/query_integrity.py`（沪深300子集），再让 8002 连续跑一晚观察报错和句柄；不重做全市场完整性检查和 12 小时浸泡。
+
+### 升级前基线（2026-10-21 午休，0.3.65 核心，8002）
+
+- `query_smoke.py`：26/26。
+- `query_stress.py`：10/10（300 只×10 年日线 716,096 行无坏数据，237 秒；12 线程 240 次混合查询全 200，28 秒；600519 分钟线 4.5 万/5.8 万根；错误提示 5 项均 422 且信息清楚）。
+- `query_integrity.py` 沪深300：300 只、716,692 行，仅 600837.SH（2025-02 起无数据）、601989.SH（2025-08 起无数据）被标出，均为已合并/退市，与 10-19 一致。
+- 原始输出：`data/upgrade_baseline_20261021/`（本地，不进 git）。升级后用同样三条命令复测，对照上面三项。
