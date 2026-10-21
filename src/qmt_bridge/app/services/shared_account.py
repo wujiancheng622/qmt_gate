@@ -1291,6 +1291,67 @@ class SharedAccountLedger:
         if changed:
             raise AccountBlocked("broker/strategy owned shares differ; manual reconciliation needed")
 
+    def void_lost_orders(self, intent_ids: list[str], evidence: str, broker_positions: list[dict]) -> dict:
+        """Reverse settled orders that the simulated counter later lost (its positions no longer contain them).
+
+        Seen 2026-10-21: after a counter outage the simulation server restored an earlier state, and the previous
+        day's fills were gone while the ledger still owned the shares. Each intent must be DONE with fills; its cash
+        (gross + final fee), shares and sellable shares are reversed, a `transfers` row (`void-lost:<intent>`) records the evidence and marks it voided. The fills stay as history. Afterwards the owned shares of every
+        tracked instrument must equal `broker_positions`, otherwise nothing changes. Only then are the ledger-wide
+        and per-instrument blocks cleared (instruments with an unsettled order stay as they are).
+        """
+        if type(evidence) is not str or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required to void lost orders")
+        if not intent_ids or len(set(intent_ids)) != len(intent_ids):
+            raise ValueError("a non-empty list of distinct intents required")
+        actual = {}
+        for raw in broker_positions:
+            if (not isinstance(raw, dict) or not isinstance(raw.get("stock_code"), str)
+                    or type(raw.get("volume")) is not int or raw["stock_code"] in actual):
+                raise AccountBlocked("malformed broker position")
+            actual[raw["stock_code"]] = raw["volume"]
+        with self._transaction() as db:
+            self._control(db)
+            summary = []
+            for intent_id in intent_ids:
+                intent = self._intent(db, intent_id)
+                already = db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", ("void-lost:" + intent_id,)).fetchone()
+                if intent["state"] != "DONE" or not intent["filled"] or already:
+                    raise AccountBlocked("only a settled, filled, not yet voided order can be voided: " + intent_id)
+                gross = db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?",
+                                   (intent_id,)).fetchone()[0]
+                fee_row = db.execute("SELECT booked_cents,final_cents FROM fee_accounting WHERE intent_id=?",
+                                     (intent_id,)).fetchone()
+                fee = 0
+                if fee_row is not None:
+                    fee = fee_row["final_cents"] if fee_row["final_cents"] is not None else (fee_row["booked_cents"] or 0)
+                qty = intent["filled"]
+                if intent["side"] == "BUY":
+                    cash_delta = gross + fee
+                    db.execute("UPDATE instruments SET quantity=quantity-? WHERE security=?", (qty, intent["security"]))
+                else:
+                    cash_delta = -(gross - fee)
+                    db.execute("UPDATE instruments SET quantity=quantity+?,sellable=sellable+? WHERE security=?",
+                               (qty, qty, intent["security"]))
+                db.execute("UPDATE strategies SET cash_cents=cash_cents+? WHERE strategy_id=?",
+                           (cash_delta, intent["strategy_id"]))
+                db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                           ("void-lost:" + intent_id, "COUNTER_LOST_ORDER", intent["strategy_id"], cash_delta,
+                            evidence.strip(), time.time()))
+                summary.append({"intent_id": intent_id, "strategy": intent["strategy_id"], "security": intent["security"],
+                                "side": intent["side"], "quantity": qty, "cash_delta_cents": cash_delta})
+            tracked = db.execute("SELECT * FROM instruments WHERE owner!='UNASSIGNED'").fetchall()
+            differ = [r["security"] for r in tracked if actual.get(r["security"], 0) != r["quantity"]]
+            if differ:
+                raise AccountBlocked("owned shares still differ from the broker after voiding: " + ", ".join(sorted(differ)))
+            for r in tracked:
+                pending = db.execute("SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",
+                                     (r["security"],)).fetchone()
+                if not pending:
+                    db.execute("UPDATE instruments SET blocked=0 WHERE security=?", (r["security"],))
+            db.execute("UPDATE control SET blocked=0 WHERE id=1")
+            return {"voided": summary}
+
     def add_strategy(self, strategy_id: str, asset_type: str, cash_cents: int, reason: str) -> bool:
         """Allocate a new strategy's capital out of broker cash nobody owns yet.
 

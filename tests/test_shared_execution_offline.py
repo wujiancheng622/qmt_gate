@@ -1,3 +1,4 @@
+from decimal import Decimal
 """Exercise the real shared dispatch path with a synthetic broker adapter."""
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -637,3 +638,43 @@ def test_account_snapshot_rereads_after_a_concurrent_change_but_not_an_unreconci
     with pytest.raises(AccountBlocked):
         sender.account_snapshot("etf_probe")
     assert len(calls) == 1                                 # a real inconsistency is not retried
+
+
+def _settled_buy(ledger, strategy, security, request, qty=100, price_cents=400, fee=500):
+    day = time.strftime("%Y%m%d")
+    intent = ledger.reserve(strategy, request, security, "BUY", qty, price_cents, 500, intent_id=request, trade_day=day)
+    assert ledger.claim_dispatch(intent)
+    ledger.bind_child(intent, day, "SH", "o-" + request, qty)
+    ledger.fill(day, "SH", "o-" + request, "t-" + request, qty, qty * price_cents, fee / 100)
+    ledger.observe_child(day, "SH", "o-" + request, 56, qty)
+    ledger.mark_send_complete(intent, full_child_set_verified=True)
+    ledger.settle(intent, fee)
+    return intent
+
+
+def test_void_lost_orders_restores_cash_and_shares_and_unblocks_only_when_it_matches_the_broker(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    cash0 = Decimal(ledger.view("etf_probe")["accounting_cash"])
+    lost = _settled_buy(ledger, "etf_probe", "510300.SH", "lost-1")
+    _settled_buy(ledger, "etf_probe", "510300.SH", "kept-1")
+    spent = Decimal(2 * (100 * 400 + 500)) / 100
+    assert Decimal(ledger.view("etf_probe")["accounting_cash"]) == cash0 - spent
+    ledger.set_blocked("510300.SH")
+    holdings = [{"stock_code": "600036.SH", "volume": 1000}]            # policy's opening holding
+    surviving = holdings + [{"stock_code": "510300.SH", "volume": 100}]
+    with pytest.raises(ValueError):
+        ledger.void_lost_orders([lost], "too short", surviving)
+    # The broker shows no 510300 at all but only one order is voided: 100 != 0, so nothing changes.
+    with pytest.raises(AccountBlocked):
+        ledger.void_lost_orders([lost], "counter restored an earlier state on 2026-10-21", holdings)
+    assert ledger.view("etf_probe")["positions"][0]["quantity"] == 200
+    # The broker holds exactly the surviving 100: the void goes through and the ledger unblocks.
+    result = ledger.void_lost_orders([lost], "counter restored an earlier state on 2026-10-21", surviving)
+    assert result["voided"][0]["cash_delta_cents"] == 100 * 400 + 500
+    view = ledger.view("etf_probe")
+    assert view["positions"][0]["quantity"] == 100
+    assert Decimal(view["accounting_cash"]) == cash0 - spent / 2
+    with pytest.raises(AccountBlocked):                                  # one order cannot be voided twice
+        ledger.void_lost_orders([lost], "counter restored an earlier state on 2026-10-21", surviving)
+    ledger.reconcile_positions([{"stock_code": "600036.SH", "volume": 1000, "can_use_volume": 1000},
+                                {"stock_code": "510300.SH", "volume": 100, "can_use_volume": 0}])
