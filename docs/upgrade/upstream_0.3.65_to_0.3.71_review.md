@@ -93,3 +93,11 @@
 - 交易日历：8002 的 SH、SZ 各 5250 天，与 Dataset 日历完全一致。
 - 第一次（QMT 刚重启后立刻抓）出现过 3,175 个 `amount` 单元格比原快照少不到 1 元（被取整），第二次消失；这是冷数据的瞬时现象，R5 采集代码对这种"整数截断"本来就有容忍分支。**QMT 重启后的第一次拉取应当复跑一遍再入库。**
 - 未做：用 R5 `tools/r5_dataset_workflow.py update` 重新构建 Dataset 并比较 Dataset ID——该工作流在基线阶段需要 `r5_equity_20260924_derived_20261005/r5_inputs.json`，当前检出里没有这份文件，已停止，没有伪造；Dataset ID 本身还包含来源引用和时间元数据，哪怕数据相同也不一定得到相同的 ID，应比较表内容（上面已做）。
+
+### 完整 Dataset 工作流在隔离目录的试验（2026-10-21 晚）
+
+`tools/r5_dataset_workflow.py update`，隔离配置（基线 Dataset `ed07c467…` 与衍生快照 `r5_equity_20260924_derived_20261005` 复制到 `data/dataset_replica_20261021/iso*/`，不碰仓库数据目录）；衍生快照在另一个 worktree 的 `artifacts/e3795_live_verification/baseline_repair/` 里找到。源快照 = 原快照的 Tushare 与日历 + 通过 8002 重新抓取的 QMT 日线，剔除 5 只非股票 ETF 后 31 只（工作流要求清单恰为 R5 股票池）。
+- BASELINE：通过（基线 Dataset 与验收材料绑定一致）。
+- CHECK：通过，`blocking: []`；
+- REVIEW：停在设计好的人工审核关口，8 项 QMT↔Tushare 交叉校验待审事实（159915/159928/159995 在 2020-02-25 的价格/成交量/成交额读数不一致）。**对照实验**：把原始快照的 QMT 数据（不经 8002）走同一工作流，得到**同样 8 项、事实哈希逐项相同、阻塞 0**。这些事项来自数据本身，以及基线之后新增的交叉校验功能，与 8002 无关。
+- 因此 **Dataset ID 一致性尚未能验证**：继续需要对这 8 项给出带官方证据的审核决定（`resume --review-decision`），这是数据治理决定，不由我代填。
