@@ -1,0 +1,223 @@
+{
+  "items": [
+    {
+      "review_id": "R-FACTS-159915.SZ",
+      "decision": "ACCEPT",
+      "notes": "两家独立公开行情源的原始日K支持QMT读数，Tushare在这三只ETF的2020-02-25读数偏低；不替换任何行情，生产采用QMT。",
+      "facts": {
+        "events": [],
+        "records": [],
+        "market": [],
+        "crosscheck": [
+          {
+            "item_id": "PRICE_DIFF:159915.SZ:20200225",
+            "fact_sha256": "88081db99fab2251e6a8f68d2172a4bc846d54fb95183d2428a38d9a19409c9f",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/tencent_159915.json",
+              "admission/crosscheck/evidence/eastmoney_159915.json"
+            ],
+            "notes": "收盘价：QMT=2.195；腾讯=2.195；东方财富=2.195；Tushare=2.194。两家独立原始行情与QMT一致，Tushare不被支持。"
+          },
+          {
+            "item_id": "VOLUME_DIFF:159915.SZ:20200225",
+            "fact_sha256": "122fde65cffc0bb27782f8db151d97fa42f20252cead82000b12d02202e0f8a7",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/tencent_159915.json",
+              "admission/crosscheck/evidence/eastmoney_159915.json"
+            ],
+            "notes": "成交量(份)：QMT=714184200；腾讯=714184200(手x100)；东方财富=714184200(手x100)；Tushare=685919497。腾讯与QMT完全一致，东方财富与QMT最多差1手；Tushare偏低，不被支持。"
+          },
+          {
+            "item_id": "AMOUNT_DIFF:159915.SZ:20200225",
+            "fact_sha256": "b2c61a53c3e7f83d9f0d8bb9037aa84f067dc74a2584f66bd893b7fbc7c58924",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/eastmoney_159915.json"
+            ],
+            "notes": "成交额(元)：QMT=1540210397.049；东方财富=1540210400（该源浮点精度）；Tushare=1478226445。东方财富原始成交额与QMT一致，Tushare不被支持。腾讯该接口无成交额，所以成交额只有东方财富一个独立来源。"
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "local_ref": "admission/crosscheck/evidence/eastmoney_159915.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159915.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume",
+            "amount"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units); amount CNY",
+          "adjustment": "none",
+          "title": "东方财富 push2his 日K原始响应 159915.SZ 2020-02-25（fqt=0 不复权）",
+          "locator": "data.klines[0]（字段顺序 date,open,close,high,low,volume(手),amount(元),…）",
+          "excerpt": "2020-02-25,2.145,2.195,2.210,2.082,7141842,1540210400.000,5.88,0.78,0.017,2.61",
+          "identity_basis": "响应 data.code=159915、market=0(深交所)、name=创业板ETF易方达，请求 beg=end=20200225、fqt=0"
+        },
+        {
+          "local_ref": "admission/crosscheck/evidence/tencent_159915.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159915.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units)",
+          "adjustment": "none",
+          "title": "腾讯 fqkline 日K原始响应 159915.SZ 2020-02-25（不复权）",
+          "locator": "data.sz159915.day[0]（date,open,close,high,low,volume(手)）",
+          "excerpt": "[\"2020-02-25\", \"2.145\", \"2.195\", \"2.210\", \"2.082\", \"7141842.000\"]",
+          "identity_basis": "响应键 sz159915，名称 创业板ETF易方达，请求区间 2020-02-25 至 2020-02-25，不复权"
+        }
+      ]
+    },
+    {
+      "review_id": "R-FACTS-159928.SZ",
+      "decision": "ACCEPT",
+      "notes": "两家独立公开行情源的原始日K支持QMT读数，Tushare在这三只ETF的2020-02-25读数偏低；不替换任何行情，生产采用QMT。",
+      "facts": {
+        "events": [],
+        "records": [],
+        "market": [],
+        "crosscheck": [
+          {
+            "item_id": "VOLUME_DIFF:159928.SZ:20200225",
+            "fact_sha256": "c790641b69ac52722351d91585f2e1a3879f4e184a97d157e03b6620de381027",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/tencent_159928.json",
+              "admission/crosscheck/evidence/eastmoney_159928.json"
+            ],
+            "notes": "成交量(份)：QMT=24038200；腾讯=24038200(手x100)；东方财富=24038300(手x100)；Tushare=23462593。腾讯与QMT完全一致，东方财富与QMT最多差1手；Tushare偏低，不被支持。"
+          },
+          {
+            "item_id": "AMOUNT_DIFF:159928.SZ:20200225",
+            "fact_sha256": "b7a04d2b31b3f7568a43b8bc76fd1badadbd5100a2c03cc2f437acea73677aa5",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/eastmoney_159928.json"
+            ],
+            "notes": "成交额(元)：QMT=72621969.184；东方财富=72621969（该源浮点精度）；Tushare=70873147。东方财富原始成交额与QMT一致，Tushare不被支持。腾讯该接口无成交额，所以成交额只有东方财富一个独立来源。"
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "local_ref": "admission/crosscheck/evidence/eastmoney_159928.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159928.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume",
+            "amount"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units); amount CNY",
+          "adjustment": "none",
+          "title": "东方财富 push2his 日K原始响应 159928.SZ 2020-02-25（fqt=0 不复权）",
+          "locator": "data.klines[0]（字段顺序 date,open,close,high,low,volume(手),amount(元),…）",
+          "excerpt": "2020-02-25,3.002,3.039,3.046,2.979,240383,72621969.000,2.20,-0.30,-0.009,0.10",
+          "identity_basis": "响应 data.code=159928、market=0(深交所)、name=消费ETF汇添富，请求 beg=end=20200225、fqt=0"
+        },
+        {
+          "local_ref": "admission/crosscheck/evidence/tencent_159928.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159928.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units)",
+          "adjustment": "none",
+          "title": "腾讯 fqkline 日K原始响应 159928.SZ 2020-02-25（不复权）",
+          "locator": "data.sz159928.day[0]（date,open,close,high,low,volume(手)）",
+          "excerpt": "[\"2020-02-25\", \"3.002\", \"3.039\", \"3.046\", \"2.979\", \"240382.000\"]",
+          "identity_basis": "响应键 sz159928，名称 消费ETF汇添富，请求区间 2020-02-25 至 2020-02-25，不复权"
+        }
+      ]
+    },
+    {
+      "review_id": "R-FACTS-159995.SZ",
+      "decision": "ACCEPT",
+      "notes": "两家独立公开行情源的原始日K支持QMT读数，Tushare在这三只ETF的2020-02-25读数偏低；不替换任何行情，生产采用QMT。",
+      "facts": {
+        "events": [],
+        "records": [],
+        "market": [],
+        "crosscheck": [
+          {
+            "item_id": "PRICE_DIFF:159995.SZ:20200225",
+            "fact_sha256": "3124e2c19d5a7d24f333db921622298739e4cc48b5cdf2512d6a89ec6ed6764f",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/tencent_159995.json",
+              "admission/crosscheck/evidence/eastmoney_159995.json"
+            ],
+            "notes": "收盘价：QMT=1.4010000000000002；腾讯=1.401；东方财富=1.401；Tushare=1.403。两家独立原始行情与QMT一致，Tushare不被支持。"
+          },
+          {
+            "item_id": "VOLUME_DIFF:159995.SZ:20200225",
+            "fact_sha256": "c727529b5822b362fdf244f83862f666963d6410acad21cf7e97f82aeba6f937",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/tencent_159995.json",
+              "admission/crosscheck/evidence/eastmoney_159995.json"
+            ],
+            "notes": "成交量(份)：QMT=3102333600；腾讯=3102333600(手x100)；东方财富=3102333700(手x100)；Tushare=2977979775。腾讯与QMT完全一致，东方财富与QMT最多差1手；Tushare偏低，不被支持。"
+          },
+          {
+            "item_id": "AMOUNT_DIFF:159995.SZ:20200225",
+            "fact_sha256": "250766e480a90cc26526ae5c0f8170a2847bbef02e344549065d56694560a4e9",
+            "verdict": "PRIMARY_CORRECT",
+            "evidence_refs": [
+              "admission/crosscheck/evidence/eastmoney_159995.json"
+            ],
+            "notes": "成交额(元)：QMT=4202301574.237；东方财富=4202301568（该源浮点精度）；Tushare=4028204428。东方财富原始成交额与QMT一致，Tushare不被支持。腾讯该接口无成交额，所以成交额只有东方财富一个独立来源。"
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "local_ref": "admission/crosscheck/evidence/eastmoney_159995.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159995.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume",
+            "amount"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units); amount CNY",
+          "adjustment": "none",
+          "title": "东方财富 push2his 日K原始响应 159995.SZ 2020-02-25（fqt=0 不复权）",
+          "locator": "data.klines[0]（字段顺序 date,open,close,high,low,volume(手),amount(元),…）",
+          "excerpt": "2020-02-25,1.332,1.401,1.409,1.277,31023337,4202301568.000,9.74,3.39,0.046,12.22",
+          "identity_basis": "响应 data.code=159995、market=0(深交所)、name=芯片ETF华夏，请求 beg=end=20200225、fqt=0"
+        },
+        {
+          "local_ref": "admission/crosscheck/evidence/tencent_159995.json",
+          "kind": "MARKET_DATA_ORIGINAL",
+          "instrument_id": "159995.SZ",
+          "trade_date": "20200225",
+          "fields": [
+            "close",
+            "volume"
+          ],
+          "unit": "price CNY; volume in hands (100 fund units)",
+          "adjustment": "none",
+          "title": "腾讯 fqkline 日K原始响应 159995.SZ 2020-02-25（不复权）",
+          "locator": "data.sz159995.day[0]（date,open,close,high,low,volume(手)）",
+          "excerpt": "[\"2020-02-25\", \"1.332\", \"1.401\", \"1.409\", \"1.277\", \"31023336.000\"]",
+          "identity_basis": "响应键 sz159995，名称 芯片ETF华夏，请求区间 2020-02-25 至 2020-02-25，不复权"
+        }
+      ]
+    }
+  ],
+  "review_request_sha256": "451e5f645d6b325a10a3e2d04c952c33fee75f764cb5a22d1c5e824f18a5ceba"
+}
