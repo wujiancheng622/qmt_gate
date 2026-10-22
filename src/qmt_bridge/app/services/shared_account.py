@@ -485,6 +485,32 @@ class SharedAccountLedger:
                 return
             db.execute("INSERT INTO instruments VALUES(?,?,?,?,?,0)", (security, asset_type, owner, 0, 0))
 
+    def reassign_security(self, security: str, owner: str, reason: str) -> bool:
+        """Move an emptied security to another strategy of the same asset class (e.g. test leftovers to etf_r5).
+
+        Only when the current owner holds none of it and nothing about it is in flight, so no shares or cash move.
+        Audited in `transfers` with amount 0. Idempotent: already owned by `owner` returns False."""
+        if not security or not owner or not reason:
+            raise ValueError("security, new owner and reason required")
+        with self._transaction() as db:
+            self._control(db)
+            row = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
+            if row is None:
+                raise AccountBlocked("security not registered")
+            if row["owner"] == owner:
+                return False
+            kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (owner,)).fetchone()
+            if kind is None or kind[0] != row["asset_type"]:
+                raise AccountBlocked("strategy cannot own this asset class")
+            if row["quantity"] or row["sellable"] or row["blocked"]:
+                raise AccountBlocked("only an empty, unblocked security can change owner")
+            if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone():
+                raise AccountBlocked("security has orders in flight")
+            db.execute("UPDATE instruments SET owner=? WHERE security=?", (owner, security))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       ("reassign:%s:%s" % (security, time.time_ns()), row["owner"], owner, 0, reason, time.time()))
+            return True
+
     def reserve(
         self, strategy: str, request_id: str, security: str, side: str,
         quantity: int, price_cap_cents: int, fee_cap_cents: int,

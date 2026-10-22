@@ -678,3 +678,22 @@ def test_void_lost_orders_restores_cash_and_shares_and_unblocks_only_when_it_mat
         ledger.void_lost_orders([lost], "counter restored an earlier state on 2026-10-21", surviving)
     ledger.reconcile_positions([{"stock_code": "600036.SH", "volume": 1000, "can_use_volume": 1000},
                                 {"stock_code": "510300.SH", "volume": 100, "can_use_volume": 0}])
+
+
+def test_reassign_security_moves_only_an_empty_idle_security_within_its_asset_class(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    ledger.add_strategy("etf_r5", "ETF", 1_000_000, "step 3")
+    ledger.register_security("510500.SH", "ETF", "etf_probe")
+    with pytest.raises(AccountBlocked):
+        ledger.reassign_security("510500.SH", "policy", "stock strategy cannot own an ETF")
+    assert ledger.reassign_security("510500.SH", "etf_r5", "test leftover to R5") is True
+    assert ledger.reassign_security("510500.SH", "etf_r5", "test leftover to R5") is False
+    assert [p["security"] for p in ledger.view("etf_r5")["positions"]] == ["510500.SH"]
+    _settled_buy(ledger, "etf_probe", "510300.SH", "held-1")                 # shares held: refused
+    with pytest.raises(AccountBlocked):
+        ledger.reassign_security("510300.SH", "etf_r5", "still held")
+    day = time.strftime("%Y%m%d")
+    ledger.register_security("512880.SH", "ETF", "etf_probe")
+    ledger.reserve("etf_probe", "w-1", "512880.SH", "BUY", 100, 100, 500, intent_id="w-1", trade_day=day)
+    with pytest.raises(AccountBlocked):                                      # an order in flight: refused
+        ledger.reassign_security("512880.SH", "etf_r5", "in flight")
