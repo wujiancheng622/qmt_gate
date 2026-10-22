@@ -485,6 +485,37 @@ class SharedAccountLedger:
                 return
             db.execute("INSERT INTO instruments VALUES(?,?,?,?,?,0)", (security, asset_type, owner, 0, 0))
 
+    def expire_past_day_order(self, intent_id: str, evidence: str, broker_positions: list[dict], today: str) -> dict:
+        """Close an order of an earlier trading day that never reached a terminal status here.
+
+        A-share orders live one day; the simulated counter no longer reports a previous day's orders, so such an
+        intent can stay ACTIVE forever (e.g. 4482, placed after the close on 2026-10-15). Allowed only with zero
+        fills, every child from before `today`, the broker's position equal to the ledger's for the security, and
+        written evidence. Children are marked 54 and the intent settles with no fee, releasing its reserve."""
+        if not evidence or len(evidence.strip()) < 20 or len(today) != 8 or not today.isdigit():
+            raise ValueError("written evidence and today's trade day required")
+        actual: dict[str, int] = {}
+        for row in broker_positions:
+            actual[str(row["stock_code"])] = actual.get(str(row["stock_code"]), 0) + int(row["volume"])
+        with self._transaction() as db:
+            intent = self._intent(db, intent_id)
+            if intent["state"] == "DONE" or intent["filled"]:
+                raise AccountBlocked("only an unfinished order without fills can expire")
+            if db.execute("SELECT 1 FROM fills WHERE intent_id=?", (intent_id,)).fetchone():
+                raise AccountBlocked("order has fills")
+            children = db.execute("SELECT * FROM children WHERE intent_id=?", (intent_id,)).fetchall()
+            if not children or any(c["trade_day"] >= today or c["reported_filled"] for c in children):
+                raise AccountBlocked("only orders of an earlier trading day with nothing reported filled can expire")
+            held = db.execute("SELECT quantity FROM instruments WHERE security=?", (intent["security"],)).fetchone()
+            if held is None or actual.get(intent["security"], 0) != held["quantity"]:
+                raise AccountBlocked("broker position differs from the ledger; the order may have traded")
+            db.execute("UPDATE children SET status=54 WHERE intent_id=? AND status NOT IN (53,54,56,57)", (intent_id,))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       ("expire:" + intent_id, intent["strategy_id"], intent["strategy_id"], 0, evidence.strip(), time.time()))
+            reserve = intent["remaining_reserve"]
+            self._settle_fee(db, intent_id, 0)
+            return {"intent_id": intent_id, "security": intent["security"], "released_reserve_cents": reserve}
+
     def reassign_security(self, security: str, owner: str, reason: str) -> bool:
         """Move an emptied security to another strategy of the same asset class (e.g. test leftovers to etf_r5).
 

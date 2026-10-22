@@ -697,3 +697,28 @@ def test_reassign_security_moves_only_an_empty_idle_security_within_its_asset_cl
     ledger.reserve("etf_probe", "w-1", "512880.SH", "BUY", 100, 100, 500, intent_id="w-1", trade_day=day)
     with pytest.raises(AccountBlocked):                                      # an order in flight: refused
         ledger.reassign_security("512880.SH", "etf_r5", "in flight")
+
+
+def test_expire_past_day_order_closes_a_stale_unfilled_buy_and_releases_its_reserve(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    cash0 = Decimal(ledger.view("etf_probe")["available_cash"])
+    intent = ledger.reserve("etf_probe", "old-1", "510300.SH", "BUY", 100, 400, 500, intent_id="old-1", trade_day="20261015")
+    assert ledger.claim_dispatch(intent)
+    ledger.bind_child(intent, "20261015", "SH", "4482", 100)
+    ledger.observe_child("20261015", "SH", "4482", 50, 0)
+    ledger.mark_send_complete(intent, full_child_set_verified=True)
+    assert Decimal(ledger.view("etf_probe")["available_cash"]) < cash0
+    why = "placed after the close on 2026-10-15; day orders expire; broker position unchanged since"
+    held = [{"stock_code": "600036.SH", "volume": 1000}]
+    with pytest.raises(ValueError):
+        ledger.expire_past_day_order(intent, "short", held, "20261022")
+    with pytest.raises(AccountBlocked):                                          # still today's order
+        ledger.expire_past_day_order(intent, why, held, "20261015")
+    with pytest.raises(AccountBlocked):                                          # broker shows the shares: it may have traded
+        ledger.expire_past_day_order(intent, why, held + [{"stock_code": "510300.SH", "volume": 100}], "20261022")
+    out = ledger.expire_past_day_order(intent, why, held, "20261022")
+    assert out["released_reserve_cents"] > 0
+    assert ledger.intent_view(intent)["state"] == "DONE"
+    assert Decimal(ledger.view("etf_probe")["available_cash"]) == cash0
+    with pytest.raises(AccountBlocked):
+        ledger.expire_past_day_order(intent, why, held, "20261022")
