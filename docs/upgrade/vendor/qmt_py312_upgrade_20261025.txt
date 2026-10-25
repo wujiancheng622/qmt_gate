@@ -1,0 +1,205 @@
+迅投 QMT python 版本升级操作流程
+
+
+
+
+     北京睿智融科控股股份有限公司
+1. 全新安装直接下载 python 库版本 py312
+登录交易端，选择 python 库版本 py3.12，点击 python 库下载
+
+
+
+
+下载 python 库后设置 python 库版本保存，重启交易端
+重启交易端后，新增策略并添加到模型交易界面，运行策略
+2. 覆盖安装客户端，已下载过 py36 版本
+
+2.1. 下载使用 python 库版本 py3.12
+覆盖安装客户端后，登录交易端，选择 python 库版本 py3.12，点击 python 库下
+载
+下载 python 库后设置 python 库版本保存，重启交易端
+
+
+
+
+重启交易端后，新增策略并添加到模型交易界面，运行策略
+2.2. 使用 Python 库版本 py36 运行策略
+将 python 库版本切换到 py36 后点击确定按钮，重启交易端
+
+
+
+
+重启交易端后，新增策略并添加到模型交易界面，运行策略
+3. Python312 接口变更说明
+接口返回类型变动说明：Panel → MultiIndex DataFrame
+涉及接口：
+ContextInfo.get_market_data
+ContextInfo.get_financial_data
+ContextInfo.get_top10_share_holder
+变动原因：
+pandas 0.25 起 Panel 被废弃，pandas 1.0 起彻底移除。运行环境升级 pandas
+后，上述三个接口在多股票、多日期场景下的返回值由 pandas.Panel 改为带
+多级列索引（MultiIndex）的 pandas.DataFrame。
+兼容性说明：若 Python 环境仍为 3.6 版本 pandas（< 0.25），接口行为不变，仍
+返回 Panel。以下内容仅针对 3.12 版本 pandas 环境。
+
+3.1 变动总览
+旧结构（Panel 三维）：
+
+
+    items      → 股票代码轴       (000001.SZ, 600000.SH)
+    major_axis → 日期轴        (20260901 ~ 20260909)
+    minor_axis → 字段轴        (open, high, low, close)
+
+新结构（DataFrame 二维 + 二级列索引）：
+
+    index         → 日期
+    columns 第 1 级 → 股票代码
+    columns 第 2 级 → 字段
+
+项目            旧版                      新版
+返回类型          pandas.core.panel.Panel pandas.DataFrame
+股票列表          p.items                 df.columns.get_level_values(0).unique()
+日期列表          p.major_axis            df.index
+字段列表          p.minor_axis            df['600000.SH'].columns
+取单股票子表 p['600000.SH']                 df['600000.SH']（写法不变）
+取单股票单字段 p['600000.SH']['close'] df['600000.SH']['close']（写法不变）
+某日截面          p.major_xs(date)        df.xs(date).unstack()
+某字段全股票 p.minor_xs('close')            df.xs('close', level=1, axis=1)
+isinstance(x, 成立                      恒为 False，失效
+pd.Panel) 判
+断
+p.major_xs / 可用                       不存在，调用即 AttributeError
+p.minor_xs /
+p.to_frame()
+/ p.swapaxes
+3.2 各接口变动示例
+
+3.2.1 ContextInfo.get_market_data
+
+    data = ContextInfo.get_market_data(
+         ['open', 'high', 'low', 'close'],
+         ['000001.SZ', '600000.SH'],
+         start_time='20260901', end_time='20260909', period='1d'
+    )
+
+旧版返回：
+
+    <class 'pandas.core.panel.Panel'>
+    Dimensions: 2 (items) x 7 (major_axis) x 4 (minor_axis)
+    Items axis: 000001.SZ to 600000.SH
+    Major_axis axis: 20260901 to 20260909
+    Minor_axis axis: open to close
+
+新版返回：
+             600000.SH                  000001.SZ
+                  open high low close      open high     low close
+    20260901      9.13 9.36 9.10 9.35     11.68 11.96 11.65 11.92
+    20260902      9.35 9.43 9.25 9.28     11.92 11.99 11.85 11.91
+    ...
+
+
+3.2.2 ContextInfo.get_financial_data
+
+    data = ContextInfo.get_financial_data(
+         ['资产负债表.固定资产', '利润表.净利润'],
+         ['600000.SH', '000001.SZ'],
+         '20260901',
+         '20260909',
+         'announce_time'
+    )
+
+旧版返回：
+Panel（items=股票，major_axis=日期，minor_axis=财务字段）；
+新版返回：
+                     600000.SH                      000001.SZ
+                          固定资产                    净利润                 固定资产
+     净利润
+     20260901 7.039300e+10 3.135400e+10 1.046400e+10 2.569600e+10
+     ...
+
+
+3.2.3 ContextInfo.get_top10_share_holder
+
+     data = ContextInfo.get_top10_share_holder(
+          ['000001.SZ', '600000.SH'], 'flow_holder', '20260101', '20261231'
+     )
+
+旧版返回
+Panel（items=股票，major_axis=报告期，minor_axis=holdName~changeRatio 共 10
+个字段）；
+新版返回：
+                                                        000001.SZ   ...
+    600000.SH
+                                                             holdName ...
+    changeRatio
+    2026-03-31 [中国平安保险(集团)股份有限公司-集团本级-自有资金, ...]                            ...
+    [0.0, 0.0, 0.0, ...]
+    2026-06-30 [中国平安保险(集团)股份有限公司-集团本级-自有资金, ...]                            ...
+    [0.0, 0.0, 0.0, ...]
+
+注意：每个单元格内容仍是 list（如 10 个股东名单），只是容器由 Panel 换成
+DataFrame。
+
+3.3 取数方式迁移对照
+
+    # ========== 不需要改的写法 ==========
+    df['000001.SZ']             # 单股票子表：DataFrame(index=日期, columns=字段)
+    df['000001.SZ']['close'] # 单股票单字段：Series(索引=日期)
+    df['000001.SZ']['close']['20260909'] # 直接取标量
+
+    # ========== 必须改的写法 ==========
+    # 旧：p.items / p.major_axis / p.minor_axis
+    stocks = df.columns.get_level_values(0).unique()
+    dates = df.index
+    fields = df['000001.SZ'].columns
+
+    # 旧：p.major_xs('20260909')         → DataFrame(index=股票, columns=字段)
+    df.xs('20260909').unstack()
+
+    # 旧：p.minor_xs('close')           → DataFrame(index=日期, columns=股票)
+    df.xs('close', level=1, axis=1)
+
+    # 旧：for stock in p.items: sub = p[stock]
+    for stock in df.columns.get_level_values(0).unique():
+          sub = df[stock]
+
+    # 一步定位（新增可选写法）
+    df.loc['20260909', ('000001.SZ', 'close')]
+
+get_top10_share_holder 取股东名单示例：
+     # 旧：p['000001.SZ']['holdName']['2026-06-30 00:00:00'] → list
+     df['000001.SZ']['holdName'][pd.Timestamp('2026-06-30')]         # 新，结果同为
+     list
+     df.loc[pd.Timestamp('2026-06-30'), ('000001.SZ', 'holdName')] # 或一步定位
+
+
+3.4 常见报错与自查
+报错               原因          处理
+AttributeError: 使 用 了 见 3.3 节对照替换
+'DataFrame'      Panel 专 有
+object has no 方法
+attribute
+'major_xs'
+AttributeError: 同上           df.columns.get_level_values(0).unique()
+'DataFrame'
+object has no
+attribute
+'items'（作为属性
+访问）
+isinstance(data, Panel 类 在 改判 isinstance(data, pd.DataFrame)
+pd.Panel) 恒 为 新       pandas
+False            中不存在
+AttributeError: 代 码 中 显 式 改用 pd.concat(dict_of_df, axis=1)
+module 'pandas' 构造/引用了
+has no attribute pd.Panel
+'Panel'
+
+3.5 迁移建议
+1. 全     局      搜      索      策      略      代      码     中
+   的.major_xs、.minor_xs、.major_axis、.minor_axis、.items（Panel
+   场景）、pd.Panel，按 3.3 节替换。
+2. 仅使用 data[股票][字段] 链式取数的代码无需改动。
+3. 若策略需同时兼容新旧 pandas，可用 isinstance(data, pd.DataFrame)
+   分支处理两种结构。
+

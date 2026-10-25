@@ -1,24 +1,61 @@
-# QMT 内置 Python 3.6 → 3.12：对新桥的影响与迁移步骤（2026-10-25，只做了静态/离线检查，未在 QMT 内实跑）
+# QMT 内置 Python 3.6 → 3.12：对新桥的影响与迁移步骤（2026-10-25）
 
-来源：迅投《QMT python 版本升级操作流程》PDF（14 页，本地副本 `data/py312_20261025/qmt_py312_upgrade.pdf`，文字 `.txt`）；QMT 客户端 2.1.33.0；`bin.x64/python312`（3.12.10）。
+来源：迅投《QMT python 版本升级操作流程》PDF（14 页），原件存 `docs/upgrade/vendor/迅投QMTPython版本升级3.12操作流程_20261025.pdf`，文字版 `vendor/qmt_py312_upgrade_20261025.txt`。QMT 客户端 2.1.33.0；`bin.x64/python312`（3.12.10）。
 
-## 官方文档说了什么
-- 3.12 是**可选库包**（`python312x64_2026-10-23.zip`，约 5 分钟下载），不是替换：`bin.x64` 里 3.6 的 `python36.dll/zip` 仍在，可在"系统设置→模型设置→Python库版本"选 `py36` 或 `py3.12`，**保存后必须完整重启 QMT 才生效**。
-- 接口变化**只有一节**：`ContextInfo.get_market_data`、`get_financial_data`、`get_top10_share_holder` 在多股票多日期时，返回值由 `pandas.Panel` 改为二级列索引（股票/字段）的 `DataFrame`。`.items/.major_axis/.minor_axis/.major_xs/.minor_xs`、`isinstance(x, pd.Panel)` 失效。**没有提到任何接口参数变化**。
+**当前状态（10-25 21:34 用户切换并重启后）**：已切到 3.12——QMT 进程 `XtItClient` 加载的是 `PythonFormula312.dll` 与 `bin.x64\python312\python312.dll`，没有 3.6 的 python dll。核心 0.3.71 已加载、8001/8002 `/health` 正常、版本匹配。启动日志有一条 `order identity journal read segment: PermissionError: Forbidden fileIO: ...\python\state\order_identity\...`（见下文"未决"）。读写路径都还没有在 3.12 下做功能测试。
 
-## 实际环境差异（比文档写的大）
-3.12 环境：Python 3.12.10、**pandas 3.0.2、numpy 2.4.4**（3.6 环境是 pandas 0.22、numpy 1.x）、xtquant 250807、pyarrow 有、pytest/redis/zmq/msgpack/dbutils 无。
+## 一、文档逐节内容
 
-## 我们的核心/网关的检查结果
-- 核心 `QMT_CORE`（13604 行）用 3.12.10 解析通过；没有 `imp/distutils/asyncio.coroutine/getargspec/collections.Mapping` 等 3.12 已移除用法。
-- redis/zmq/msgpack/dbutils 都只在函数内/分支内 import（管道模式不走），3.12 缺这些模块不影响。
-- 网关行情全走 `get_market_data_ex`（代码注释：大 QMT 上 `get_market_data()` 恒返回空表），网关没有财务/十大股东路由，所以**文档里 3 个变更接口不在我们的关键路径上**。
-- 唯一需要留意：核心 `to_jsonable` 里 Panel 分支（`major_axis/minor_axis/items`）在 pandas 3 下不再触发；多股票 `get_market_data` 若被调用会走 DataFrame 分支，列变二级索引，JSON 形状与旧 Panel 不同（我们不调用，无影响）。
-- pandas 3 / numpy 2 的行为变化（字符串默认 `str` dtype、copy-on-write、`np.float64` 的 `type(x) is float` 严格判断等）**没有实测**，需要在 QMT 内跑。
+| 节 | 内容 | 对我们 |
+|---|---|---|
+| 1 全新安装 | 选 py3.12 → 下载 python 库 → 保存 → 重启 → 新增策略并加到模型交易界面运行 | 我们是覆盖安装，按 2.1 |
+| 2.1 覆盖安装用 py3.12 | 同上；3.12 是**可选库包**（`python312x64_2026-10-23.zip`），3.6 文件仍在 | 已执行。原 `QMT_RO_PIPE_DEMO` 未重建也能运行 |
+| 2.2 回到 py36 | 选 py36 → 确定 → 重启 | 回退路径，10-25 已实测 py36 在 2.1.33.0 可用 |
+| 3 接口变更（唯一一节） | `ContextInfo.get_market_data`、`get_financial_data`、`get_top10_share_holder`：**多股票且多日期**时返回值由 `pandas.Panel` 改为列二级索引（股票/字段）的 `DataFrame` | 见第二节 |
+| 3.1 变动总览 | `p.items/major_axis/minor_axis/major_xs/minor_xs/to_frame/swapaxes`、`isinstance(x, pd.Panel)` 失效；`df['代码']`、`df['代码']['close']` 写法不变 | 我们没有任何代码对 QMT 返回值用这些写法 |
+| 3.2 各接口示例 | 三个接口的新旧返回形状；十大股东单元格内仍是 list | 不调用这三个接口 |
+| 3.3 取数对照 | 旧写法→新写法对照（`get_level_values(0)`、`xs(date).unstack()`、`xs('close', level=1, axis=1)` 等） | 无需改动 |
+| 3.4 常见报错 | `AttributeError: 'DataFrame' object has no attribute 'major_xs'/'items'`、`module 'pandas' has no attribute 'Panel'` | 以后遇到这几种报错，先查是否碰到这三个接口 |
+| 3.5 迁移建议 | 全局搜索 Panel 写法；只用 `data[股票][字段]` 的不用改 | 已搜索，见下 |
 
-## 迁移步骤（建议）
-1. 非交易时间（周末/盘后）：QMT 系统设置选 py3.12 → 保存 → 完整重启 QMT → 运行核心策略。**不要在这一步之前切换，也不要在开盘前一天晚上才做**。
-2. 看策略日志无 `ModuleNotFoundError`；`/health`：8001/8002 `connected`、`bridge_version_match`；
-3. 只读验证：`scripts/query_smoke.py`、`query_stress.py`、`query_integrity.py`（对照 3.6 下的基线）；账户/持仓/委托/成交查询；事件管道（ASSET/ORDER/TRADE）。
-4. 写路径：下一个交易日盘中用模拟策略做买、卖、撤、部分成交、T+1 拒绝；Policy 全套；QMT 重启带在途单。
-5. 全部通过后再作为默认；任何一步失败，切回 py36 并重启即可回退（今天已验证 py36 在 2.1.33.0 可用）。
+**文档没有写任何接口参数变化**，只有返回类型变化。
+
+## 二、变化落在哪里，对我们有没有影响
+
+这个变化是在 QMT 自带的 Python 包装层 `python/_PyContextInfo.py` 里实现的（3.6 与 3.12 共用同一个文件，10-14 版）：`_pd_data()` 按 pandas 版本选择——pandas < 0.25 用 `Panel`，否则用 `pandas.concat(..., axis=1)` 生成二级列索引 DataFrame，首次触发时打印 `[INFO]pandas.Panel已废弃，由MultiIndex DataFrame代替`。用到 `_pd_data` 的只有 `get_market_data`（多股票+有时间范围/count 分支）、`get_financial_data`、`get_top10_share_holder`。
+
+我们实际调用 QMT 的路径：
+
+| 网关功能 | 核心实际调用的 ContextInfo 接口 | 是否经过 pandas | 影响 |
+|---|---|---|---|
+| K 线/历史行情（`get_market_data_ex`，8002 主要功能） | `get_market_data_ex_ori` → C++ `context.get_market_data2` 原始 dict，核心自己转 JSON（`_raw_market_data_payload` 不用 pandas） | 否 | 无 |
+| 同上，`_ex_ori` 不存在时的兜底 | `get_market_data_ex`，再不行才 `get_market_data` | 是 | 不会走到：本机 `_ex_ori` 存在 |
+| 月/季/半年/年线救援（上游 #237，仅当主路径为空） | `get_market_data`，**每次只问一只股票** | 单股票分支返回普通 DataFrame | 文档说的变化只在多股票时发生，无影响 |
+| 全推行情/快照 | `get_full_tick` → C++ | 否 | 无 |
+| 除权因子 `get_divid_factors` | C++ 直通 | 否 | 无 |
+| 交易日历 `get_trading_dates` | C++ 直通 | 否 | 无 |
+| 合约信息 `get_instrument` | `get_instrumentdetail` | 否（字段字典） | 无 |
+| 板块 `get_stock_list_in_sector/get_sector_list` | 直通 | 否 | 无 |
+| 财务、十大股东 | 核心未开放（`build_qmt_core.py` 的 READ_METHODS 不含），网关无此接口 | — | 无 |
+| 账户/持仓/委托/成交、下单撤单（8001） | `get_trade_detail_data`、`passorder`、`cancel` 等 | 否 | 文档未涉及；另有 PermissionError 待查 |
+
+核心里旧的 Panel 处理代码（`redis_rpc.py` 的 Panel→JSON 信封、`_single_code_frame` 的 Panel 分支）在 pandas 3 下不会再被触发，也不会出错。
+
+网关进程本身（8001/8002 的 FastAPI）跑在网关自己的 Python 环境里，不受 QMT 切 3.12 影响。
+
+**结论**：文档里的接口变化对 8002 的查询功能**没有影响**。8002 剩下的风险不来自文档，而是来自"整个 QMT 内 Python 换成 3.12.10 + pandas 3.0.2 + numpy 2.4.4"，需要用 `query_smoke.py`/`query_stress.py` 实测一次再下定论。
+
+## 三、文档没写、但实际不同的地方
+
+- 3.12 环境：Python 3.12.10、pandas 3.0.2、numpy 2.4.4（3.6 环境是 pandas 0.22、numpy 1.x）、xtquant 250807（网关侧是 250516）、无 redis/zmq/msgpack/dbutils/pytest。
+- 核心用 3.12.10 解析通过；没有 3.12 已移除的标准库用法；redis/zmq 等只在管道模式不走的分支里 import。
+- **3.12 下 QMT 限制策略读写文件**：启动时读 `python\state\order_identity\<账户哈希>\*.jsonl` 被拒（`Forbidden fileIO`）。这是无 Redis 部署的"订单身份 journal"，用于 QMT 重启后恢复"哪笔委托属于哪个策略"。只影响 8001 的重启恢复，是否连写入也被拒未验证。
+
+## 四、未决
+1. `Forbidden fileIO`：查清 3.12 允许的文件路径，决定改 journal 位置或读写方式（需重建核心）。在此之前 3.12 下不做依赖重启恢复的下单测试。
+2. 8002：`query_smoke.py`、`query_stress.py`、`query_integrity.py` 在 3.12 下实测。
+3. 8001：账户/持仓/委托/成交只读核对；交易日盘中模拟买、卖、撤、部分成交、T+1 拒绝、Policy 全套、QMT 重启带在途单。
+4. 回退：系统设置选 py36 → 重启 QMT。
+
+## 五、上游 0.3.73 备份（10-25 决定暂不升级）
+上游已停止更新（最后提交 10-24 "公开传输方案与自动登录功能已被券商禁止、项目不再更新"）。完整历史已存入本地 `D:\src\xtquant_big_convert`：分支 `upstream-final-0.3.73`（= 上游 main `06e7f35`），标签 `v0.3.54`…`v0.3.73`（`v0.3.71` = `07642cd` 为当前部署，`v0.3.73` = `a4a9c2a`）；另有 bundle `data/upstream_mirror_20261025/xtquant_big_convert_full_20261025.bundle`。0.3.72 的改动只在客户端（网关侧）管道连接管理，QMT 内服务端代码不变；我们的线程池线程不退出，触发不到它修的泄漏。以后若因其他原因重建核心，可顺带升到 0.3.73。
