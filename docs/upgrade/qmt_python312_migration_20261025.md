@@ -58,8 +58,17 @@
 - QMT 进程线程数测前 274 → 测后 276（无连接堆积）；`/health` 正常。
 - 结论：8002 在 3.12 + QMT 2.1.33.0 下查询功能正常，与 3.6 基线一致。未覆盖：交易时段的实时行情推送。
 
+## 3.12 下 8001 只读核对（10-25 周日）
+- `/api/v1/assets|positions|orders|trades` 全 200（<0.1s）；资产 cash/market_value/total_asset 正常；委托/成交 0 条（周日柜台只报当日，正常）。
+- 持仓 12 只与共享账本 `instruments` 逐只一致（含 002236 3700、600660 200 UNASSIGNED）；`control.blocked=0`；数量字段为 `int`，满足账本 `type(qty) is int` 严格校验。
+
+## `Forbidden fileIO` 的实际影响（读 0.3.71 源码）
+- 被拒的是核心的"订单身份小账"（`order_identity_journal.py`：委托备注 → 策略名，7 天过期），只用于 QMT 重启后给委托/成交回报填 `strategy_name`。
+- 写入接口 `append` 约定"失败返回 False、绝不抛异常"，`PermissionError` 属 `OSError` 被捕获并限频告警——**不会挡住下单**。
+- 网关只把 `strategy_name` 原样透传，**归属判断全靠网关自己的共享账本**（`shared_account.sqlite3` 的 intents/children 按备注和委托号），Policy 也不用它。所以这条报错对我们的归属和账务预计没有影响；周一首笔模拟单看是否出现写入告警、重启带在途单测试时确认归属正常即可。不必改核心。
+
 ## 四、未决
-1. `Forbidden fileIO`：查清 3.12 允许的文件路径，决定改 journal 位置或读写方式（需重建核心）。在此之前 3.12 下不做依赖重启恢复的下单测试。
+1. `Forbidden fileIO`：分析见上，预计无影响、不改核心；交易日用"重启带在途单"测试确认。
 2. 8002：已实测通过（见上）；交易时段再看一次实时行情推送。
 3. 8001：账户/持仓/委托/成交只读核对；交易日盘中模拟买、卖、撤、部分成交、T+1 拒绝、Policy 全套、QMT 重启带在途单。
 4. 回退：系统设置选 py36 → 重启 QMT。
