@@ -19,7 +19,7 @@ B = "http://127.0.0.1:8001"
 DAY = datetime.datetime.now().strftime("%Y%m%d")
 STATE = ROOT / "data" / "step2_20261020" / f"restart-inflight-{DAY}.json"
 WHO = {"sim_grid": ("601288.SH", "POLICY:BUY:{code}|tid={rid}", "5"),
-       "sim_rot": ("510050.SH", "ETFS:" + DAY + ":BUY:{code}|tid={rid}", "20")}
+       "sim_rot": ("510310.SH", "ETFS:" + DAY + ":BUY:{code}|tid={rid}", "20")}
 TOK = {k: settings.SHARED_ACCOUNT_TOKENS[k] for k in WHO}
 
 
