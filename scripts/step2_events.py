@@ -21,7 +21,7 @@ from qmt_bridge.app.core.config import settings
 B, WS = "http://127.0.0.1:8001", "ws://127.0.0.1:8001"
 DAY = datetime.datetime.now().strftime("%Y%m%d")
 OWN = {"sim_grid": ("601288.SH", "POLICY:BUY:{code}|tid={rid}", "5", True),
-       "sim_rot": ("510050.SH", "ETFS:" + DAY + ":BUY:{code}|tid={rid}", "20", False)}
+       "sim_rot": ("159915.SZ", "ETFS:" + DAY + ":BUY:{code}|tid={rid}", "20", False)}
 WATCH = list(OWN) + ["etf_probe"]
 TOK = {k: settings.SHARED_ACCOUNT_TOKENS[k] for k in WATCH}
 GOT = {w: [] for w in WATCH}

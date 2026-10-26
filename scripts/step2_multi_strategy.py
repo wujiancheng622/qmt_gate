@@ -22,7 +22,7 @@ from qmt_bridge.app.core.config import settings
 
 B = "http://127.0.0.1:8001"
 S = {"sim_grid": ("601288.SH", "POLICY:BUY:{code}|tid={rid}", "5", True),
-     "sim_rot": ("510050.SH", "ETFS:{day}:BUY:{code}|tid={rid}", "20", False)}   # (code, remark, fee, market-style)
+     "sim_rot": ("510310.SH", "ETFS:{day}:BUY:{code}|tid={rid}", "20", False)}   # (code, remark, fee, market-style)
 OTHERS = ("policy", "etf_probe")
 TOK = {k: settings.SHARED_ACCOUNT_TOKENS[k] for k in list(S) + list(OTHERS)}
 lock = threading.Lock()
