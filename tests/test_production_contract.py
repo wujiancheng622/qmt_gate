@@ -43,7 +43,7 @@ def make_service(*, connected: bool = True) -> QMTService:
     ("price", "expected_type"),
     [
         (1.234, xtconstant.FIX_PRICE),
-        (0.0, xtconstant.MARKET_PEER_PRICE_FIRST),
+        (0.0, 14),
     ],
 )
 def test_submit_order_uses_documented_price_type(price: float, expected_type: int):
@@ -60,6 +60,14 @@ def test_submit_order_uses_documented_price_type(price: float, expected_type: in
     assert service.submit_order(request) == 12345
     assert service.trader.calls[0][4] == expected_type
     assert service.trader.calls[0][7] == "signal-1"
+
+
+def test_market_order_on_shenzhen_keeps_peer_price_first():
+    service = make_service()
+    request = OrderRequest(stock_code="000037.SZ", volume=100, price=0.0, strategy_id="strategy",
+                           order_remark="signal-2", direction=Direction.BUY)
+    service.submit_order(request)
+    assert service.trader.calls[0][4] == xtconstant.MARKET_PEER_PRICE_FIRST
 
 
 @pytest.mark.parametrize(

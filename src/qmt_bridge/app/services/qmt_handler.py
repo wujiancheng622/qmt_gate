@@ -54,6 +54,9 @@ logger = logging.getLogger(__name__)
 # MARKET_PEER_PRICE_FIRST 写法不必改。
 xtconstant = _bridge
 
+# QMT passorder 的传统价格类型 14=对手价（沪市市价买卖用，见 submit_order）。
+SH_PEER_PRICE = 14
+
 _CN_TZ = ZoneInfo("Asia/Shanghai")
 EXPECTED_BRIDGE_VERSION = "0.3.53"
 EXPECTED_BRIDGE_SOURCE_COMMIT = "1a4647181b69c185b4b1a5430d37640d205e29d1"
@@ -1252,13 +1255,16 @@ class QMTService(XtQuantTraderCallback):
             raise RuntimeError("QMT not connected")
         self._assert_bridge_version_match()
 
-        # 指定价格走限价；price=0 表示使用交易所对手方最优价。
-        # 不使用裸数字，避免把 LATEST_PRICE(5) 误当成对手方最优价。
-        price_type = (
-            xtconstant.FIX_PRICE
-            if float(order.price) > 0
-            else xtconstant.MARKET_PEER_PRICE_FIRST
-        )
+        # 指定价格走限价；price=0 表示对手方最优价。深市用 xtquant 的 MARKET_PEER_PRICE_FIRST(44)；
+        # 沪市用 QMT 传统的"对手价"14：QMT 2.1.33 起沪市拒绝 42~45（消息日志"对手方最优价格委托
+        # 无效, 无法下单"，委托不会产生），独立 passorder 测试（2026-10-26）证实 14 按卖一/买一价成交。
+        # 不使用裸数字 5，避免把 LATEST_PRICE(5) 误当成对手方最优价。
+        if float(order.price) > 0:
+            price_type = xtconstant.FIX_PRICE
+        elif order.stock_code.upper().endswith(".SH"):
+            price_type = SH_PEER_PRICE
+        else:
+            price_type = xtconstant.MARKET_PEER_PRICE_FIRST
         _warn_if_will_be_split(order.stock_code, int(order.volume))
 
         order_id = self.trader.order_stock(
