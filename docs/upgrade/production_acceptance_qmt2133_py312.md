@@ -87,3 +87,10 @@
 5. 卖出测试残留：600000、601939、510880、688981、000001、300205 等。
 6. 观察 Policy 自然触发的沪市买卖（R11）。
 
+
+### 实盘客户端只读接入（2026-10-26 盘后，第一步）
+- 实盘客户端：QMT 2.1.33、Python 3.12。策略 `QMT_RO_REAL` 运行模式选"实盘"。核心用同一份基线、实盘账号构建，**不带控制密钥**：`allow_order_methods=False`、`rpc_allow_order_methods=False`、`_QMT_CORE_KEY=None`。离线测试 `tests/test_qmt_core_keyless_readonly.py` 证明这种核心会拒绝未签名和伪造签名的下单与撤单，且原生下单函数一次都不会被调用。
+- 网关 8003：`QMT_BACKEND=core_readonly`、`SHARED_ACCOUNT_MODE=off`（不碰模拟账本）、写开关关闭、管道名 `qmt_gate_real_ro`；启动脚本 `data/real_ro/run_real_ro.ps1`（只在本地）。`/health` 显示 `connected=True`、`bridge_version_match=True`、`write_ready=False`（"financial methods disabled"）。
+- 账户读取全部通过：资产、持仓 3 只（数量为 int）、当日委托 2 笔、成交 3 笔，每次都在 0.15 秒以内。行情快照、合约、日历、分钟线、区间日线、批量查询、分红、板块也通过（smoke 19/26）。
+- smoke 未通过的 7 项都在预期内：5 项"按根数取日线"只返回当天 1 根，因为实盘客户端本地没有下载过日线历史，而只读网关不能触发补数（研究和回测仍走 8002）；2 项数据下载返回 501，是只读网关按设计不提供下载。
+- 待做：和 QMT 界面逐笔核对持仓、委托、成交的数值；交易时段复核实时快照随盘更新。
