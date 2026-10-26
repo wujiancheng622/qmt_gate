@@ -85,3 +85,5 @@
 - **QMT 重启带在途单（11:13 重启）通过**：重启前 sim_grid(3122)/sim_rot(3123) 各一笔远价买单在柜台挂着；重启后两笔备注和归属正确、账本 refresh 为 ACTIVE（BROKER_ORDER_STILL_WORKING）、撤单成功变 DONE，预留 0、无 UNKNOWN、账本无锁。
 - `Forbidden fileIO` 实际影响：3.12 下 QMT 禁止核心读写 `python\state\order_identity`，10-25 起没有新增 journal 文件（最新 10-23），FormulaOutput 日志有 14 次拒绝记录；但今天约 30 笔委托、重启恢复、归属均正常——网关归属靠共享账本，不依赖该 journal。结论：无功能影响，仅回报里 `strategy_name` 在 QMT 重启后可能为空（网关不使用）。
 - 重启后 QMT 右侧弹出"超出最大起始时间:20251026 … 数据类型:3001 请检查权限"：3001=1 分钟 K 线，账户行情权限只允许回溯约 1 年，QMT 界面或某个查询请求了更早的 1 分钟数据；属行情权限提示，与交易无关。
+- **柜台撤单偶发变慢 → 网关停写（待决策）**：今天 24 次撤单中位数 0.09 秒，但 10:55:56 / 11:21:50 / 11:32:49 三次分别 3.1 / 6.1 / 9.9 秒才被柜台确认（QMT 日志 `[cancel][REQ]`→`[RESP]`），核心默认撤单确认窗口 `order_settle_timeout_seconds=3.0`（上游 redis_rpc.py 默认值，嵌在核心里），超时即抛"cancel was not confirmed … still status 50"，网关 provider 按设计 `_armed=False`（任何金融调用异常都停写），之后下单/撤单 409/503，需重启 8001 重新 arm。三次都在压力测试/清理撤单时出现。可选方案：重建核心把窗口放宽到约 15 秒（需用户粘贴并重启 QMT）；或维持 fail-closed、出事重启 8001。**未改动。**
+- 11:30 午休后下单被 `broker order outside verified weekday trading session` 拒绝（会话保护正常）；部分成交测试与压力测试重跑延到 13:00。
