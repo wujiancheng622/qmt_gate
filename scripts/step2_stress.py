@@ -162,6 +162,8 @@ class Worker(threading.Thread):
             count(f"read{path or '_account'}_{s}")
             if s != 200:
                 sample(f"read{path or '_account'}_{s}", v)
+                if s == 409 and "requires execution reconciliation before valuation" in str(v):
+                    continue    # designed valuation guard while a fill is still being reconciled
                 fail(self.who, f"read {path or 'account'} failed", status=s, response=str(v)[:150])
                 continue
             foreign = foreign_intents(self.who, json.dumps(v))
