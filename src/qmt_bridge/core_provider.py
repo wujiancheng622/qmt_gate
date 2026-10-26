@@ -19,6 +19,9 @@ from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_ca
 
 SOURCE_COMMIT = "07642cd67612c81f5e4501085a66bb362066a6ea"
 SDK_VERSION = "0.3.71"
+# submit/cancel wait for the counter inside the core (order_settle_timeout_seconds=15 in the built core);
+# the gateway must listen longer than that, queries keep the 4s default.
+FINANCIAL_RPC_TIMEOUT_SECONDS = 20
 EXEC_TOPICS = ("exec:order", "exec:trade", "exec:order_error", "exec:cancel_error")
 
 
@@ -222,7 +225,8 @@ class CoreProvider:
         self._sdk, self._transport, self._channel = sdk, transport, event_channel
         self._day_clock = day_clock or _day
         self._lock = threading.RLock()
-        self._control = PipeControl(single_call_sender(transport), secret, account_id)
+        self._control = PipeControl(single_call_sender(transport), secret, account_id,
+                                    financial_timeout_seconds=FINANCIAL_RPC_TIMEOUT_SECONDS)
         self._has_key = secret is not None
         self._closed = self._started = self._armed = False
         self._cleanup_complete = False

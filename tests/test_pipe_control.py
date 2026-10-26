@@ -229,3 +229,23 @@ def test_secret_is_not_in_representation_and_nonces_differ():
     c.call('control_probe')
     assert s.calls[0]['params'][AUTH_PARAM]['nonce'] != s.calls[1]['params'][AUTH_PARAM]['nonce']
     assert KEY.decode('ascii') not in repr(c)
+
+
+def test_financial_calls_use_the_longer_reply_deadline_reads_keep_the_short_one():
+    seen = []
+    base = Server()
+    def sender(request, timeout):
+        seen.append((request['method'], timeout))
+        return base(request, timeout)
+    c = PipeControl(sender, KEY, ACCOUNT, clock=lambda: 1000, timeout_seconds=4, financial_timeout_seconds=20)
+    c.bind_deployment(base.metadata())
+    c.call('get_positions')
+    c.call('submit_order', {'stock_code': '002236.SZ', 'order_type': 23, 'order_volume': 100, 'price_type': 11,
+                            'price': 22.08, 'strategy_name': 's', 'order_remark': 'r'}, request_id='req-1')
+    assert dict(seen)['get_positions'] == 4 and dict(seen)['submit_order'] == 20
+
+
+@pytest.mark.parametrize('bad', [3, 121, '20', True])
+def test_financial_timeout_must_not_be_shorter_than_the_read_timeout_and_is_bounded(bad):
+    with pytest.raises(PipeControlError):
+        PipeControl(Server(), KEY, ACCOUNT, timeout_seconds=4, financial_timeout_seconds=bad)

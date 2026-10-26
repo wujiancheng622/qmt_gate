@@ -416,6 +416,11 @@ class SharedOrderCoordinator:
                 raise AccountBlocked("malformed broker order row")
             if row.get("order_remark") != intent["order_remark"]:
                 continue
+            if str(row.get("order_id") or "") == intent["order_remark"]:
+                # The core answers with the remark as a stand-in id while the counter has not acknowledged yet
+                # (seen 2026-10-26 when acks took seconds). It is not a broker order: binding it makes the real
+                # order a second child later ("broker child total exceeds intended volume").
+                continue
             if self._broker_day(row, "order_time") != intent["trade_day"]:
                 raise AccountBlocked("order remark reused on another trading date")
             if row.get("stock_code") != intent["security"] or self._broker_side(row) != intent["side"]:

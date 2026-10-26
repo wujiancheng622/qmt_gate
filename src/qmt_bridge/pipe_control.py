@@ -86,13 +86,20 @@ class PipeControl:
     No network, metadata refresh or retry happens implicitly on exceptions.
     """
 
-    def __init__(self, sender, secret, account_id, ttl=30, clock=None, timeout_seconds=4):
+    def __init__(self, sender, secret, account_id, ttl=30, clock=None, timeout_seconds=4, financial_timeout_seconds=None):
         if not callable(sender):
             raise PipeControlError('one-shot sender required')
         if type(ttl) is not int or not 1 <= ttl <= 120:
             raise PipeControlError('invalid authorization lifetime')
         if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 120:
             raise PipeControlError('invalid pipe timeout')
+        # submit/cancel replies wait for the broker counter's acknowledgement inside the core
+        # (order_settle_timeout_seconds), so their reply deadline must exceed that window.
+        if financial_timeout_seconds is None:
+            financial_timeout_seconds = timeout_seconds
+        if type(financial_timeout_seconds) not in (int, float) or not timeout_seconds <= financial_timeout_seconds <= 120:
+            raise PipeControlError('invalid financial pipe timeout')
+        self.financial_timeout_seconds = financial_timeout_seconds
         self.account_id = _identity(account_id, maximum=64)
         # A keyless observer remains useful and must never acquire writes.
         if secret is not None:
@@ -196,7 +203,7 @@ class PipeControl:
             request_id = binascii.hexlify(os.urandom(16)).decode('ascii')
         response = self.send_request(dict(schema_version=1, request_id=request_id,
                     account_id=self.account_id, method=method, params={} if params is None else params),
-                    self.timeout_seconds)
+                    self.financial_timeout_seconds if method in ('submit_order', 'cancel_order') else self.timeout_seconds)
         if not response['ok']:
             raise PipeControlError('pipe request rejected; do not infer a safe resend')
         return response.get('data')

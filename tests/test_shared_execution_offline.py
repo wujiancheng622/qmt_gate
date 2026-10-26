@@ -328,6 +328,21 @@ def test_native_qmt_subcent_commissions_are_aggregated_before_rounding(make_coor
     assert ledger.view("etf_probe")["accounting_cash"] == "499596.58"
 
 
+def test_refresh_ignores_a_standin_row_whose_id_is_the_remark_until_the_real_order_appears(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    intent = sender.submit("etf_probe", buy())["intent_id"]
+    row = _broker_order(broker, status=50)
+    real_id = row["order_id"]
+    row["order_id"] = row["order_remark"]
+    pending = sender.refresh("etf_probe", intent)
+    assert pending["reason"] == "NO_AUTHORITATIVE_ORDER" and not pending["children"]
+    row["order_id"] = real_id
+    row["order_status"], row["traded_volume"] = 56, 100
+    _broker_trade(broker, quantity=100, fee=5)
+    final = sender.refresh("etf_probe", intent)
+    assert [c["broker_order_id"] for c in final["children"]] == [real_id]
+
+
 def test_refresh_partial_working_does_not_release_reserve(make_coordinator):
     ledger, broker, sender = make_coordinator()
     intent = sender.submit("etf_probe", buy())["intent_id"]

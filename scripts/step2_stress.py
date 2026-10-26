@@ -20,7 +20,7 @@ from qmt_bridge.app.core.config import settings
 
 B = "http://127.0.0.1:8001"
 SEC = {"sim_grid": ["601288.SH", "002215.SZ", "002614.SZ", "300205.SZ", "300101.SZ", "000048.SZ", "300226.SZ"],
-       "sim_rot": ["510310.SH", "159915.SZ", "512880.SH", "588000.SH", "159919.SZ"]}
+       "sim_rot": ["510310.SH", "159915.SZ", "159919.SZ"]}
 REMARK = {"sim_grid": "POLICY:BUY:{code}|tid={rid}", "sim_rot": "ETFS:{day}:BUY:{code}|tid={rid}"}
 FEE = {"sim_grid": "5", "sim_rot": "20"}
 OTHERS = ("policy", "etf_probe")
