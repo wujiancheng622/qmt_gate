@@ -36,18 +36,12 @@ class StrategyOrder:
 
 # One order is admitted at a time: concurrent submits invalidate each other's optimistic broker-cash observation
 # (10 at once: ~40% refused with "retry query"). A caller waits at most SUBMIT_GATE_WAIT_SECONDS from the moment its
-# request arrived; after that it gets GatewayBusy (nothing recorded, nothing sent) and retries the SAME request_id.
-# Unbounded queueing instead pinned every API thread and turned later submits into 504s that still sent afterwards.
+# request arrived; after that it gets the ordinary durable NOT_SUBMITTED refusal (nothing sent), which every client
+# already handles, and may retry under a new request_id. Unbounded queueing instead pinned every API thread and
+# turned later submits into 504s that still sent afterwards.
 _SUBMIT_GATE = threading.Lock()
 SUBMIT_GATE_WAIT_SECONDS = 5.0
-
-
-class GatewayBusy(Exception):
-    """Another order holds the submit gate past this request's waiting budget. Provably not sent, not recorded."""
-
-    def __init__(self, request_id: str):
-        super().__init__("gateway busy with other orders; retry the same request_id shortly")
-        self.request_id = request_id
+GATE_BUSY = "gateway busy with other orders; not sent, retry with a new request_id"
 
 
 class SharedOrderCoordinator:
@@ -251,18 +245,9 @@ class SharedOrderCoordinator:
         return None if original is None else self._replay_response(original)
 
     def submit(self, strategy: str, request: StrategyOrder, *, arrived_at: float | None = None) -> dict:
-        """`arrived_at` is the request's time.monotonic() on arrival; queueing before this call counts as waiting."""
-        waited = 0.0 if arrived_at is None else max(0.0, time.monotonic() - arrived_at)
-        budget = SUBMIT_GATE_WAIT_SECONDS - waited
-        if budget <= 0 or not _SUBMIT_GATE.acquire(timeout=budget):
-            raise GatewayBusy(request.request_id)
-        try:
-            return self._submit_serialized(strategy, request)
-        finally:
-            _SUBMIT_GATE.release()
+        """Separate a provable local refusal from an uncertain broker call.
 
-    def _submit_serialized(self, strategy: str, request: StrategyOrder) -> dict:
-        """Separate a provable local refusal from an uncertain broker call."""
+        `arrived_at` is the request's time.monotonic() on arrival; queueing before this call counts as waiting."""
         if (not strategy or not request.request_id or not request.stock_code
                 or type(request.volume) is not int or request.volume <= 0
                 or request.direction not in (23, 24)):
@@ -270,7 +255,13 @@ class SharedOrderCoordinator:
         key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
         remark = request.order_remark or f"SA:{key}"
         submission = self._request_identity(request, remark)
+        waited = 0.0 if arrived_at is None else max(0.0, time.monotonic() - arrived_at)
+        budget = SUBMIT_GATE_WAIT_SECONDS - waited
+        acquired = False
         try:
+            acquired = budget > 0 and _SUBMIT_GATE.acquire(timeout=budget)
+            if not acquired:
+                raise AccountBlocked(GATE_BUSY)
             return self._submit_once(strategy, request)
         except Exception as exc:
             # A failed pre-send READ (including TimeoutError) is not itself
@@ -290,6 +281,9 @@ class SharedOrderCoordinator:
             # A concurrent dispatcher already crossed its durable send barrier.
             # Returning its identity is safe; claiming NOT_SUBMITTED is not.
             return self._replay_response(rejected)
+        finally:
+            if acquired:
+                _SUBMIT_GATE.release()
 
     def _submit_once(self, strategy: str, request: StrategyOrder) -> dict:
         """Persist intent/reservation before invoking the broker exactly once.

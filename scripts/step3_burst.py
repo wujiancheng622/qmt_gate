@@ -22,10 +22,12 @@ def send(code):
     rid = "burst-" + uuid.uuid4().hex[:8]
     body = {"request_id": rid, "stock_code": code, "volume": 100, "direction": 23, "limit_price": low, "send_price": low, "fee_ceiling": "20", "order_remark": f"ETFS:{DAY}:BUY:{code}|tid={rid}"}
     t0 = time.time(); busy = 0
-    while True:   # 429 = gateway busy, provably not sent: retry the SAME request_id
+    while True:   # 409 NOT_SUBMITTED "gateway busy": provably not sent, so retry under a NEW request_id
         s, r = http("POST", f"/api/v1/strategy-accounts/{WHO}/orders", body)
-        if s != 429 or busy >= 60: break
+        reason = r.get("detail", {}).get("reason", "") if isinstance(r, dict) and isinstance(r.get("detail"), dict) else ""
+        if not (s == 409 and "gateway busy" in reason) or busy >= 60: break
         busy += 1; time.sleep(0.5)
+        rid = f"{rid.split('~')[0]}~{busy}"; body = dict(body, request_id=rid, order_remark=f"ETFS:{DAY}:BUY:{code}|tid={rid}")
     BUSY.append(busy)
     return code, s, (r.get("intent_id") if isinstance(r, dict) else None), round(time.time() - t0, 2), (r.get("detail",{}).get("reason") if isinstance(r,dict) and isinstance(r.get("detail"),dict) else str(r)[:200]) if s != 202 else ""
 def settle(intent, want="ACTIVE", secs=90):

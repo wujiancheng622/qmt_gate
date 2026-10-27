@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from qmt_bridge.app.services.shared_account import (
-    AccountBlocked, OpeningHolding, SharedAccountLedger,
+    AccountBlocked, AdmissionRejected, OpeningHolding, SharedAccountLedger,
 )
 from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator, StrategyOrder
 
@@ -782,7 +782,7 @@ def test_ten_simultaneous_buys_on_different_securities_all_get_through(make_coor
     assert len(broker.calls) == 10
 
 
-def test_a_submit_that_cannot_get_the_gate_in_time_is_busy_unrecorded_and_unsent(make_coordinator, monkeypatch):
+def test_a_submit_that_cannot_get_the_gate_in_time_is_refused_as_not_submitted_and_unsent(make_coordinator, monkeypatch):
     import threading
     from qmt_bridge.app.services import shared_execution as se
     ledger, broker, sender = make_coordinator()
@@ -798,15 +798,18 @@ def test_a_submit_that_cannot_get_the_gate_in_time_is_busy_unrecorded_and_unsent
     t.start()
     held.wait(5)
     try:
-        with pytest.raises(se.GatewayBusy):
+        with pytest.raises(AdmissionRejected) as busy:
             sender.submit("etf_probe", buy("busy"))
+        assert "gateway busy" in str(busy.value)
         # Waiting that already happened before submit() (queued in the API pool) counts against the budget.
-        with pytest.raises(se.GatewayBusy):
+        with pytest.raises(AdmissionRejected):
             sender.submit("etf_probe", buy("late"), arrived_at=time.monotonic() - 1)
     finally:
         release.set()
         t.join()
     assert broker.calls == []
-    # Nothing was recorded, so the SAME request_id goes through once the gate is free.
-    assert sender.submit("etf_probe", buy("busy"))["status"] == "UNKNOWN"
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+    # The refusal is durable: the same request_id keeps answering NOT_SUBMITTED; a new one goes through.
+    assert sender.submit("etf_probe", buy("busy"))["status"] == "REJECTED"
+    assert sender.submit("etf_probe", buy("busy-2"))["status"] == "UNKNOWN"
     assert len(broker.calls) == 1

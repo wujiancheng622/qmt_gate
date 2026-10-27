@@ -41,7 +41,7 @@ from ..core.config import settings
 from ...bar_queries import BarQueryError
 from ..schemas.models import OrderRequest, OrderResponse
 from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
-from ..services.shared_execution import GatewayBusy, SharedOrderCoordinator, StrategyOrder
+from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
 from ..services.qmt_handler import (
     CANCELLED_ORDER_STATUS,
     CANCELLING_ORDER_STATUS,
@@ -124,11 +124,6 @@ async def _call_api(fn, *args, _executor=None, **kwargs):
         if qmt_service.connected:
             qmt_service.on_disconnected()
         raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
-    except GatewayBusy as e:
-        raise HTTPException(status_code=429, detail={
-            "submission_outcome": "NOT_SUBMITTED", "request_id": e.request_id,
-            "retry_same_request_id": True, "reason": str(e),
-        }) from e
     except AdmissionRejected as e:
         raise HTTPException(status_code=409, detail={
             "submission_outcome": "NOT_SUBMITTED", "request_id": e.request_id,
