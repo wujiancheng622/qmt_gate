@@ -36,7 +36,17 @@ def settle(intent, want="ACTIVE", secs=90):
     return "TIMEOUT", secs
 def cancel(intent):
     t0 = time.time(); s, c = http("POST", f"/api/v1/strategy-accounts/{WHO}/orders/{intent}/cancel"); return s, round(time.time() - t0, 2)
+import threading
+READS, STOP = [], threading.Event()
+def poller():   # what a strategy does meanwhile: read its account and a quote
+    while not STOP.is_set():
+        t = time.time(); http("GET", f"/api/v1/strategy-accounts/{WHO}"); urllib.request.urlopen(B + "/api/v1/tick?stock_code=510300.SH", timeout=60).read()
+        READS.append(round(time.time() - t, 2)); time.sleep(0.5)
+pollers = [threading.Thread(target=poller, daemon=True) for _ in range(2)]
+for t in pollers: t.start()
 with cf.ThreadPoolExecutor(int(sys.argv[1]) if len(sys.argv) > 1 else 10) as ex: sent = list(ex.map(send, CODES))
+STOP.set()
+print("reads during the send phase:", len(READS), "max s", max(READS) if READS else None, "median s", sorted(READS)[len(READS)//2] if READS else None)
 for x in sent: print("send", x)
 ok = [x for x in sent if x[1] == 202]
 with cf.ThreadPoolExecutor(10) as ex: active = list(ex.map(lambda x: settle(x[2], "ACTIVE"), ok))
