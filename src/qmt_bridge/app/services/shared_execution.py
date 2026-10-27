@@ -69,6 +69,10 @@ class SharedOrderCoordinator:
                       or (civil_time(13, 0) <= clock < civil_time(15, 0)))
         if current.weekday() >= 5 or not in_session:
             raise AccountBlocked("broker order outside verified weekday trading session")
+        if clock >= civil_time(14, 57):
+            # Closing call auction: the counter refuses every cancel until 15:00, so an order sent now cannot be
+            # withdrawn and may stay working overnight. No strategy needs it (user's decision, 2026-10-27).
+            raise AccountBlocked("new orders are refused from 14:57 (closing auction: cancels impossible)")
         day = current.strftime("%Y%m%d")
         if getattr(self, "_verified_session_day", None) != day:
             try:

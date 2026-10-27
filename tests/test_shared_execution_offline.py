@@ -813,3 +813,16 @@ def test_a_submit_that_cannot_get_the_gate_in_time_is_refused_as_not_submitted_a
     assert sender.submit("etf_probe", buy("busy"))["status"] == "REJECTED"
     assert sender.submit("etf_probe", buy("busy-2"))["status"] == "UNKNOWN"
     assert len(broker.calls) == 1
+
+
+@pytest.mark.parametrize("hhmm,refused", [("14:56:59", False), ("14:57:00", True), ("14:59:30", True)])
+def test_new_orders_are_refused_in_the_closing_auction(hhmm, refused):
+    h, m, sec = (int(x) for x in hhmm.split(":"))
+    when = datetime(2026, 10, 27, h, m, sec, tzinfo=ZoneInfo("Asia/Shanghai"))   # a Tuesday
+    sender = SharedOrderCoordinator(None, broker=SimpleNamespace(get_trading_calendar=lambda *a: ["20261027"]),
+                                    market_clock=lambda: when)
+    if refused:
+        with pytest.raises(AccountBlocked, match="14:57"):
+            sender._require_session()
+    else:
+        assert sender._require_session() == when
