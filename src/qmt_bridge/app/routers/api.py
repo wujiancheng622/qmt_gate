@@ -14,10 +14,13 @@
 
 import asyncio
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import hmac
 import logging
 import math
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -38,7 +41,7 @@ from ..core.config import settings
 from ...bar_queries import BarQueryError
 from ..schemas.models import OrderRequest, OrderResponse
 from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
-from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
+from ..services.shared_execution import GatewayBusy, SharedOrderCoordinator, StrategyOrder
 from ..services.qmt_handler import (
     CANCELLED_ORDER_STATUS,
     CANCELLING_ORDER_STATUS,
@@ -73,7 +76,12 @@ async def _limit_concurrency():
         _request_semaphore.release()
 
 
-async def _call_qmt(fn, *args, **kwargs):
+# Order submits run on their own small pool: a burst of submits waiting for the submit gate must not occupy the
+# shared default pool that every read, refresh and health call uses (40 queued submits held a read for 12.8 s).
+_SUBMIT_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="order-submit")
+
+
+async def _call_qmt(fn, *args, _executor=None, **kwargs):
     """统一包装单次 QMT 调用。
 
     关键点：
@@ -86,14 +94,15 @@ async def _call_qmt(fn, *args, **kwargs):
     async with _limit_concurrency():
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(fn, *args, **kwargs),
+                (asyncio.to_thread(fn, *args, **kwargs) if _executor is None else
+                 asyncio.get_running_loop().run_in_executor(_executor, functools.partial(fn, *args, **kwargs))),
                 timeout=settings.QMT_OPERATION_TIMEOUT,
             )
         except asyncio.TimeoutError:
             raise HTTPException(status_code=504, detail="QMT operation timeout")
 
 
-async def _call_api(fn, *args, **kwargs):
+async def _call_api(fn, *args, _executor=None, **kwargs):
     """统一包装整个 API 请求。
 
     `_call_qmt()` 只保证单次底层调用超时；
@@ -103,7 +112,7 @@ async def _call_api(fn, *args, **kwargs):
 
     try:
         return await asyncio.wait_for(
-            _call_qmt(fn, *args, **kwargs),
+            _call_qmt(fn, *args, _executor=_executor, **kwargs),
             timeout=settings.API_REQUEST_TIMEOUT,
         )
     except HTTPException:
@@ -115,6 +124,11 @@ async def _call_api(fn, *args, **kwargs):
         if qmt_service.connected:
             qmt_service.on_disconnected()
         raise HTTPException(status_code=503, detail="QMT transport unavailable") from e
+    except GatewayBusy as e:
+        raise HTTPException(status_code=429, detail={
+            "submission_outcome": "NOT_SUBMITTED", "request_id": e.request_id,
+            "retry_same_request_id": True, "reason": str(e),
+        }) from e
     except AdmissionRejected as e:
         raise HTTPException(status_code=409, detail={
             "submission_outcome": "NOT_SUBMITTED", "request_id": e.request_id,
@@ -270,6 +284,7 @@ async def get_strategy_order(strategy_id: str, intent_id: str,
 @router.post("/strategy-accounts/{strategy_id}/orders", status_code=202)
 async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
                                 x_strategy_token: str | None = Header(None)):
+    arrived_at = time.monotonic()
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
     request = StrategyOrder(
         request_id=payload.request_id, stock_code=payload.stock_code,
@@ -287,7 +302,8 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
         raise HTTPException(status_code=403, detail="Shared-account order writes not enabled")
     # "Not ready" is refused inside submit() as a durable NOT_SUBMITTED (409), not a bare 503: a caller that
     # sees a 503 cannot tell whether the order was sent and must treat it as unknown.
-    return await _call_api(coordinator.submit, strategy_id, request)
+    return await _call_api(coordinator.submit, strategy_id, request, arrived_at=arrived_at,
+                           _executor=_SUBMIT_EXECUTOR)
 
 
 @router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/refresh")

@@ -780,3 +780,33 @@ def test_ten_simultaneous_buys_on_different_securities_all_get_through(make_coor
         results = list(pool.map(send, codes))
     assert all(r["status"] == "UNKNOWN" for r in results)
     assert len(broker.calls) == 10
+
+
+def test_a_submit_that_cannot_get_the_gate_in_time_is_busy_unrecorded_and_unsent(make_coordinator, monkeypatch):
+    import threading
+    from qmt_bridge.app.services import shared_execution as se
+    ledger, broker, sender = make_coordinator()
+    monkeypatch.setattr(se, "SUBMIT_GATE_WAIT_SECONDS", 0.2)
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with se._SUBMIT_GATE:
+            held.set()
+            release.wait(5)
+
+    t = threading.Thread(target=holder)
+    t.start()
+    held.wait(5)
+    try:
+        with pytest.raises(se.GatewayBusy):
+            sender.submit("etf_probe", buy("busy"))
+        # Waiting that already happened before submit() (queued in the API pool) counts against the budget.
+        with pytest.raises(se.GatewayBusy):
+            sender.submit("etf_probe", buy("late"), arrived_at=time.monotonic() - 1)
+    finally:
+        release.set()
+        t.join()
+    assert broker.calls == []
+    # Nothing was recorded, so the SAME request_id goes through once the gate is free.
+    assert sender.submit("etf_probe", buy("busy"))["status"] == "UNKNOWN"
+    assert len(broker.calls) == 1

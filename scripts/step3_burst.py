@@ -6,8 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "src")); os.environ.setdefault("LOG_TO_FILE", "False")
 from qmt_bridge.app.core.config import settings
 B, WHO = "http://127.0.0.1:8001", "etf_r5"; TOK = settings.SHARED_ACCOUNT_TOKENS[WHO]
-CODES = ["510300.SH", "510500.SH", "510050.SH", "512880.SH", "588000.SH", "159819.SZ", "159859.SZ", "159883.SZ", "159928.SZ", "159992.SZ"]
+ALL = ["510300.SH", "510500.SH", "510050.SH", "512880.SH", "588000.SH", "159819.SZ", "159859.SZ", "159883.SZ", "159928.SZ", "159992.SZ",
+       "512010.SH", "512100.SH", "512200.SH", "512400.SH", "512480.SH", "512660.SH", "512690.SH", "512800.SH", "512980.SH", "515030.SH",
+       "515180.SH", "515210.SH", "515220.SH", "515650.SH", "515790.SH", "516160.SH", "516520.SH", "588200.SH", "159995.SZ", "159998.SZ"]
+CODES = ALL[:int(sys.argv[2])] if len(sys.argv) > 2 else ALL[:10]
 DAY = datetime.datetime.now().strftime("%Y%m%d")
+BUSY = []
 def http(m, p, body=None):
     req = urllib.request.Request(B + p, method=m, headers={"x-strategy-token": TOK, "Content-Type": "application/json"}, data=None if body is None else json.dumps(body).encode())
     try:
@@ -16,7 +20,13 @@ def http(m, p, body=None):
 def send(code):
     inst = json.load(urllib.request.urlopen(f"{B}/api/v1/instrument?stock_code={code}")); low = str(Decimal(str(inst["DownStopPrice"])))
     rid = "burst-" + uuid.uuid4().hex[:8]
-    t0 = time.time(); s, r = http("POST", f"/api/v1/strategy-accounts/{WHO}/orders", {"request_id": rid, "stock_code": code, "volume": 100, "direction": 23, "limit_price": low, "send_price": low, "fee_ceiling": "20", "order_remark": f"ETFS:{DAY}:BUY:{code}|tid={rid}"})
+    body = {"request_id": rid, "stock_code": code, "volume": 100, "direction": 23, "limit_price": low, "send_price": low, "fee_ceiling": "20", "order_remark": f"ETFS:{DAY}:BUY:{code}|tid={rid}"}
+    t0 = time.time(); busy = 0
+    while True:   # 429 = gateway busy, provably not sent: retry the SAME request_id
+        s, r = http("POST", f"/api/v1/strategy-accounts/{WHO}/orders", body)
+        if s != 429 or busy >= 60: break
+        busy += 1; time.sleep(0.5)
+    BUSY.append(busy)
     return code, s, (r.get("intent_id") if isinstance(r, dict) else None), round(time.time() - t0, 2), (r.get("detail",{}).get("reason") if isinstance(r,dict) and isinstance(r.get("detail"),dict) else str(r)[:200]) if s != 202 else ""
 def settle(intent, want="ACTIVE", secs=90):
     t0 = time.time()
@@ -36,6 +46,7 @@ print("cancel replies:", cancels)
 with cf.ThreadPoolExecutor(10) as ex: done = list(ex.map(lambda x: settle(x[2], "DONE"), ok))
 print("done:", done)
 a = http("GET", f"/api/v1/strategy-accounts/{WHO}")[1]; h = json.load(urllib.request.urlopen(B + "/health"))
+print("busy retries per order:", BUSY, "total send phase s:", round(max(x[3] for x in sent), 1))
 print("reserved", a["reserved_cash"], "blocked", a["blocked"], "write_ready", h["write_ready"], h["write_block_reason"])
 bad = [x for x in sent if x[1] != 202] + [d for d in done if d[0] != "DONE"]
 print("PROBLEMS:", bad or ("none" if a["reserved_cash"] == "0" and h["write_ready"] else "reserve/write state wrong"))

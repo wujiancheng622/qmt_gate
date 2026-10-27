@@ -35,8 +35,19 @@ class StrategyOrder:
 
 
 # One order is admitted at a time: concurrent submits invalidate each other's optimistic broker-cash observation
-# (10 at once: ~40% refused with "retry query"). Queued callers just wait their turn (~1 s per order).
+# (10 at once: ~40% refused with "retry query"). A caller waits at most SUBMIT_GATE_WAIT_SECONDS from the moment its
+# request arrived; after that it gets GatewayBusy (nothing recorded, nothing sent) and retries the SAME request_id.
+# Unbounded queueing instead pinned every API thread and turned later submits into 504s that still sent afterwards.
 _SUBMIT_GATE = threading.Lock()
+SUBMIT_GATE_WAIT_SECONDS = 5.0
+
+
+class GatewayBusy(Exception):
+    """Another order holds the submit gate past this request's waiting budget. Provably not sent, not recorded."""
+
+    def __init__(self, request_id: str):
+        super().__init__("gateway busy with other orders; retry the same request_id shortly")
+        self.request_id = request_id
 
 
 class SharedOrderCoordinator:
@@ -239,9 +250,16 @@ class SharedOrderCoordinator:
                                              self._request_identity(request, remark))
         return None if original is None else self._replay_response(original)
 
-    def submit(self, strategy: str, request: StrategyOrder) -> dict:
-        with _SUBMIT_GATE:
+    def submit(self, strategy: str, request: StrategyOrder, *, arrived_at: float | None = None) -> dict:
+        """`arrived_at` is the request's time.monotonic() on arrival; queueing before this call counts as waiting."""
+        waited = 0.0 if arrived_at is None else max(0.0, time.monotonic() - arrived_at)
+        budget = SUBMIT_GATE_WAIT_SECONDS - waited
+        if budget <= 0 or not _SUBMIT_GATE.acquire(timeout=budget):
+            raise GatewayBusy(request.request_id)
+        try:
             return self._submit_serialized(strategy, request)
+        finally:
+            _SUBMIT_GATE.release()
 
     def _submit_serialized(self, strategy: str, request: StrategyOrder) -> dict:
         """Separate a provable local refusal from an uncertain broker call."""
