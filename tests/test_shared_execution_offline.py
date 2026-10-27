@@ -760,3 +760,23 @@ def test_star_board_buy_needs_at_least_200_and_allows_any_whole_share_above(make
     assert broker.calls == []
     assert sender.submit("policy", star("star250", 250))["status"] == "UNKNOWN"
     assert len(broker.calls) == 1
+
+
+def test_ten_simultaneous_buys_on_different_securities_all_get_through(make_coordinator):
+    class SlowAssets(FakeBroker):
+        def get_assets(self):
+            time.sleep(0.05)      # the broker read the optimistic observation spans
+            return super().get_assets()
+
+    ledger, broker, sender = make_coordinator(SlowAssets())
+    codes = ["510%03d.SH" % n for n in range(500, 510)]
+    for code in codes:
+        ledger.register_security(code, "ETF", "etf_probe")
+
+    def send(code):
+        return sender.submit("etf_probe", StrategyOrder("r-" + code, code, 100, 23, "4.00", "5"))
+
+    with ThreadPoolExecutor(10) as pool:
+        results = list(pool.map(send, codes))
+    assert all(r["status"] == "UNKNOWN" for r in results)
+    assert len(broker.calls) == 10

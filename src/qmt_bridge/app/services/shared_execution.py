@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, time as civil_time
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 import hashlib
+import threading
 import json
 import time
 import uuid
@@ -31,6 +32,11 @@ class StrategyOrder:
     fee_ceiling: str
     order_remark: str = ""
     send_price: str | None = None
+
+
+# One order is admitted at a time: concurrent submits invalidate each other's optimistic broker-cash observation
+# (10 at once: ~40% refused with "retry query"). Queued callers just wait their turn (~1 s per order).
+_SUBMIT_GATE = threading.Lock()
 
 
 class SharedOrderCoordinator:
@@ -234,6 +240,10 @@ class SharedOrderCoordinator:
         return None if original is None else self._replay_response(original)
 
     def submit(self, strategy: str, request: StrategyOrder) -> dict:
+        with _SUBMIT_GATE:
+            return self._submit_serialized(strategy, request)
+
+    def _submit_serialized(self, strategy: str, request: StrategyOrder) -> dict:
         """Separate a provable local refusal from an uncertain broker call."""
         if (not strategy or not request.request_id or not request.stock_code
                 or type(request.volume) is not int or request.volume <= 0
