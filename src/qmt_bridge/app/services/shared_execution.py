@@ -287,6 +287,11 @@ class SharedOrderCoordinator:
         original = self.ledger.find_request(strategy, request.request_id, submission)
         if original is not None:
             return self._replay_response(original)
+        if request.direction == 23:
+            # Exchange lot rule for buys: whole 100-share lots; STAR-board (688/689) at least 200, any whole share above.
+            star = request.stock_code.startswith(("688", "689"))
+            if (star and request.volume < 200) or (not star and request.volume % 100):
+                raise AccountBlocked("buy volume must be a whole 100-share lot (STAR board at least 200)")
         block = getattr(self.broker, "submit_block_reason", None)
         reason = block() if block is not None else None
         if reason:

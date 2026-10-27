@@ -737,3 +737,26 @@ def test_expire_past_day_order_closes_a_stale_unfilled_buy_and_releases_its_rese
     assert Decimal(ledger.view("etf_probe")["available_cash"]) == cash0
     with pytest.raises(AccountBlocked):
         ledger.expire_past_day_order(intent, why, held, "20261022")
+
+
+def test_buy_volume_must_be_a_whole_lot_and_is_refused_without_reaching_the_broker(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    with pytest.raises(Exception) as refused:
+        sender.submit("etf_probe", buy("odd", shares=150))
+    assert "100-share lot" in str(getattr(refused.value, "args", refused.value)) or "100-share lot" in str(refused.value)
+    assert broker.calls == []
+    assert ledger.view("etf_probe")["reserved_cash"] == "0"
+
+
+def test_star_board_buy_needs_at_least_200_and_allows_any_whole_share_above(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    ledger.register_security("688009.SH", "STOCK", "policy")
+
+    def star(req, shares):
+        return StrategyOrder(req, "688009.SH", shares, 23, "4.00", "5")
+
+    with pytest.raises(Exception):
+        sender.submit("policy", star("star100", 100))
+    assert broker.calls == []
+    assert sender.submit("policy", star("star250", 250))["status"] == "UNKNOWN"
+    assert len(broker.calls) == 1
