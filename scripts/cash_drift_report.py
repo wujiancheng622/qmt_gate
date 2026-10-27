@@ -1,0 +1,55 @@
+"""Daily read-only cash reconciliation: how far the broker's cash drifts from the ledger's strategy cash.
+
+python cash_drift_report.py      # prints one line per gateway and appends to runtime/alert/cash_drift_history.json
+
+The two never match in absolute terms (unallocated broker cash, fee rule vs real fees, dividends, interest), so the
+report tracks the DIFFERENCE  broker cash - sum(strategy cash)  and its change since the previous report. On the real
+account a change above 50 yuan is flagged for a look (fee rule off, a dividend arrived, a manual trade...); the
+simulated counter's fees differ from the rule by design, so it is only recorded. Nothing is written to any ledger.
+"""
+import json
+import sqlite3
+import urllib.request
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HISTORY = ROOT / "runtime" / "alert" / "cash_drift_history.json"
+GATEWAYS = {
+    "sim": ("模拟盘", 8001, ROOT / "data" / "shared_account.sqlite3", None),
+    "real": ("实盘", 8003, ROOT / "data" / "real_rw" / "shared_account.sqlite3", Decimal("50")),
+}
+
+
+def main() -> None:
+    history = json.loads(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else {}
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    for key, (label, port, ledger, flag_above) in GATEWAYS.items():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/assets", timeout=15) as r:
+                broker = Decimal(str(json.load(r)["cash"])).quantize(Decimal("0.01"))
+            db = sqlite3.connect(f"file:{ledger.as_posix()}?mode=ro", uri=True)
+            try:
+                strategies = Decimal(db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies").fetchone()[0]) / 100
+            finally:
+                db.close()
+        except Exception as exc:
+            print(f"{label}: 无法读取（{type(exc).__name__}），本次不记录")
+            continue
+        diff = broker - strategies
+        rows = history.setdefault(key, [])
+        change = diff - Decimal(rows[-1]["diff"]) if rows else None
+        flagged = flag_above is not None and change is not None and abs(change) > flag_above
+        rows.append({"at": now, "broker_cash": str(broker), "strategy_cash": str(strategies), "diff": str(diff),
+                     "change": None if change is None else str(change), "flagged": flagged})
+        del rows[:-60]
+        text = "首次记录（作为基准）" if change is None else f"比上次变化 {change:+} 元"
+        mark = "  ⚠️ 超过 50 元，请看一眼（费用规则偏差、分红到账或手动交易）" if flagged else ""
+        print(f"{label}: 柜台现金 {broker} − 策略现金合计 {strategies} = 差值 {diff}；{text}{mark}")
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text(json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
