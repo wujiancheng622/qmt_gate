@@ -826,3 +826,20 @@ def test_new_orders_are_refused_in_the_closing_auction(hhmm, refused):
             sender._require_session()
     else:
         assert sender._require_session() == when
+
+
+@pytest.mark.parametrize("hhmm,refused", [("14:56:59", False), ("14:57:00", True), ("14:59:59", True)])
+def test_cancels_are_refused_in_the_closing_auction_before_anything_is_sent(make_coordinator, hhmm, refused):
+    ledger, broker, _ = make_coordinator()
+    h, m, sec = (int(x) for x in hhmm.split(":"))
+    when = datetime(2026, 10, 28, h, m, sec, tzinfo=ZoneInfo("Asia/Shanghai"))
+    sender = SharedOrderCoordinator(ledger, broker=broker, require_market_session=False, market_clock=lambda: when)
+    intent = sender.submit("etf_probe", buy("close"))["intent_id"]
+    if refused:
+        with pytest.raises(AccountBlocked, match="14:57-15:00"):
+            sender.cancel("etf_probe", intent)
+        assert broker.cancels == []
+    else:
+        with pytest.raises(AccountBlocked) as other:   # the fake broker reports no order yet: stops at identity
+            sender.cancel("etf_probe", intent)
+        assert "14:57" not in str(other.value)

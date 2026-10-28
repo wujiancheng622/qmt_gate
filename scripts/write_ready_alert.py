@@ -6,7 +6,7 @@ python write_ready_alert.py --test     # send a test mail now
 A gateway is "not writable" when /health is unreachable, connected=false or write_ready=false, or when its shared
 ledger is blocked. A core disarms writes after any failed financial call and only re-arms on reconnect (midnight or
 a QMT restart), so without this check Policy's orders are refused for the rest of the day with nobody noticing.
-Checked only on weekdays 09:25-11:31 and 12:58-15:00; an incident must last 3 minutes before it mails.
+Checked only on weekdays 09:25-11:31 and 12:58-15:10 (past the close, so a lock-out near 15:00 still mails); an incident must last 3 minutes before it mails.
 The SMTP settings are read at run time from Policy's .env (SMTP_SENDER / SMTP_PASSWORD / SMTP_RECEIVER) and are
 never printed or logged.
 """
@@ -55,7 +55,7 @@ def send_mail(subject: str, body: str) -> None:
 
 def in_watch_window(now: datetime) -> bool:
     hm = now.hour * 100 + now.minute
-    return now.weekday() < 5 and (925 <= hm <= 1131 or 1258 <= hm <= 1500)
+    return now.weekday() < 5 and (925 <= hm <= 1131 or 1258 <= hm <= 1510)
 
 
 def check(port: str, ledger: Path) -> str | None:

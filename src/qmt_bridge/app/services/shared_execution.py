@@ -572,9 +572,14 @@ class SharedOrderCoordinator:
         intent = self.ledger.intent_view(intent_id)
         if intent["strategy_id"] != strategy:
             raise AccountBlocked("another strategy owns this order")
-        today = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        now = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
+        today = now.strftime("%Y%m%d")
         if intent["trade_day"] != today:
             raise AccountBlocked("old trading-day order cannot cancel a possibly reused broker ID")
+        if civil_time(14, 57) <= now.time() < civil_time(15, 0):
+            # Closing call auction: the counter ignores cancels until 15:00, the core waits out its settle window and
+            # then disarms every write for the rest of the day (E11, 2026-10-28). The order simply expires at the close.
+            raise AccountBlocked("cancels are refused 14:57-15:00 (closing auction); the order expires at the close")
         refreshed = self.refresh(strategy, intent_id)
         if refreshed.get("reason") == "NO_AUTHORITATIVE_ORDER":
             raise AccountBlocked("current broker order identity cannot be verified for cancel")
