@@ -3,7 +3,7 @@
 python cash_drift_report.py      # prints one line per gateway and appends to runtime/alert/cash_drift_history.json
 
 The two never match in absolute terms (unallocated broker cash, fee rule vs real fees, dividends, interest), so the
-report tracks the DIFFERENCE  broker cash - sum(strategy cash)  and its change since the previous report. On the real
+report tracks  broker cash - sum(strategy cash) + capital allocated to strategies  and its change since the previous report. On the real
 account a change above 50 yuan is flagged for a look (fee rule off, a dividend arrived, a manual trade...); the
 simulated counter's fees differ from the rule by design, so it is only recorded. Nothing is written to any ledger.
 """
@@ -32,12 +32,15 @@ def main() -> None:
             db = sqlite3.connect(f"file:{ledger.as_posix()}?mode=ro", uri=True)
             try:
                 strategies = Decimal(db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies").fetchone()[0]) / 100
+                # Capital handed to a strategy out of unallocated cash moves cash between the two sides on purpose.
+                allocated = Decimal(db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM transfers "
+                                               "WHERE source='UNALLOCATED'").fetchone()[0]) / 100
             finally:
                 db.close()
         except Exception as exc:
             print(f"{label}: 无法读取（{type(exc).__name__}），本次不记录")
             continue
-        diff = broker - strategies
+        diff = broker - strategies + allocated
         rows = history.setdefault(key, [])
         change = diff - Decimal(rows[-1]["diff"]) if rows else None
         flagged = flag_above is not None and change is not None and abs(change) > flag_above
@@ -46,7 +49,7 @@ def main() -> None:
         del rows[:-60]
         text = "首次记录（作为基准）" if change is None else f"比上次变化 {change:+} 元"
         mark = "  ⚠️ 超过 50 元，请看一眼（费用规则偏差、分红到账或手动交易）" if flagged else ""
-        print(f"{label}: 柜台现金 {broker} − 策略现金合计 {strategies} = 差值 {diff}；{text}{mark}")
+        print(f"{label}: 柜台现金 {broker} − 策略现金合计 {strategies} + 已分配本金 {allocated} = 差值 {diff}；{text}{mark}")
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text(json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8")
 
