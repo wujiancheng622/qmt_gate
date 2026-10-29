@@ -35,6 +35,16 @@ def main() -> None:
                 # Capital handed to a strategy out of unallocated cash moves cash between the two sides on purpose.
                 allocated = Decimal(db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM transfers "
                                                "WHERE source='UNALLOCATED'").fetchone()[0]) / 100
+                # Dividends credited / dividend tax booked since the previous report move both sides together, so
+                # they leave the difference unchanged; a receivable that already arrived raises it.
+                since = datetime.strptime(history[key][-1]["at"], "%Y-%m-%d %H:%M").timestamp() if history.get(key) else 0
+                booked = db.execute("SELECT COALESCE(SUM(CASE WHEN source='DIVIDEND' THEN amount_cents ELSE 0 END),0),"
+                                    "COALESCE(SUM(CASE WHEN destination='DIVIDEND_TAX' THEN amount_cents ELSE 0 END),0) "
+                                    "FROM transfers WHERE created_at>?", (since,)).fetchone()
+                has_ca = db.execute("SELECT 1 FROM sqlite_master WHERE name='corporate_actions'").fetchone()
+                receivable = Decimal(db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM corporate_actions WHERE "
+                                                "state='OPEN' AND cash_state='RECEIVABLE'").fetchone()[0]
+                                     if has_ca else 0) / 100
             finally:
                 db.close()
         except Exception as exc:
@@ -50,6 +60,9 @@ def main() -> None:
         text = "首次记录（作为基准）" if change is None else f"比上次变化 {change:+} 元"
         mark = "  ⚠️ 超过 50 元，请看一眼（费用规则偏差、分红到账或手动交易）" if flagged else ""
         print(f"{label}: 柜台现金 {broker} − 策略现金合计 {strategies} + 已分配本金 {allocated} = 差值 {diff}；{text}{mark}")
+        if booked[0] or booked[1] or receivable:
+            print(f"    分红送转：上次以来入账分红 {Decimal(booked[0]) / 100} 元、扣红利税 {Decimal(booked[1]) / 100} 元；"
+                  f"待确认的应收分红 {receivable} 元（到账后会让差值上跳这么多）")
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text(json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8")
 

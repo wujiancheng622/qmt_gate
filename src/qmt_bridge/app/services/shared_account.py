@@ -24,6 +24,8 @@ from typing import Iterator
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import corporate_actions as ca
+
 
 class AccountBlocked(RuntimeError):
     """No trading authority can be inferred from the available facts."""
@@ -139,6 +141,9 @@ class SharedAccountLedger:
             if not initializing:
                 self._control(db)
                 self._ensure_fee_schema(db)
+                db.execute(ca.SCHEMA)
+                db.execute(ca.META)
+                db.execute(ca.START, (datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d"),))
             yield db
             db.commit()
         except BaseException:
@@ -1149,6 +1154,7 @@ class SharedAccountLedger:
             db.execute("UPDATE fee_accounting SET booked_cents=?,booking_source='NATIVE_DEAL' WHERE intent_id=?",
                        (native_fee_cents,intent_id))
             db.execute("UPDATE intents SET state='DONE',remaining_reserve=0 WHERE intent_id=?", (intent_id,))
+            self._book_dividend_tax(db, intent)
             return True
 
     def retain_closed_buy_fee_budget(self, intent_id: str) -> None:
@@ -1194,7 +1200,30 @@ class SharedAccountLedger:
         db.execute('UPDATE fee_accounting SET booked_cents=?,final_cents=? WHERE intent_id=?',
                    (fee_cents,fee_cents,intent_id))
         db.execute("UPDATE intents SET state='DONE',remaining_reserve=0 WHERE intent_id=?", (intent_id,))
+        self._book_dividend_tax(db, intent)
         return True
+
+    @staticmethod
+    def _book_dividend_tax(db: sqlite3.Connection, intent: sqlite3.Row) -> None:
+        """A stock sold after collecting dividends: the broker withholds the differentiated dividend tax from cash.
+
+        Booked once, when the sell closes, from the strategy's cash (audited as `div-tax:<intent>`); the next
+        morning's cash-drift report shows whether the broker withheld the same. ETF distributions are tax-free."""
+        if intent["side"] != "SELL" or not intent["filled"]:
+            return
+        kind = db.execute("SELECT asset_type FROM instruments WHERE security=?", (intent["security"],)).fetchone()
+        if kind is None or kind[0] != "STOCK":
+            return
+        transfer_id = "div-tax:" + intent["intent_id"]
+        if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", (transfer_id,)).fetchone():
+            return
+        cents, why = ca.dividend_tax_cents(db, intent)
+        if cents <= 0:
+            return
+        db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?", (cents, intent["strategy_id"]))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   (transfer_id, intent["strategy_id"], "DIVIDEND_TAX", cents,
+                    f"{intent['security']} 卖出补扣红利税（估算）：{why}", time.time()))
 
     def record_legacy_booked_fee(self, intent_id: str, fee_cents: int, *, evidence_id: str) -> bool:
         """Operator migration of a known prior debit; never changes cash/fills."""
@@ -1336,17 +1365,273 @@ class SharedAccountLedger:
             changed = [r["security"] for r in tracked
                        if (not pending_by_code[r["security"]]
                            and actual.get(r["security"], (0, 0))[0] != r["quantity"])]
+            # Bonus/transferred shares of a recorded corporate action are booked here; a security whose difference
+            # only a corporate action can explain is locked alone instead of the whole ledger.
+            changed, held_back = self._book_corporate_shares(db, changed, actual)
             if changed:
                 db.execute("UPDATE control SET blocked=1 WHERE id=1")
                 db.executemany("UPDATE instruments SET blocked=1 WHERE security=?",
                                [(name,) for name in changed])
             else:
                 for r in tracked:
-                    if not pending_by_code[r["security"]]:
+                    if not pending_by_code[r["security"]] and r["security"] not in held_back:
                         db.execute("UPDATE instruments SET sellable=? WHERE security=?",
                                    (actual.get(r["security"], (0, 0))[1], r["security"]))
         if changed:
             raise AccountBlocked("broker/strategy owned shares differ; manual reconciliation needed")
+
+    @staticmethod
+    def _book_corporate_shares(db: sqlite3.Connection, changed: list[str],
+                               actual: dict[str, tuple[int, int]]) -> tuple[list[str], list[str]]:
+        """Split share differences into (still unexplained, locked alone awaiting a corporate action).
+
+        A security with exactly one open share event whose broker surplus lies within the expected bonus range is
+        booked; with an open share event that does not fit, only that security is locked."""
+        unexplained, held_back = [], []
+        now = time.time()
+        for security in changed:
+            events = [e for e in db.execute(
+                "SELECT * FROM corporate_actions WHERE security=? AND state='OPEN' AND shares_booked IS NULL",
+                (security,)) if Decimal(e["shares_expected"]) > 0]
+            if not events:
+                unexplained.append(security)
+                continue
+            held = db.execute("SELECT quantity FROM instruments WHERE security=?", (security,)).fetchone()[0]
+            delta = actual.get(security, (0, 0))[0] - held
+            low, high = ca.share_range(sum(Decimal(e["shares_expected"]) for e in events))
+            if len(events) == 1 and low <= delta <= high:
+                e = events[0]
+                db.execute("UPDATE instruments SET quantity=quantity+?,blocked=0 WHERE security=?", (delta, security))
+                db.execute("UPDATE corporate_actions SET shares_booked=?,state=?,updated_at=?,"
+                           "note=note||? WHERE event_id=?",
+                           (delta, "OPEN" if e["cash_state"] == "RECEIVABLE" else "DONE", now,
+                            f"[送转股到账 {delta} 股，自动入账]", e["event_id"]))
+                continue
+            held_back.append(security)
+            db.execute("UPDATE instruments SET blocked=1 WHERE security=?", (security,))
+            note = f"[柜台比账本多 {delta} 股，应得送转 {low}-{high} 股，对不上，已单独锁定，需人工核对]"
+            for e in events:
+                if note not in e["note"]:
+                    db.execute("UPDATE corporate_actions SET note=note||?,updated_at=? WHERE event_id=?",
+                               (note, now, e["event_id"]))
+        return unexplained, held_back
+
+    def corporate_action_candidates(self, since: str) -> list[str]:
+        """Securities a corporate action could concern: held now, or traded since `since` (held on a record date)."""
+        with self._transaction() as db:
+            self._control(db)
+            return sorted({r[0] for r in db.execute(
+                "SELECT security FROM instruments WHERE quantity>0 UNION SELECT i.security FROM fills f "
+                "JOIN intents i ON i.intent_id=f.intent_id WHERE f.trade_day>=?", (since,))})
+
+    def share_differences(self, broker_positions: list[dict]) -> list[str]:
+        """Owned securities whose broker quantity differs from the ledger right now (read only, may be transient)."""
+        actual = {r.get("stock_code"): r.get("volume") for r in broker_positions if isinstance(r, dict)}
+        with self._transaction() as db:
+            self._control(db)
+            return [r["security"] for r in db.execute("SELECT security,quantity FROM instruments WHERE owner!='UNASSIGNED'")
+                    if (actual.get(r["security"]) or 0) != r["quantity"]]
+
+    def record_corporate_action(self, security: str, ex_date: str, record_date: str, cash_per_share: Decimal,
+                                bonus_per_share: Decimal, gift_per_share: Decimal, *, allot: Decimal = Decimal(0),
+                                gugai: Decimal = Decimal(0), source: str, evidence: str, cash_mode: str,
+                                entitled_qty: int | None = None) -> dict | None:
+        """Record one corporate action of a registered security (idempotent by security and ex-date).
+
+        The owner is the security's owner; the entitlement is the record-date close, worked back from today's
+        quantity through later fills and later booked bonus shares. A STOCK dividend is credited at once in
+        `credit` mode, otherwise (and always for an ETF) it waits as a receivable for confirm_dividend_paid().
+        Anything automation cannot settle safely is recorded as MANUAL and changes nothing. A MANUAL source may
+        replace an untouched MANUAL event and may state the entitlement (`entitled_qty`) from its own evidence.
+        QMT events ex-dated before the ledger's corporate-action start day are history and ignored (their cash was
+        already in the broker's cash); a manual record may still book one. Returns the new event, or None when
+        nothing was recorded (unknown security, already recorded, before the start day, not held on the record date)."""
+        if cash_mode not in ca.CASH_MODES or source not in ("QMT_FACTOR", "MANUAL"):
+            raise ValueError("valid cash mode and source required")
+        if not isinstance(evidence, str) or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required")
+        if (len(ex_date) != 8 or len(record_date) != 8 or not record_date < ex_date
+                or any(not isinstance(v, Decimal) or v < 0 for v in (cash_per_share, bonus_per_share, gift_per_share, allot))):
+            raise ValueError("valid dates and nonnegative per-share amounts required")
+        if entitled_qty is not None and (source != "MANUAL" or type(entitled_qty) is not int or entitled_qty < 0):
+            raise ValueError("only a manual record may state the entitlement")
+        event_id = f"{security}:{ex_date}"
+        now = time.time()
+        with self._transaction() as db:
+            self._control(db)
+            old = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
+            if old is not None and (source == "QMT_FACTOR" or old["state"] != "MANUAL"
+                                    or old["cash_state"] == "CREDITED" or old["shares_booked"] is not None):
+                return None
+            inst = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
+            if inst is None:
+                return None
+            start = db.execute("SELECT value FROM ca_meta WHERE key='start_day'").fetchone()[0]
+            if source == "QMT_FACTOR" and ex_date < start:
+                return None
+            owner, reasons = inst["owner"], []
+            if entitled_qty is None:
+                later = db.execute("SELECT i.side,i.strategy_id,f.quantity FROM fills f JOIN intents i "
+                                   "ON i.intent_id=f.intent_id WHERE i.security=? AND f.trade_day>?",
+                                   (security, record_date)).fetchall()
+                booked_later = db.execute("SELECT COALESCE(SUM(shares_booked),0) FROM corporate_actions WHERE "
+                                          "security=? AND ex_date>? AND event_id!=? AND state!='REVERSED'",
+                                          (security, ex_date, event_id)).fetchone()[0]
+                entitled = (inst["quantity"] - booked_later
+                            - sum(r["quantity"] if r["side"] == "BUY" else -r["quantity"] for r in later))
+                if any(r["strategy_id"] != owner for r in later):
+                    reasons.append("登记日之后有其他策略的成交，归属不明")
+                if db.execute("SELECT 1 FROM intents WHERE security=? AND day<=? AND state NOT IN "
+                              "('DONE','SELL_SETTLEMENT_PENDING')", (security, record_date)).fetchone():
+                    reasons.append("登记日或更早还有没结清的委托，登记日持股不确定")
+                if entitled < 0:
+                    reasons.append(f"推算出的登记日持股为负（{entitled}）")
+                    entitled = 0
+            else:
+                entitled = entitled_qty
+            if allot > 0:
+                reasons.append(f"配股（每股配{allot}股）：是否认购需要人工决定")
+            if gugai != 0:
+                reasons.append("股改")
+            if inst["asset_type"] == "ETF" and bonus_per_share + gift_per_share > 0:
+                reasons.append("ETF 份额折算或拆分，暂不自动处理")
+            if entitled == 0 and not reasons:
+                return None     # not held on the record date: nothing to record
+            cents = ca.cash_cents(entitled, cash_per_share)
+            shares_expected = Decimal(entitled) * (bonus_per_share + gift_per_share)
+            if reasons:
+                state, cash_state = "MANUAL", "RECEIVABLE" if cents else "NONE"
+            elif owner == "UNASSIGNED":
+                state, cash_state = "DONE", "NOT_OWNED"
+            else:
+                cash_state = ("NONE" if not cents else
+                              "CREDITED" if cash_mode == "credit" and inst["asset_type"] == "STOCK" else "RECEIVABLE")
+                state = "OPEN" if cash_state == "RECEIVABLE" or shares_expected > 0 else "DONE"
+            values = (security, ex_date, record_date, owner, entitled, str(cash_per_share), str(bonus_per_share),
+                      str(gift_per_share), cents, cash_state, str(shares_expected), state, "；".join(reasons),
+                      source, evidence.strip(), now, now, event_id)
+            if old is None:
+                db.execute("INSERT INTO corporate_actions(security,ex_date,record_date,owner,entitled_qty,"
+                           "cash_per_share,bonus_per_share,gift_per_share,cash_cents,cash_state,shares_expected,"
+                           "state,note,source,evidence,created_at,updated_at,event_id) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values)
+            else:
+                db.execute("UPDATE corporate_actions SET security=?,ex_date=?,record_date=?,owner=?,entitled_qty=?,"
+                           "cash_per_share=?,bonus_per_share=?,gift_per_share=?,cash_cents=?,cash_state=?,"
+                           "shares_expected=?,state=?,note=?,source=?,evidence=?,created_at=created_at,updated_at=? "
+                           "WHERE event_id=?", values[:15] + values[16:])
+            if cash_state == "CREDITED":
+                self._credit_dividend(db, event_id, owner, cents, security, ex_date, entitled, cash_per_share)
+            return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
+
+    @staticmethod
+    def _credit_dividend(db: sqlite3.Connection, event_id: str, owner: str, cents: int, security: str,
+                         ex_date: str, entitled: int, cash_per_share: object) -> None:
+        db.execute("UPDATE strategies SET cash_cents=cash_cents+? WHERE strategy_id=?", (cents, owner))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   ("ca-cash:" + event_id, "DIVIDEND", owner, cents,
+                    f"{security} 除息日{ex_date} 现金红利 {entitled}股×{cash_per_share}元", time.time()))
+
+    def confirm_dividend_paid(self, event_id: str, evidence: str) -> dict:
+        """Credit a receivable dividend once the operator has seen it arrive (and the owner agreed)."""
+        if not isinstance(evidence, str) or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required")
+        with self._transaction() as db:
+            self._control(db)
+            e = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
+            if e is None or e["state"] != "OPEN" or e["cash_state"] != "RECEIVABLE":
+                raise AccountBlocked("only an open receivable dividend can be confirmed")
+            if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", ("ca-cash:" + event_id,)).fetchone():
+                raise AccountBlocked("dividend already credited")
+            self._credit_dividend(db, event_id, e["owner"], e["cash_cents"], e["security"], e["ex_date"],
+                                  e["entitled_qty"], e["cash_per_share"])
+            shares_pending = e["shares_booked"] is None and Decimal(e["shares_expected"]) > 0
+            db.execute("UPDATE corporate_actions SET cash_state='CREDITED',state=?,note=note||?,updated_at=? "
+                       "WHERE event_id=?", ("OPEN" if shares_pending else "DONE",
+                                            f"[确认到账入账：{evidence.strip()}]", time.time(), event_id))
+            return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
+
+    def book_corporate_shares(self, event_id: str, delta: int, evidence: str, broker_positions: list[dict]) -> dict:
+        """Book bonus shares by hand when the broker's surplus is outside the automatic range.
+
+        Afterwards the ledger must hold exactly the broker's quantity of the security and nothing about it may be in
+        flight; only then is the security's own lock cleared."""
+        if not isinstance(evidence, str) or len(evidence.strip()) < 20 or type(delta) is not int or delta < 0:
+            raise ValueError("written evidence and a nonnegative share count required")
+        actual = {r["stock_code"]: int(r["volume"]) for r in broker_positions}
+        with self._transaction() as db:
+            self._control(db)
+            e = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
+            if e is None or e["state"] not in ("OPEN", "MANUAL") or e["shares_booked"] is not None:
+                raise AccountBlocked("only an event without booked shares can be booked")
+            if db.execute("SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",
+                          (e["security"],)).fetchone():
+                raise AccountBlocked("security has orders in flight")
+            held = db.execute("SELECT quantity FROM instruments WHERE security=?", (e["security"],)).fetchone()[0]
+            if held + delta != actual.get(e["security"], 0):
+                raise AccountBlocked("after booking, the ledger would still differ from the broker")
+            db.execute("UPDATE instruments SET quantity=quantity+?,blocked=0 WHERE security=?", (delta, e["security"]))
+            done = e["cash_state"] != "RECEIVABLE"
+            db.execute("UPDATE corporate_actions SET shares_booked=?,state=?,note=note||?,updated_at=? WHERE event_id=?",
+                       (delta, "DONE" if done else "OPEN", f"[人工入账送转 {delta} 股：{evidence.strip()}]",
+                        time.time(), event_id))
+            return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
+
+    def close_corporate_action(self, event_id: str, evidence: str, *, cash_not_paid: bool = False) -> dict:
+        """Close an event with nothing (more) to book: a MANUAL one settled outside the ledger (e.g. rights not
+        taken up), bonus shares that rounded to none, or with `cash_not_paid` a receivable the broker never paid."""
+        if not isinstance(evidence, str) or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required")
+        with self._transaction() as db:
+            self._control(db)
+            e = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
+            if e is None or e["state"] not in ("OPEN", "MANUAL"):
+                raise AccountBlocked("only an open or manual event can be closed")
+            cash_state = e["cash_state"]
+            if cash_state == "RECEIVABLE":
+                if not cash_not_paid:
+                    raise AccountBlocked("a receivable dividend must be confirmed or declared not paid")
+                cash_state = "NOT_PAID"
+            db.execute("UPDATE corporate_actions SET state='DONE',cash_state=?,shares_booked=COALESCE(shares_booked,0),"
+                       "note=note||?,updated_at=? WHERE event_id=?",
+                       (cash_state, f"[人工关闭：{evidence.strip()}]", time.time(), event_id))
+            return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
+
+    def reverse_corporate_action(self, event_id: str, evidence: str, broker_positions: list[dict]) -> dict:
+        """Undo a wrongly booked event with opposite entries (nothing is deleted). Booked shares are only taken back
+        when the broker's quantity then matches the ledger."""
+        if not isinstance(evidence, str) or len(evidence.strip()) < 20:
+            raise ValueError("written evidence required")
+        actual = {r["stock_code"]: int(r["volume"]) for r in broker_positions}
+        with self._transaction() as db:
+            self._control(db)
+            e = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
+            if e is None or e["state"] == "REVERSED":
+                raise AccountBlocked("unknown or already reversed event")
+            if e["shares_booked"]:
+                held = db.execute("SELECT quantity FROM instruments WHERE security=?", (e["security"],)).fetchone()[0]
+                if held - e["shares_booked"] != actual.get(e["security"], 0):
+                    raise AccountBlocked("taking the shares back would make the ledger differ from the broker")
+                db.execute("UPDATE instruments SET quantity=quantity-? WHERE security=?",
+                           (e["shares_booked"], e["security"]))
+            if e["cash_state"] == "CREDITED":
+                db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?",
+                           (e["cash_cents"], e["owner"]))
+                db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                           ("ca-reverse:" + event_id, e["owner"], "DIVIDEND", e["cash_cents"], evidence.strip(), time.time()))
+            db.execute("UPDATE corporate_actions SET state='REVERSED',note=note||?,updated_at=? WHERE event_id=?",
+                       (f"[已冲回：{evidence.strip()}]", time.time(), event_id))
+            return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
+
+    def corporate_action_list(self, *, owner: str | None = None, since: str = "") -> list[dict]:
+        with self._transaction() as db:
+            self._control(db)
+            sql = "SELECT * FROM corporate_actions WHERE (ex_date>=? OR state IN ('OPEN','MANUAL'))"
+            args: list = [since]
+            if owner is not None:
+                sql += " AND owner=?"
+                args.append(owner)
+            return [dict(r) for r in db.execute(sql + " ORDER BY ex_date,security", args)]
 
     def void_lost_orders(self, intent_ids: list[str], evidence: str, broker_positions: list[dict]) -> dict:
         """Reverse settled orders that the simulated counter later lost (its positions no longer contain them).
@@ -1472,7 +1757,20 @@ class SharedAccountLedger:
             buy_fees = self._buy_fee_reserve(db, strategy)
             positions = [{"security":r["security"],"quantity":r["quantity"],"sellable":r["sellable"],"blocked":bool(r["blocked"])}
                          for r in db.execute("SELECT * FROM instruments WHERE owner=? ORDER BY security",(strategy,))]
+            # Recent and unsettled corporate actions: cash already credited is part of accounting_cash; a
+            # receivable is not spendable until confirmed. Strategies must not book these dividends again.
+            since = datetime.fromtimestamp(time.time() - 30 * 86400, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+            actions = [{"event_id":r["event_id"],"security":r["security"],"ex_date":r["ex_date"],
+                        "record_date":r["record_date"],"entitled_qty":r["entitled_qty"],
+                        "cash_per_share":r["cash_per_share"],"cash":amount(r["cash_cents"]),"cash_state":r["cash_state"],
+                        "shares_expected":r["shares_expected"],"shares_booked":r["shares_booked"],"state":r["state"]}
+                       for r in db.execute("SELECT * FROM corporate_actions WHERE owner=? AND (ex_date>=? OR state IN "
+                                           "('OPEN','MANUAL')) ORDER BY ex_date,security", (strategy, since))]
+            receivable = sum(r["cash_cents"] for r in db.execute(
+                "SELECT cash_cents FROM corporate_actions WHERE owner=? AND state='OPEN' AND cash_state='RECEIVABLE'",
+                (strategy,)))
             return {
+                "corporate_actions":actions,"dividend_receivable":amount(receivable),
                 "strategy_id":strategy,"asset_type":acct["asset_type"],
                 "accounting_cash":amount(acct["cash_cents"]),
                 "reserved_cash":amount(held + sale_fees + buy_fees),

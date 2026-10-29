@@ -180,6 +180,11 @@ class Settings:
         # QMT userdata/log directory; set => orders are refused while QMT is logged out of the broker counter.
         self.QMT_CLIENT_LOG_DIR = os.getenv("QMT_CLIENT_LOG_DIR", "").strip()
         self.SHARED_ACCOUNT_FEE_RULE = os.getenv("SHARED_ACCOUNT_FEE_RULE", "True").strip().lower() == "true"
+        # Stock cash dividends: "credit" books them on the ex-date, "receivable" waits for an operator to confirm
+        # (docs/upgrade/corporate_actions_design.md). ETF dividends are always receivable.
+        self.SHARED_ACCOUNT_CA_CASH = os.getenv("SHARED_ACCOUNT_CA_CASH", "receivable").strip().lower()
+        if self.SHARED_ACCOUNT_CA_CASH not in ("credit", "receivable"):
+            raise ValueError("SHARED_ACCOUNT_CA_CASH must be credit/receivable")
         self.SHARED_ACCOUNT_TOKENS = {}
         if self.SHARED_ACCOUNT_MODE != "off":
             raw_tokens = os.getenv("SHARED_ACCOUNT_TOKENS_JSON", "")

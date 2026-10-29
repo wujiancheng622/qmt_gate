@@ -226,6 +226,27 @@ def _authorized_ledger(strategy_id: str, token: str | None) -> SharedAccountLedg
     return SharedAccountLedger(settings.SHARED_ACCOUNT_DB, settings.ACCOUNT_ID)
 
 
+def _operator_ledger() -> SharedAccountLedger:
+    if settings.SHARED_ACCOUNT_MODE == "off":
+        raise HTTPException(status_code=404, detail="Shared account is disabled")
+    if not Path(settings.SHARED_ACCOUNT_DB).is_file():
+        raise HTTPException(status_code=503, detail="Shared account ledger not initialized")
+    return SharedAccountLedger(settings.SHARED_ACCOUNT_DB, settings.ACCOUNT_ID)
+
+
+@router.get("/corporate-actions")
+async def get_corporate_actions(since: str = ""):
+    """Recorded dividends/bonus shares (recent or unsettled); for the operator's notices, no strategy token."""
+    return {"events": await _call_api(_operator_ledger().corporate_action_list, since=since)}
+
+
+@router.post("/corporate-actions/scan")
+async def scan_corporate_actions():
+    """Look up QMT ex-rights factors for held securities now (idempotent; changes nothing at the broker)."""
+    coordinator = SharedOrderCoordinator(_operator_ledger(), broker=qmt_service)
+    return {"recorded": await _call_api(coordinator.scan_corporate_actions, force=True)}
+
+
 @router.get("/strategy-accounts/{strategy_id}")
 async def get_strategy_account(strategy_id: str, x_strategy_token: str | None = Header(None)):
     ledger = _authorized_ledger(strategy_id, x_strategy_token)

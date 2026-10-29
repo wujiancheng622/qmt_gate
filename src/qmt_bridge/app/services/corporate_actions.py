@@ -1,0 +1,244 @@
+"""Corporate actions (cash dividends, bonus/transferred shares, dividend tax) for the shared account ledger.
+
+Design: docs/upgrade/corporate_actions_design.md. What *should* happen comes from QMT's ex-rights factors
+(get_divid_factors: per share, indexed by ex-date); what *did* happen is the broker's positions and cash. Shares are
+booked only when the broker shows them; cash is either credited on detection (`credit`) or held as a receivable
+until an operator confirms it arrived (`receivable`, the default until a counter has been seen paying).
+
+Pure helpers live here; the transactional methods are on SharedAccountLedger and use these.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+import logging
+import math
+import sqlite3
+import threading
+import time
+
+logger = logging.getLogger(__name__)
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS corporate_actions (
+    event_id TEXT PRIMARY KEY, security TEXT NOT NULL, ex_date TEXT NOT NULL, record_date TEXT NOT NULL,
+    owner TEXT NOT NULL, entitled_qty INTEGER NOT NULL,
+    cash_per_share TEXT NOT NULL, bonus_per_share TEXT NOT NULL, gift_per_share TEXT NOT NULL,
+    cash_cents INTEGER NOT NULL, cash_state TEXT NOT NULL,
+    shares_expected TEXT NOT NULL, shares_booked INTEGER,
+    state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL, evidence TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+)"""
+
+# The day corporate actions started to be handled for this ledger. Events ex-dated earlier are history: their cash
+# was already in the broker's cash when the ledger (or this feature) started, and booking them would count it twice.
+META = """CREATE TABLE IF NOT EXISTS ca_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"""
+START = "INSERT OR IGNORE INTO ca_meta VALUES('start_day', ?)"
+
+CASH_MODES = ("credit", "receivable")
+# Factors with an ex-date this many calendar days back are still picked up (a missed scan, a long holiday).
+SCAN_LOOKBACK_DAYS = 15
+# A security whose shares disagree with the broker is re-scanned at most this often.
+FORCED_SCAN_SECONDS = 600
+TAX_RATE_SHORT, TAX_RATE_MID = Decimal("0.20"), Decimal("0.10")
+
+
+def per_share(value: object) -> Decimal:
+    """QMT stores factors 1e-6 low (1.013 comes back as 1.012999, 1.007 as 1.006999): a value within 1.5e-6 of a
+    5-decimal amount is that amount, anything else keeps 6 decimals (the finest precision announcements use)."""
+    v = Decimal(str(value))
+    if not v.is_finite() or v < 0:
+        raise ValueError("invalid per-share factor")
+    five = v.quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
+    if abs(v - five) <= Decimal("0.0000015"):
+        return five.normalize()
+    return v.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP).normalize()
+
+
+def cash_cents(quantity: int, cash_per_share: Decimal) -> int:
+    return int((Decimal(quantity) * cash_per_share * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def share_range(expected: Decimal) -> tuple[int, int]:
+    """China Clearing hands out fractional bonus shares by its odd-lot rule: one account can get one more or less."""
+    return math.floor(expected), math.ceil(expected)
+
+
+def factor_events(data: dict, start: str, end: str) -> list[dict]:
+    """Rows of QMT's /dividends answer ({columns, rows, index}) with start < ex_date <= end."""
+    columns = list(data.get("columns") or [])
+    events = []
+    for ex_date, row in zip(data.get("index") or [], data.get("rows") or []):
+        if not (start < str(ex_date) <= end):
+            continue
+        f = dict(zip(columns, row))
+        events.append({
+            "ex_date": str(ex_date),
+            "cash": per_share(f.get("interest") or 0), "bonus": per_share(f.get("stockBonus") or 0),
+            "gift": per_share(f.get("stockGift") or 0), "allot": per_share(f.get("allotNum") or 0),
+            "gugai": Decimal(str(f.get("gugai") or 0)),
+        })
+    return events
+
+
+def record_date_for(ex_date: str, trading_days: list[str]) -> str:
+    """A-share stocks and exchange ETFs: the ex-date is the trading day after the record date."""
+    earlier = [d for d in trading_days if d < ex_date]
+    if not earlier:
+        raise ValueError("trading calendar does not cover the record date")
+    return max(earlier)
+
+
+def _add_months(day: date, months: int) -> date:
+    month = day.month - 1 + months
+    year, month = day.year + month // 12, month % 12 + 1
+    for last in (31, 30, 29, 28):
+        try:
+            return date(year, month, min(day.day, last))
+        except ValueError:
+            continue
+    raise ValueError("bad date")
+
+
+def tax_rate(acquired: str, sold: str) -> Decimal:
+    """Differentiated dividend tax (Caishui [2015] 101): holding period runs from acquisition to the day before
+    the sale settles; up to 1 month 20%, up to 1 year 10%, longer exempt."""
+    start = datetime.strptime(acquired, "%Y%m%d").date()
+    end = datetime.strptime(sold, "%Y%m%d").date() - timedelta(days=1)
+    if end <= _add_months(start, 1):
+        return TAX_RATE_SHORT
+    if end <= _add_months(start, 12):
+        return TAX_RATE_MID
+    return Decimal(0)
+
+
+def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int, str]:
+    """FIFO tax on the dividends the shares sold by `intent` collected while held, as the broker withholds it.
+
+    Lots: shares held before the ledger's first fill of this security (opening holdings; their acquisition date is
+    unknown, so the ledger's first trading day is used, which can only shorten the holding period and overstate the
+    tax), BUY fills, and booked bonus shares (they keep the acquisition date of the shares they were paid on). Taxable
+    income per share: cash dividend plus bonus shares at the 1-yuan face value; transferred shares (gift) are not
+    taxed. Returns (cents, explanation)."""
+    security = intent["security"]
+    events = db.execute("SELECT * FROM corporate_actions WHERE security=? AND state!='REVERSED' ORDER BY ex_date",
+                        (security,)).fetchall()
+    if not any(Decimal(e["cash_per_share"]) or Decimal(e["bonus_per_share"]) for e in events):
+        return 0, ""
+    fills = db.execute("SELECT f.trade_day,f.quantity,i.side,i.intent_id FROM fills f "
+                       "JOIN intents i ON i.intent_id=f.intent_id WHERE i.security=? "
+                       "ORDER BY f.trade_day,i.created_at,f.rowid", (security,)).fetchall()
+    first_day = db.execute("SELECT MIN(day) FROM intents").fetchone()[0]
+    held = db.execute("SELECT quantity FROM instruments WHERE security=?", (security,)).fetchone()[0]
+    net_fills = sum(f["quantity"] if f["side"] == "BUY" else -f["quantity"] for f in fills)
+    opening = held - net_fills - sum(e["shares_booked"] or 0 for e in events)
+    lots: list[list] = []   # [acquired, quantity, taxable income collected by these shares, in yuan]
+    if opening > 0:
+        lots.append([first_day, opening, Decimal(0)])
+    # Same day: sells, then buys, then the record-date close (shares bought on the record date are entitled).
+    timeline = [(f["trade_day"], 1 if f["side"] == "SELL" else 2, f) for f in fills]
+    timeline += [(e["record_date"], 3, e) for e in events]
+    tax = Decimal(0)
+    parts = []
+    for day, kind, item in sorted(timeline, key=lambda t: (t[0], t[1])):
+        if kind == 2:
+            lots.append([day, item["quantity"], Decimal(0)])
+        elif kind == 3:
+            income = Decimal(item["cash_per_share"]) + Decimal(item["bonus_per_share"])
+            alive = sum(lot[1] for lot in lots)
+            extra = item["shares_booked"] or 0
+            given = 0
+            for lot in lots:
+                lot[2] += Decimal(lot[1]) * income
+                # Booked bonus shares join the lots they were paid on and keep their acquisition date.
+                share = lot[1] * extra // alive if alive else 0
+                lot[1] += share
+                given += share
+            if lots:
+                lots[0][1] += extra - given
+        else:
+            remaining = item["quantity"]
+            mine = item["intent_id"] == intent["intent_id"]
+            while remaining > 0 and lots:
+                lot = lots[0]
+                used = min(remaining, lot[1])
+                income = lot[2] * used / lot[1]
+                if mine and income > 0:
+                    rate = tax_rate(lot[0], day)
+                    if rate:
+                        tax += income * rate
+                        parts.append(f"{used}股（{lot[0]}取得）分红所得{income.quantize(Decimal('0.01'))}元×{rate}")
+                lot[1] -= used
+                lot[2] -= income
+                remaining -= used
+                if lot[1] == 0:
+                    lots.pop(0)
+    cents = int((tax * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    return cents, "；".join(parts)
+
+
+# Per ledger: (day, completed, last attempt) of the daily scan; forced scans per (ledger, security).
+_SCANNED: dict[str, tuple[str, bool, float]] = {}
+_FORCED: dict[tuple[str, str], float] = {}
+_SCAN_LOCK = threading.Lock()
+
+
+def scan(ledger, broker, today: str, *, cash_mode: str, only: list[str] | None = None,
+         force: bool = False) -> list[dict]:
+    """Read QMT factors for the ledger's candidate securities and record new events (idempotent).
+
+    `broker` needs get_divid_factors(code) -> {columns, rows, index} and get_trading_calendar(market, start, end).
+    Without `only`, runs once per day per ledger (a failed run is retried at most every 10 minutes; `force` runs
+    anyway); with `only`, each listed security at most every 10 minutes. A failed query is logged and skipped:
+    corporate-action detection never blocks trading by itself."""
+    key = str(ledger.path)
+    now = time.time()
+    with _SCAN_LOCK:
+        if only is None:
+            day, done, tried = _SCANNED.get(key, ("", False, 0.0))
+            if not force and day == today and (done or now - tried < FORCED_SCAN_SECONDS):
+                return []
+            _SCANNED[key] = (today, False, now)
+            securities = ledger.corporate_action_candidates(_days_before(today, SCAN_LOOKBACK_DAYS + 5))
+        else:
+            securities = [s for s in only if now - _FORCED.get((key, s), 0) >= FORCED_SCAN_SECONDS]
+            for s in securities:
+                _FORCED[(key, s)] = now
+    if not securities:
+        if only is None:
+            _SCANNED[key] = (today, True, now)
+        return []
+    start = _days_before(today, SCAN_LOOKBACK_DAYS)
+    try:
+        calendar = [str(d) for d in broker.get_trading_calendar("SH", _days_before(today, SCAN_LOOKBACK_DAYS + 20), today)]
+    except Exception as exc:
+        logger.warning("corporate-action scan: trading calendar unavailable: %s", exc)
+        return []
+    recorded, failed = [], False
+    for security in securities:
+        try:
+            events = factor_events(broker.get_divid_factors(security), start, today)
+        except Exception as exc:
+            logger.warning("corporate-action scan: factors for %s unavailable: %s", security, exc)
+            failed = True
+            continue
+        for e in events:
+            try:
+                record_date = record_date_for(e["ex_date"], calendar)
+                evidence = (f"QMT get_divid_factors {security} 除权日{e['ex_date']}: 每股现金{e['cash']} "
+                            f"送股{e['bonus']} 转增{e['gift']} 配股{e['allot']} 股改{e['gugai']}")
+                row = ledger.record_corporate_action(
+                    security, e["ex_date"], record_date, e["cash"], e["bonus"], e["gift"],
+                    allot=e["allot"], gugai=e["gugai"], source="QMT_FACTOR", evidence=evidence, cash_mode=cash_mode)
+                if row is not None:
+                    recorded.append(row)
+            except Exception as exc:
+                logger.warning("corporate-action scan: %s %s not recorded: %s", security, e["ex_date"], exc)
+                failed = True
+    if only is None and not failed:
+        _SCANNED[key] = (today, True, now)
+    return recorded
+
+
+def _days_before(day: str, days: int) -> str:
+    return (datetime.strptime(day, "%Y%m%d") - timedelta(days=days)).strftime("%Y%m%d")

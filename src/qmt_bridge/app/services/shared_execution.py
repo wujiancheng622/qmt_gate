@@ -17,6 +17,7 @@ import uuid
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+from . import corporate_actions
 from .fees import fee_cents
 from .shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger, rounded_broker_fee_cents, to_cents
 from ...cancel_dispatch import CancelNotDispatched
@@ -48,9 +49,10 @@ class SharedOrderCoordinator:
     def __init__(self, ledger: SharedAccountLedger, *, broker,
                  require_market_session: bool = True,
                  market_clock: Callable[[], datetime] | None = None,
-                 fee_rule: bool | None = None):
+                 fee_rule: bool | None = None, ca_cash_mode: str | None = None):
         self.ledger, self.broker = ledger, broker
         self._fee_rule = fee_rule
+        self._ca_cash_mode = ca_cash_mode
         self.require_market_session = require_market_session
         self.market_clock = market_clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
 
@@ -61,6 +63,19 @@ class SharedOrderCoordinator:
             return self._fee_rule
         from ..core.config import settings
         return bool(getattr(settings, "SHARED_ACCOUNT_FEE_RULE", True))
+
+    @property
+    def ca_cash_mode(self) -> str:
+        if self._ca_cash_mode is not None:
+            return self._ca_cash_mode
+        from ..core.config import settings
+        return getattr(settings, "SHARED_ACCOUNT_CA_CASH", "receivable")
+
+    def scan_corporate_actions(self, *, only: list[str] | None = None, force: bool = False) -> list[dict]:
+        """Record new dividends/bonus shares from QMT's ex-rights factors (see corporate_actions.scan)."""
+        today = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        return corporate_actions.scan(self.ledger, self.broker, today, cash_mode=self.ca_cash_mode,
+                                      only=only, force=force)
 
     def _require_session(self) -> datetime:
         current = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
@@ -91,17 +106,26 @@ class SharedOrderCoordinator:
         completely empty account cannot prove identity through this contract;
         it needs a separate verified account-info read before opening trading.
         """
-        token = self.ledger.observation_token() if reconcile else None
-        rows = self.broker.get_positions()
-        if not isinstance(rows, list) or not rows:
-            raise AccountBlocked("broker account identity unavailable from positions")
-        for row in rows:
-            if (not isinstance(row, dict) or not row.get("account_id")
-                    or str(row["account_id"]) != self.ledger.broker_account):
-                raise AccountBlocked("broker position account identity mismatch")
         if reconcile:
+            self.scan_corporate_actions()
+        for attempt in range(2):
+            token = self.ledger.observation_token() if reconcile else None
+            rows = self.broker.get_positions()
+            if not isinstance(rows, list) or not rows:
+                raise AccountBlocked("broker account identity unavailable from positions")
+            for row in rows:
+                if (not isinstance(row, dict) or not row.get("account_id")
+                        or str(row["account_id"]) != self.ledger.broker_account):
+                    raise AccountBlocked("broker position account identity mismatch")
+            if not reconcile:
+                return rows
+            # Bonus shares may arrive before today's scan saw their event: look those securities up first, then
+            # read the broker again so the optimistic guard still covers the ledger change the scan made.
+            differing = self.ledger.share_differences(rows)
+            if attempt == 0 and differing and self.scan_corporate_actions(only=differing):
+                continue
             self.ledger.reconcile_positions(rows, expected_token=token)
-        return rows
+            return rows
 
     @staticmethod
     def _retry_observation(observe):
@@ -639,7 +663,11 @@ class SharedOrderCoordinator:
         for owned in snapshot["positions"]:
             qty = owned["quantity"]
             actual = rows.get(owned["security"])
-            if (actual.get("volume", 0) if actual is not None else 0) != qty:
+            broker_qty = actual.get("volume", 0) if actual is not None else 0
+            # A security locked alone (corporate-action shares not yet reconciled) must not hide the rest of the
+            # account: value the ledger's shares at the broker's per-share mark.
+            locked_alone = owned["blocked"] and not snapshot["blocked"] and broker_qty > 0
+            if broker_qty != qty and not locked_alone:
                 raise AccountBlocked("pending snapshot quantity requires execution reconciliation before valuation")
             if qty <= 0:
                 continue
@@ -648,6 +676,8 @@ class SharedOrderCoordinator:
             mark = Decimal(str(actual["market_value"]))
             if not mark.is_finite() or mark < 0:
                 raise AccountBlocked("invalid broker valuation")
+            if broker_qty != qty:
+                mark = mark * qty / broker_qty
             # Broker double representation may have harmless trailing noise;
             # quantization changes displayed mark, never broker cash.
             value += mark.quantize(Decimal("0.01"))

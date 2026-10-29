@@ -7,6 +7,7 @@ A gateway is "not writable" when /health is unreachable, connected=false or writ
 ledger is blocked. A core disarms writes after any failed financial call and only re-arms on reconnect (midnight or
 a QMT restart), so without this check Policy's orders are refused for the rest of the day with nobody noticing.
 Checked only on weekdays 09:25-11:31 and 12:58-15:10 (past the close, so a lock-out near 15:00 still mails); an incident must last 3 minutes before it mails.
+The same run also mails new dividend/bonus-share events that need a look (receivables awaiting approval, manual cases).
 The SMTP settings are read at run time from Policy's .env (SMTP_SENDER / SMTP_PASSWORD / SMTP_RECEIVER) and are
 never printed or logged.
 """
@@ -17,6 +18,7 @@ import sqlite3
 import time
 import urllib.request
 from datetime import datetime
+from decimal import Decimal
 from email.header import Header
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -82,6 +84,59 @@ def check(port: str, ledger: Path) -> str | None:
     return None
 
 
+def corporate_action_notice(state: dict, now: datetime) -> None:
+    """Mail once per new or changed open/manual dividend or bonus-share event (docs/upgrade/corporate_actions_design.md).
+
+    The first run of each day also asks each gateway to look up QMT's ex-rights factors, so a gateway no strategy
+    reads (8003 today) still records its events. Receivables wait for the user's approval in the Claude session."""
+    today = now.strftime("%Y%m%d")
+    if state.get("ca_scan_day") != today:
+        for port in GATEWAYS:
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/corporate-actions/scan", method="POST", data=b"")
+                urllib.request.urlopen(req, timeout=120).close()
+            except Exception as exc:
+                log(f"{port} corporate-action scan failed: {type(exc).__name__}")
+        state["ca_scan_day"] = today
+    seen = state.setdefault("ca_notified", [])
+    lines = []
+    for port, (label, ledger) in GATEWAYS.items():
+        if not ledger.exists():
+            continue
+        db = sqlite3.connect(f"file:{ledger.as_posix()}?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+        try:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='corporate_actions'").fetchone():
+                continue
+            rows = db.execute("SELECT * FROM corporate_actions WHERE state IN ('OPEN','MANUAL') ORDER BY ex_date").fetchall()
+        finally:
+            db.close()
+        for e in rows:
+            key = f"{port}:{e['event_id']}:{e['state']}:{e['cash_state']}:{e['shares_booked']}:{len(e['note'])}"
+            if key in seen:
+                continue
+            seen.append(key)
+            what = []
+            if e["cash_cents"]:
+                what.append(f"现金 {e['entitled_qty']}股×{e['cash_per_share']}元 = {e['cash_cents'] / 100:.2f}元（{e['cash_state']}）")
+            if Decimal(e["shares_expected"]) > 0 and e["shares_booked"] is None:
+                what.append(f"送转股应得 {e['shares_expected']} 股，尚未到账")
+            ask = ""
+            if e["state"] == "OPEN" and e["cash_state"] == "RECEIVABLE":
+                ask = f"\n  请核对后在 Claude 窗口回复：同意入账 {e['event_id']}（{label}）"
+            elif e["state"] == "MANUAL":
+                ask = "\n  这个事件需要人工决定，请在 Claude 窗口里处理。"
+            lines.append(f"- {label} {e['event_id']} 归属 {e['owner']}，登记日 {e['record_date']}\n  "
+                         + "；".join(what) + (f"\n  备注：{e['note']}" if e["note"] else "") + ask)
+    del seen[:-500]
+    if lines:
+        send_mail(f"[qmt_gate] 分红送转：{len(lines)} 项需要你看一眼",
+                  "网关根据 QMT 除权因子和登记日持股算出以下事件：\n\n" + "\n\n".join(lines)
+                  + "\n\n说明：股票分红在模拟/实盘柜台确认会按时发放之前，都先记为应收，等你同意后再入账；"
+                    "ETF 分红一律等你同意。送转股到账时网关会自动核对数量入账，对不上只锁这一只股票。")
+        log(f"corporate-action notice mailed: {len(lines)} item(s)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--test", action="store_true")
@@ -120,6 +175,10 @@ def main() -> None:
             s["alerted"] = True
             log(f"{port} alert mail sent: {reason}")
         state[port] = s
+    try:
+        corporate_action_notice(state, now)
+    except Exception as exc:
+        log(f"corporate-action notice failed: {type(exc).__name__}: {exc}")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
