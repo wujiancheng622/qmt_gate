@@ -237,7 +237,8 @@ def _operator_ledger() -> SharedAccountLedger:
 @router.get("/corporate-actions")
 async def get_corporate_actions(since: str = ""):
     """Recorded dividends/bonus shares (recent or unsettled); for the operator's notices, no strategy token."""
-    return {"events": await _call_api(_operator_ledger().corporate_action_list, since=since)}
+    return {"cash_mode": settings.SHARED_ACCOUNT_CA_CASH,
+            "events": await _call_api(_operator_ledger().corporate_action_list, since=since)}
 
 
 @router.post("/corporate-actions/scan")

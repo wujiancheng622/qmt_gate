@@ -132,8 +132,8 @@ def corporate_action_notice(state: dict, now: datetime) -> None:
     if lines:
         send_mail(f"[qmt_gate] 分红送转：{len(lines)} 项需要你看一眼",
                   "网关根据 QMT 除权因子和登记日持股算出以下事件：\n\n" + "\n\n".join(lines)
-                  + "\n\n说明：股票分红在模拟/实盘柜台确认会按时发放之前，都先记为应收，等你同意后再入账；"
-                    "ETF 分红一律等你同意。送转股到账时网关会自动核对数量入账，对不上只锁这一只股票。")
+                  + "\n\n说明：实盘股票分红在除息日自动入账（不会出现在这封邮件里，次日现金差值报告核对）；"
+                    "ETF 分红和模拟盘的分红一律等你同意后再入账。送转股到账时网关会自动核对数量入账，对不上只锁这一只股票。")
         log(f"corporate-action notice mailed: {len(lines)} item(s)")
 
 
