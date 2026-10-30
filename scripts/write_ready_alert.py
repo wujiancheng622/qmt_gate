@@ -171,7 +171,13 @@ def main() -> None:
                       f"{label} 从 {began} 起不能下单。\n原因：{reason}\n\n"
                       "影响：这期间该网关上所有策略（Policy、etf_r5 等）的新委托都会被拒绝。\n"
                       "处理：先看 /health 的 write_block_reason；核心写入被关闭时需要人工确认无未知委托后重启网关；"
-                      "账本被锁时需要先核对柜台与账本。恢复后会再发一封邮件。")
+                      "账本被锁时需要先核对柜台与账本。恢复后会再发一封邮件。"
+                      + ("\n\n原因是 not connected 时，QMT 里的 QMT_GATE_REAL_RW / 模拟策略多半已被 QMT 自己停掉"
+                         "（券商断线后 QMT 约 4 秒就会停策略，不会自己拉起）。请在 QMT 的“模型交易”里看策略状态；"
+                         "若是“停止”，需要完整退出并重开 QMT（不用删策略），仍不行再点一次运行。"
+                         "若弹出“防外接”提示，说明券商域名被 Clash 解析成了 198.18.x.x 假地址，"
+                         "请检查 Clash 的 fake-ip-filter 里是否有 +.gjzq.com.cn。"
+                         if reason.startswith("not connected") else ""))
             s["alerted"] = True
             log(f"{port} alert mail sent: {reason}")
         state[port] = s
