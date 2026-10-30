@@ -59,7 +59,7 @@ def main() -> None:
         del rows[:-60]
         text = "首次记录（作为基准）" if change is None else f"比上次变化 {change:+} 元"
         mark = "  ⚠️ 超过 50 元，请看一眼（费用规则偏差、分红到账或手动交易）" if flagged else ""
-        print(f"{label}: 柜台现金 {broker} − 策略现金合计 {strategies} + 已分配本金 {allocated} = 差值 {diff}；{text}{mark}")
+        print(f"{label}: 柜台现金 {broker} - 策略现金合计 {strategies} + 已分配本金 {allocated} = 差值 {diff}；{text}{mark}")
         if booked[0] or booked[1] or receivable:
             print(f"    分红送转：上次以来入账分红 {Decimal(booked[0]) / 100} 元、扣红利税 {Decimal(booked[1]) / 100} 元；"
                   f"待确认的应收分红 {receivable} 元（到账后会让差值上跳这么多）")
