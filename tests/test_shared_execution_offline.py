@@ -695,21 +695,105 @@ def test_void_lost_orders_restores_cash_and_shares_and_unblocks_only_when_it_mat
                                 {"stock_code": "510300.SH", "volume": 100, "can_use_volume": 0}])
 
 
-def test_adopt_unassigned_hands_hand_bought_etf_to_the_stock_strategy_without_cash(make_coordinator):
-    ledger, broker, sender = make_coordinator()
+class HoldingBroker(FakeBroker):
+    """A broker that also holds what `held` says, as hand-bought shares would appear."""
+
+    def __init__(self, held):
+        super().__init__()
+        self.held = held
+
+    def get_positions(self):
+        return super().get_positions() + [{"account_id": "broker-mock", "stock_code": code, "volume": qty,
+                                           "can_use_volume": qty, "market_value": qty * 4}
+                                          for code, qty in self.held.items()]
+
+
+def _owner(ledger, security):
+    with ledger._transaction() as db:
+        row = db.execute("SELECT owner FROM instruments WHERE security=?", (security,)).fetchone()
+    return row[0] if row else None
+
+
+def _finish_unfilled(ledger, status):
+    intent = status["intent_id"]
+    ledger.bind_child(intent, time.strftime("%Y%m%d"), "SZ", "9", 100)
+    ledger.observe_child(time.strftime("%Y%m%d"), "SZ", "9", 54, 0)
+    ledger.mark_send_complete(intent, full_child_set_verified=True)
+    ledger.settle(intent, 0)
+
+
+def test_adopt_holding_hands_hand_bought_shares_to_a_strategy_without_cash(make_coordinator):
+    ledger, _, sender = make_coordinator(HoldingBroker({"159915.SZ": 20000, "000001.SZ": 500, "513300.SH": 300}))
     cash = ledger.view("policy")["accounting_cash"]
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('159915.SZ','ETF','UNASSIGNED',20000,0,0)")
-        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',100,100,1)")
+        db.execute("INSERT INTO instruments VALUES('159915.SZ','ETF','UNASSIGNED',19000,0,0)")  # stale after hand trades
+        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',300,300,1)")
+    with pytest.raises(AccountBlocked, match="differ"):
+        sender.adopt_holding("policy", "159915.SZ", 19000)
     with pytest.raises(AccountBlocked):
-        ledger.adopt_unassigned("513300.SH", "policy", "a blocked security stays put")
+        sender.adopt_holding("policy", "513300.SH", 300)
     with pytest.raises(AccountBlocked):
-        ledger.adopt_unassigned("600036.SH", "etf_probe", "only UNASSIGNED shares can be adopted")
-    assert ledger.adopt_unassigned("159915.SZ", "policy", "user takes over") is True
-    assert ledger.adopt_unassigned("159915.SZ", "policy", "user takes over") is False
+        sender.adopt_holding("etf_probe", "600036.SH", 1000)
+    with pytest.raises(AccountBlocked):
+        sender.adopt_holding("etf_probe", "000001.SZ", 500)                  # an ETF strategy cannot hold a stock
+    assert sender.adopt_holding("policy", "159915.SZ", 20000) is True
+    assert sender.adopt_holding("policy", "159915.SZ", 20000) is False
+    assert sender.adopt_holding("policy", "000001.SZ", 500) is True          # no ledger row before
     view = ledger.view("policy")
     assert view["accounting_cash"] == cash
-    assert {"159915.SZ": 20000}.items() <= {p["security"]: p["quantity"] for p in view["positions"]}.items()
+    held = {p["security"]: p["quantity"] for p in view["positions"]}
+    assert held["159915.SZ"] == 20000 and held["000001.SZ"] == 500
+    sender._check_broker_identity_and_positions()                            # the next reconcile does not lock
+
+
+def test_first_buy_claims_a_new_security_and_a_refused_buy_leaves_no_trace(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    sender.submit("policy", StrategyOrder("new", "000001.SZ", 100, 23, "4.00", "5"))
+    assert _owner(ledger, "000001.SZ") == "policy"
+    with pytest.raises(AdmissionRejected, match="belongs to another"):       # an ETF strategy cannot claim a stock
+        sender.submit("etf_probe", StrategyOrder("stock", "000002.SZ", 100, 23, "4.00", "5"))
+    assert _owner(ledger, "000002.SZ") is None
+    with pytest.raises(AdmissionRejected, match="belongs to another"):       # not a stock or a fund
+        sender.submit("policy", StrategyOrder("bond", "113001.SH", 100, 23, "4.00", "5"))
+    assert _owner(ledger, "113001.SH") is None
+    with pytest.raises(AdmissionRejected, match="cash"):                     # the claim rolls back with the reservation
+        sender.submit("policy", StrategyOrder("big", "000003.SZ", 900000, 23, "4.00", "5"))
+    assert _owner(ledger, "000003.SZ") is None
+
+
+def test_a_held_security_refuses_the_other_strategy_until_sold_out(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test")
+    first = sender.submit("etf_probe", buy("first"))
+    with pytest.raises(AdmissionRejected, match="belongs to another"):       # in flight, not yet filled
+        sender.submit("etf_r5", buy("r5-1"))
+    assert len(broker.calls) == 1
+    _finish_unfilled(ledger, first)                                          # nothing filled: released at once
+    second = sender.submit("etf_r5", buy("r5-2"))
+    assert _owner(ledger, "510300.SH") == "etf_r5"
+    assert second["intent_id"] and len(broker.calls) == 2
+
+
+def test_shares_the_ledger_does_not_know_block_a_claim(make_coordinator):
+    ledger, broker, sender = make_coordinator(HoldingBroker({"000001.SZ": 500, "513300.SH": 300}))
+    with ledger._transaction() as db:
+        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',300,300,0)")
+    for code in ("000001.SZ", "513300.SH"):
+        with pytest.raises(AdmissionRejected, match="belongs to another"):
+            sender.submit("policy", StrategyOrder("hand-" + code, code, 100, 23, "4.00", "5"))
+    assert broker.calls == [] and _owner(ledger, "000001.SZ") is None
+
+
+def test_claim_waits_for_bonus_shares_due_to_the_seller(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    with ledger._transaction() as db:
+        db.execute("INSERT INTO corporate_actions(event_id,security,ex_date,record_date,owner,entitled_qty,cash_per_share,"
+                   "bonus_per_share,gift_per_share,cash_cents,cash_state,shares_expected,state,source,evidence,created_at,"
+                   "updated_at) VALUES('e','510300.SH','20261101','20261031','etf_probe',100,'0','1','0',0,'NONE','100',"
+                   "'OPEN','QMT_FACTOR','x',1,1)")
+    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test")
+    with pytest.raises(AdmissionRejected, match="belongs to another"):
+        sender.submit("etf_r5", buy("r5"))
 
 
 def test_reassign_security_moves_only_an_empty_idle_security_within_its_asset_class(make_coordinator):

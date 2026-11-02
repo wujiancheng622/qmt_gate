@@ -381,6 +381,7 @@ class SharedOrderCoordinator:
         # Another strategy's concurrent order changes the ledger mid-observation;
         # nothing is reserved or sent yet, so simply observe again.
         positions = self._retry_observation(self._check_broker_identity_and_positions)
+        held = next((p["volume"] for p in positions if p["stock_code"] == request.stock_code), 0)
         if side == "SELL":
             native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
             owned = next((p for p in self.ledger.view(strategy)['positions']
@@ -398,7 +399,7 @@ class SharedOrderCoordinator:
         intent = self.ledger.reserve(
             strategy, request.request_id, request.stock_code, side, request.volume,
             limit, fees, intent_id=proposed_id, trade_day=day,
-            order_remark=remark, submission=submission,
+            order_remark=remark, submission=submission, broker_held=held,
         )
         if intent != proposed_id:
             return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
@@ -419,6 +420,13 @@ class SharedOrderCoordinator:
         self.ledger.save_provisional_ack(intent, str(reply))
         return {"intent_id":intent,"status":"UNKNOWN","provisional_order_id":str(reply),
                 "sent_again":False}
+
+    def adopt_holding(self, strategy: str, security: str, quantity: int) -> bool:
+        """Move a hand-bought holding to `strategy`, checked against the broker (Policy's page does this on add)."""
+        positions = self._retry_observation(self._check_broker_identity_and_positions)
+        held = next((p for p in positions if p["stock_code"] == security), {})
+        return self.ledger.adopt_holding(security, strategy, quantity, held.get("volume", 0),
+                                         held.get("can_use_volume", 0), "added by hand in the strategy's page")
 
     @staticmethod
     def _broker_side(row: dict) -> str:

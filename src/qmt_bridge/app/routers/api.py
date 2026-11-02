@@ -215,6 +215,11 @@ class StrategyOrderPayload(BaseModel):
     send_price: str | None = None
 
 
+class HoldingAdoptionPayload(BaseModel):
+    stock_code: str = Field(..., min_length=9, max_length=20)
+    quantity: int = Field(..., gt=0, strict=True)
+
+
 def _authorized_ledger(strategy_id: str, token: str | None) -> SharedAccountLedger:
     if settings.SHARED_ACCOUNT_MODE == "off":
         raise HTTPException(status_code=404, detail="Shared account is disabled")
@@ -296,6 +301,15 @@ async def get_strategy_order(strategy_id: str, intent_id: str,
     if order["strategy_id"] != strategy_id:
         raise HTTPException(status_code=404, detail="No order under this strategy")
     return order
+
+
+@router.post("/strategy-accounts/{strategy_id}/holdings")
+async def adopt_strategy_holding(strategy_id: str, payload: HoldingAdoptionPayload,
+                                 x_strategy_token: str | None = Header(None)):
+    """Take over shares bought by hand; the quantity must equal the broker's holding."""
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return {"adopted": await _call_api(coordinator.adopt_holding, strategy_id, payload.stock_code, payload.quantity)}
 
 
 @router.post("/strategy-accounts/{strategy_id}/orders", status_code=202)

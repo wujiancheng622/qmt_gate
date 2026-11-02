@@ -25,6 +25,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import corporate_actions as ca
+from .fees import is_fund
 
 
 class AccountBlocked(RuntimeError):
@@ -474,13 +475,18 @@ class SharedAccountLedger:
         """A stock strategy may also hold ETFs (Policy does, user's decision 2026-11-02); an ETF strategy holds only ETFs."""
         return strategy_kind == asset_type or (strategy_kind == "STOCK" and asset_type == "ETF")
 
-    def register_security(self, security: str, asset_type: str, owner: str) -> None:
-        """Preapprove a verified instrument, never infer asset class from ticker.
+    @staticmethod
+    def _asset_type(security: str) -> str | None:
+        """STOCK or ETF of a Shanghai/Shenzhen code seen for the first time; None for anything else, which stays refused."""
+        code, _, market = security.partition(".")
+        if market not in ("SH", "SZ"):
+            return None
+        if is_fund(code):
+            return "ETF"
+        return "STOCK" if code.startswith(("60", "68") if market == "SH" else ("00", "30")) else None
 
-        Usage convention (user's decision, 2026-10-20): one security belongs to exactly one strategy, and the user
-        guarantees by hand that a stock strategy and an ETF strategy never trade the same security. Two strategies
-        wanting the same security is therefore not a supported case; it is simply refused at order time (the owner
-        check in reserve()), with no extra handling."""
+    def register_security(self, security: str, asset_type: str, owner: str) -> None:
+        """Preassign an instrument. Not needed in daily use: a strategy's first buy claims it (reserve())."""
         if not security or asset_type not in ("STOCK", "ETF"):
             raise ValueError("verified security and asset class required")
         with self._transaction() as db:
@@ -552,32 +558,62 @@ class SharedAccountLedger:
                        ("reassign:%s:%s" % (security, time.time_ns()), row["owner"], owner, 0, reason, time.time()))
             return True
 
-    def adopt_unassigned(self, security: str, owner: str, reason: str) -> bool:
-        """Hand shares the user bought by hand (UNASSIGNED) to a strategy, so it can manage them.
+    def adopt_holding(self, security: str, owner: str, quantity: int, broker_held: int, broker_sellable: int,
+                      reason: str) -> bool:
+        """Hand shares the user bought by hand to a strategy, so it can manage them.
 
-        No cash moves: the strategy did not pay for them, and it receives the proceeds when it sells. A quantity that
-        differs from the counter locks the ledger at the next reconcile, as for any owned security. Audited with amount 0.
-        Idempotent: already owned by `owner` returns False."""
+        No cash moves: the strategy did not pay for them, and it receives the proceeds when it sells. The whole broker
+        holding moves at once: a stated quantity that differs is refused here instead of locking the ledger at the next
+        reconcile. Audited with amount 0. Idempotent: already owned by `owner` at that quantity returns False."""
         if not security or not owner or not reason:
             raise ValueError("security, new owner and reason required")
+        if quantity <= 0 or quantity != broker_held:
+            raise AccountBlocked(f"stated {quantity} shares differ from the {broker_held} held at the broker")
         with self._transaction() as db:
             self._control(db)
             row = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
-            if row is None:
-                raise AccountBlocked("security not registered")
-            if row["owner"] == owner:
+            if row is not None and row["owner"] == owner and row["quantity"] == quantity:
                 return False
-            if row["owner"] != "UNASSIGNED" or row["blocked"]:
-                raise AccountBlocked("only an unblocked UNASSIGNED security can be adopted")
+            if row is not None and (row["owner"] != "UNASSIGNED" or row["blocked"]):
+                raise AccountBlocked("only an unblocked unowned holding can be adopted")
+            asset_type = row["asset_type"] if row is not None else self._asset_type(security)
             kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (owner,)).fetchone()
-            if kind is None or not self._can_own(kind[0], row["asset_type"]):
+            if asset_type is None or kind is None or not self._can_own(kind[0], asset_type):
                 raise AccountBlocked("strategy cannot own this asset class")
             if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone():
                 raise AccountBlocked("security has orders in flight")
-            db.execute("UPDATE instruments SET owner=? WHERE security=?", (owner, security))
+            db.execute("INSERT INTO instruments VALUES(?,?,?,?,?,0) ON CONFLICT(security) DO UPDATE SET "
+                       "owner=excluded.owner,quantity=excluded.quantity,sellable=excluded.sellable",
+                       (security, asset_type, owner, quantity, broker_sellable))
             db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
                        ("adopt:%s:%s" % (security, time.time_ns()), "UNASSIGNED", owner, 0, reason, time.time()))
             return True
+
+    def _claim_on_first_buy(self, db: sqlite3.Connection, strategy: str, security: str,
+                            position: sqlite3.Row | None, broker_held: int | None) -> sqlite3.Row | None:
+        """The first buyer owns an empty security (user's decision, 2026-11-02); selling out releases it.
+
+        Returns the instrument row, unchanged when something still holds the security: ledger shares, an unsettled
+        order, bonus shares due, or shares at the broker the ledger does not know (bought by hand, not yet adopted)."""
+        if broker_held != 0 or (position is not None and position["owner"] == strategy):
+            return position
+        if position is None:
+            asset_type = self._asset_type(security)
+            if asset_type is None:
+                return None
+            db.execute("INSERT INTO instruments VALUES(?,?,?,?,?,0)", (security, asset_type, strategy, 0, 0))
+        else:
+            if (position["quantity"] or position["blocked"]
+                    or db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone()
+                    or any(Decimal(e["shares_expected"]) > 0 for e in db.execute(
+                        "SELECT shares_expected FROM corporate_actions WHERE security=? AND shares_booked IS NULL "
+                        "AND state IN ('OPEN','MANUAL')", (security,)))):
+                return position
+            db.execute("UPDATE instruments SET owner=? WHERE security=?", (strategy, security))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   ("claim:%s:%s" % (security, time.time_ns()),
+                    position["owner"] if position is not None else "UNASSIGNED", strategy, 0, "first buy", time.time()))
+        return db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
 
     def reserve(
         self, strategy: str, request_id: str, security: str, side: str,
@@ -585,8 +621,11 @@ class SharedAccountLedger:
         *, intent_id: str, trade_day: str, freshness_seconds: float = 30,
         order_remark: str = "",
         submission: str | None = None,
+        broker_held: int | None = None,
     ) -> str:
-        """Atomic admission and reservation; repeated request never resubmits."""
+        """Atomic admission and reservation; repeated request never resubmits.
+
+        `broker_held` is the broker's quantity of this security; without it a buy cannot claim an empty security."""
         if (not strategy or not request_id or not intent_id or not security
                 or side not in ("BUY", "SELL") or len(trade_day) != 8
                 or not trade_day.isdigit()
@@ -616,6 +655,13 @@ class SharedAccountLedger:
             if (not ctrl["trading_enabled"] or ctrl["blocked"]
                     or time.time() - ctrl["observed_at"] > freshness_seconds):
                 raise AccountBlocked("account not ready for new orders")
+            acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
+            position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
+            if side == "BUY":
+                position = self._claim_on_first_buy(db, strategy, security, position, broker_held)
+            if (not acct or not position or position["owner"] != strategy
+                    or not self._can_own(acct["asset_type"], position["asset_type"]) or position["blocked"]):
+                raise AccountBlocked("instrument is unowned or belongs to another strategy")
             # Different strategies and securities may trade concurrently while
             # each intent's own cash/shares remain reserved. UNKNOWN is not a
             # license to re-send the same security under another request ID.
@@ -624,11 +670,6 @@ class SharedAccountLedger:
             if any(not (side == 'SELL' and row['strategy_id'] == strategy
                         and self._closed_buy_execution(db, row)) for row in pending_orders):
                 raise AccountBlocked("another unsettled intent owns this security")
-            acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
-            position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
-            if (not acct or not position or position["owner"] != strategy
-                    or not self._can_own(acct["asset_type"], position["asset_type"]) or position["blocked"]):
-                raise AccountBlocked("instrument is unowned or belongs to another strategy")
             reserve = 0
             if side == "BUY":
                 reserve = quantity * price_cap_cents + fee_cap_cents
