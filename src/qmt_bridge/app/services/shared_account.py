@@ -256,7 +256,7 @@ class SharedAccountLedger:
                         raise ValueError("opening position requires explicit ownership and shares")
                     if h.owner != "UNASSIGNED":
                         kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (h.owner,)).fetchone()[0]
-                        if kind != h.asset_type:
+                        if not self._can_own(kind, h.asset_type):
                             raise AccountBlocked("opening holding asset kind conflicts with strategy")
                     seen.add(h.security)
                     db.execute("INSERT INTO instruments(security,asset_type,owner,quantity,sellable) VALUES(?,?,?,?,?)",
@@ -469,6 +469,11 @@ class SharedAccountLedger:
             if security:
                 db.execute("UPDATE instruments SET blocked=1 WHERE security=?", (security,))
 
+    @staticmethod
+    def _can_own(strategy_kind: str, asset_type: str) -> bool:
+        """A stock strategy may also hold ETFs (Policy does, user's decision 2026-11-02); an ETF strategy holds only ETFs."""
+        return strategy_kind == asset_type or (strategy_kind == "STOCK" and asset_type == "ETF")
+
     def register_security(self, security: str, asset_type: str, owner: str) -> None:
         """Preapprove a verified instrument, never infer asset class from ticker.
 
@@ -481,7 +486,7 @@ class SharedAccountLedger:
         with self._transaction() as db:
             self._control(db)
             kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (owner,)).fetchone()
-            if kind is None or kind[0] != asset_type:
+            if kind is None or not self._can_own(kind[0], asset_type):
                 raise AccountBlocked("strategy cannot own this asset class")
             old = db.execute("SELECT owner,asset_type FROM instruments WHERE security=?", (security,)).fetchone()
             if old:
@@ -536,7 +541,7 @@ class SharedAccountLedger:
             if row["owner"] == owner:
                 return False
             kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (owner,)).fetchone()
-            if kind is None or kind[0] != row["asset_type"]:
+            if kind is None or not self._can_own(kind[0], row["asset_type"]):
                 raise AccountBlocked("strategy cannot own this asset class")
             if row["quantity"] or row["sellable"] or row["blocked"]:
                 raise AccountBlocked("only an empty, unblocked security can change owner")
@@ -545,6 +550,33 @@ class SharedAccountLedger:
             db.execute("UPDATE instruments SET owner=? WHERE security=?", (owner, security))
             db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
                        ("reassign:%s:%s" % (security, time.time_ns()), row["owner"], owner, 0, reason, time.time()))
+            return True
+
+    def adopt_unassigned(self, security: str, owner: str, reason: str) -> bool:
+        """Hand shares the user bought by hand (UNASSIGNED) to a strategy, so it can manage them.
+
+        No cash moves: the strategy did not pay for them, and it receives the proceeds when it sells. A quantity that
+        differs from the counter locks the ledger at the next reconcile, as for any owned security. Audited with amount 0.
+        Idempotent: already owned by `owner` returns False."""
+        if not security or not owner or not reason:
+            raise ValueError("security, new owner and reason required")
+        with self._transaction() as db:
+            self._control(db)
+            row = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
+            if row is None:
+                raise AccountBlocked("security not registered")
+            if row["owner"] == owner:
+                return False
+            if row["owner"] != "UNASSIGNED" or row["blocked"]:
+                raise AccountBlocked("only an unblocked UNASSIGNED security can be adopted")
+            kind = db.execute("SELECT asset_type FROM strategies WHERE strategy_id=?", (owner,)).fetchone()
+            if kind is None or not self._can_own(kind[0], row["asset_type"]):
+                raise AccountBlocked("strategy cannot own this asset class")
+            if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone():
+                raise AccountBlocked("security has orders in flight")
+            db.execute("UPDATE instruments SET owner=? WHERE security=?", (owner, security))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       ("adopt:%s:%s" % (security, time.time_ns()), "UNASSIGNED", owner, 0, reason, time.time()))
             return True
 
     def reserve(
@@ -595,7 +627,7 @@ class SharedAccountLedger:
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
             position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
             if (not acct or not position or position["owner"] != strategy
-                    or position["asset_type"] != acct["asset_type"] or position["blocked"]):
+                    or not self._can_own(acct["asset_type"], position["asset_type"]) or position["blocked"]):
                 raise AccountBlocked("instrument is unowned or belongs to another strategy")
             reserve = 0
             if side == "BUY":

@@ -695,12 +695,30 @@ def test_void_lost_orders_restores_cash_and_shares_and_unblocks_only_when_it_mat
                                 {"stock_code": "510300.SH", "volume": 100, "can_use_volume": 0}])
 
 
+def test_adopt_unassigned_hands_hand_bought_etf_to_the_stock_strategy_without_cash(make_coordinator):
+    ledger, broker, sender = make_coordinator()
+    cash = ledger.view("policy")["accounting_cash"]
+    with ledger._transaction() as db:
+        db.execute("INSERT INTO instruments VALUES('159915.SZ','ETF','UNASSIGNED',20000,0,0)")
+        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',100,100,1)")
+    with pytest.raises(AccountBlocked):
+        ledger.adopt_unassigned("513300.SH", "policy", "a blocked security stays put")
+    with pytest.raises(AccountBlocked):
+        ledger.adopt_unassigned("600036.SH", "etf_probe", "only UNASSIGNED shares can be adopted")
+    assert ledger.adopt_unassigned("159915.SZ", "policy", "user takes over") is True
+    assert ledger.adopt_unassigned("159915.SZ", "policy", "user takes over") is False
+    view = ledger.view("policy")
+    assert view["accounting_cash"] == cash
+    assert {"159915.SZ": 20000}.items() <= {p["security"]: p["quantity"] for p in view["positions"]}.items()
+
+
 def test_reassign_security_moves_only_an_empty_idle_security_within_its_asset_class(make_coordinator):
     ledger, broker, sender = make_coordinator()
     ledger.add_strategy("etf_r5", "ETF", 1_000_000, "step 3")
     ledger.register_security("510500.SH", "ETF", "etf_probe")
+    ledger.register_security("000001.SZ", "STOCK", "policy")
     with pytest.raises(AccountBlocked):
-        ledger.reassign_security("510500.SH", "policy", "stock strategy cannot own an ETF")
+        ledger.reassign_security("000001.SZ", "etf_r5", "an ETF strategy cannot own a stock")
     assert ledger.reassign_security("510500.SH", "etf_r5", "test leftover to R5") is True
     assert ledger.reassign_security("510500.SH", "etf_r5", "test leftover to R5") is False
     assert [p["security"] for p in ledger.view("etf_r5")["positions"]] == ["510500.SH"]
