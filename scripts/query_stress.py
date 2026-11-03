@@ -81,5 +81,45 @@ for name, q in cases:
     clear = s in (200, 400, 404, 422) and not (s == 500)
     results.append(report(f"error clarity: {name}", clear, f"status={s} {str(d)[:140]}"))
 
+# 5. financial reports (8002 only; skipped where this port says "not configured"): big full-market queries in
+# parallel must leave quotes and /health responsive, queue overflow must be a clean 429, oversize a fast 422
+s, d, _ = call("GET", "/api/v1/financial/status")
+if s == 503 and "not configured" in str(d):
+    print("SKIP financial (not configured on this port)")
+else:
+    big = {"codes": "all", "tables": ["ASHAREBALANCESHEET"], "start_period": "20250101", "end_period": "20251231"}
+    lat = {"tick": [], "health": []}
+    stop = []
+
+    def probe():
+        while not stop:
+            for k, path, q in (("tick", "/api/v1/tick", {"stock_code": "510300.SH"}), ("health", "/health", {})):
+                lat[k].append(call("GET", path, timeout=30, **q)[2])
+            time.sleep(0.1)
+
+    def fin(_):
+        for attempt in range(8):  # 429 = queue full; back off like the SDK does
+            st, body, secs = call("POST", "/api/v1/financial/query", big)
+            if st != 429:
+                return st, secs
+            time.sleep(2 * (attempt + 1))
+        return st, secs
+
+    with cf.ThreadPoolExecutor(1) as pe:
+        pf = pe.submit(probe)
+        t0 = time.time()
+        with cf.ThreadPoolExecutor(5) as ex:
+            got = list(ex.map(fin, range(5)))
+        stop.append(1)
+        pf.result()
+    p95 = sorted(lat["tick"])[int(len(lat["tick"]) * 0.95)] if lat["tick"] else 99
+    hmax = max(lat["health"] or [99])
+    results.append(report("financial 5 full-market balance queries at once (2 run, 3 wait)",
+                          all(st == 200 for st, _ in got) and p95 < 0.5 and hmax < 2,
+                          f"status={[st for st, _ in got]} secs={[round(x, 1) for _, x in got]} tick p95={p95 * 1000:.0f}ms "
+                          f"health max={hmax * 1000:.0f}ms {time.time() - t0:.1f}s"))
+    st, body, secs = call("POST", "/api/v1/financial/query", {"codes": "all", "tables": ["TOP10HOLDER"], "start_period": "20100101"})
+    results.append(report("financial oversize is 422", st == 422 and "cells" in str(body), f"status={st} {secs:.1f}s"))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

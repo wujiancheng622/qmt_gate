@@ -1,0 +1,3668 @@
+{
+"ASHAREINCOME": {
+"revenue_inc": {
+"07-12": [
+"revenue",
+29755,
+29911,
+29911
+],
+"13-18": [
+"revenue",
+29882,
+29990,
+29990
+],
+"19-26": [
+"revenue",
+29761,
+29982,
+29982
+]
+},
+"earned_premium": {
+"07-12": [
+"prem_earned",
+85,
+87,
+85
+],
+"13-18": [
+"prem_earned",
+86,
+88,
+86
+],
+"19-26": [
+"prem_earned",
+74,
+83,
+74
+]
+},
+"total_operating_cost": {
+"07-12": [
+"total_cogs",
+29824,
+30000,
+30000
+],
+"13-18": [
+"total_cogs",
+26670,
+30000,
+29998
+],
+"19-26": [
+"total_cogs",
+1569,
+30000,
+29968
+]
+},
+"research_expenses": {
+"07-12": [
+"rd_exp",
+8,
+8,
+8
+],
+"13-18": [
+"rd_exp",
+4504,
+6658,
+4570
+],
+"19-26": [
+"rd_exp",
+27277,
+27528,
+27344
+]
+},
+"surrender_value": {
+"07-12": [
+"prem_refund",
+53,
+55,
+53
+],
+"13-18": [
+"prem_refund",
+32,
+32,
+32
+],
+"19-26": [
+"prem_refund",
+25,
+25,
+25
+]
+},
+"net_payments": {
+"07-12": [
+"compens_payout",
+9,
+11,
+9
+],
+"13-18": [
+"compens_payout",
+5,
+5,
+5
+],
+"19-26": [
+"compens_payout",
+16,
+16,
+16
+]
+},
+"net_withdrawal_ins_con_res": {
+"07-12": [
+"reser_insur_liab",
+48,
+60,
+48
+],
+"13-18": [
+"reser_insur_liab",
+65,
+67,
+65
+],
+"19-26": [
+"reser_insur_liab",
+59,
+61,
+59
+]
+},
+"policy_dividend_expenses": {
+"07-12": [
+"div_payt",
+46,
+47,
+47
+],
+"13-18": [
+"div_payt",
+26,
+26,
+26
+],
+"19-26": [
+"div_payt",
+25,
+25,
+25
+]
+},
+"reinsurance_cost": {
+"07-12": [
+"reins_exp",
+38,
+38,
+38
+],
+"13-18": [
+"reins_exp",
+23,
+23,
+23
+],
+"19-26": [
+"reins_exp",
+24,
+25,
+25
+]
+},
+"change_income_fair_value": {
+"07-12": [
+"fv_value_chg_gain",
+6452,
+6518,
+6509
+],
+"13-18": [
+"fv_value_chg_gain",
+6820,
+6868,
+6863
+],
+"19-26": [
+"fv_value_chg_gain",
+16533,
+16596,
+16564
+]
+},
+"net_profit_excl_merged_int_inc": {
+"07-12": [
+"n_income_attr_p",
+32,
+685,
+685
+],
+"13-18": [
+"n_income_attr_p",
+14,
+172,
+172
+],
+"19-26": [
+"basic_eps",
+0,
+20,
+18
+]
+},
+"int_inc": {
+"07-12": [
+"int_income",
+292,
+825,
+578
+],
+"13-18": [
+"int_income",
+683,
+1232,
+985
+],
+"19-26": [
+"int_income",
+591,
+1132,
+1126
+]
+},
+"handling_chrg_comm_inc": {
+"07-12": [
+"n_commis_income",
+498,
+764,
+525
+],
+"13-18": [
+"n_commis_income",
+526,
+904,
+543
+],
+"19-26": [
+"n_commis_income",
+516,
+846,
+540
+]
+},
+"less_handling_chrg_comm_exp": {
+"07-12": [
+"comm_exp",
+218,
+227,
+219
+],
+"13-18": [
+"comm_exp",
+355,
+362,
+356
+],
+"19-26": [
+"comm_exp",
+332,
+334,
+332
+]
+},
+"other_bus_cost": {
+"07-12": [
+"other_bus_cost",
+389,
+458,
+453
+],
+"13-18": [
+"other_bus_cost",
+419,
+455,
+453
+],
+"19-26": [
+"other_bus_cost",
+463,
+490,
+485
+]
+},
+"plus_net_gain_fx_trans": {
+"07-12": [
+"forex_gain",
+725,
+769,
+756
+],
+"13-18": [
+"forex_gain",
+741,
+802,
+764
+],
+"19-26": [
+"forex_gain",
+779,
+786,
+782
+]
+},
+"il_net_loss_disp_noncur_asset": {
+"07-12": [
+null,
+0,
+0,
+0
+],
+"13-18": [
+"forex_gain",
+11,
+8865,
+268
+],
+"19-26": [
+"basic_eps",
+14,
+23078,
+23004
+]
+},
+"inc_tax": {
+"07-12": [
+"income_tax",
+28796,
+28856,
+28856
+],
+"13-18": [
+"income_tax",
+29383,
+29494,
+29491
+],
+"19-26": [
+"income_tax",
+29572,
+29635,
+29604
+]
+},
+"net_profit_excl_min_int_inc": {
+"07-12": [
+"n_income_attr_p",
+30000,
+30000,
+30000
+],
+"13-18": [
+"n_income_attr_p",
+29999,
+29999,
+29999
+],
+"19-26": [
+"n_income_attr_p",
+29999,
+29999,
+29999
+]
+},
+"less_int_exp": {
+"07-12": [
+"int_exp",
+187,
+205,
+193
+],
+"13-18": [
+"int_exp",
+350,
+358,
+351
+],
+"19-26": [
+"int_exp",
+347,
+351,
+347
+]
+},
+"other_bus_inc": {
+"07-12": [
+"oth_b_income",
+499,
+543,
+540
+],
+"13-18": [
+"oth_b_income",
+528,
+561,
+557
+],
+"19-26": [
+"oth_b_income",
+538,
+563,
+558
+]
+},
+"revenue": {
+"07-12": [
+"total_revenue",
+29813,
+29911,
+29911
+],
+"13-18": [
+"total_revenue",
+29907,
+29990,
+29990
+],
+"19-26": [
+"total_revenue",
+29775,
+29989,
+29989
+]
+},
+"total_expense": {
+"07-12": [
+"oper_cost",
+29151,
+29881,
+29322
+],
+"13-18": [
+"oper_cost",
+29263,
+29985,
+29409
+],
+"19-26": [
+"oper_cost",
+28310,
+29966,
+29369
+]
+},
+"less_taxes_surcharges_ops": {
+"07-12": [
+"biz_tax_surchg",
+29427,
+29558,
+29549
+],
+"13-18": [
+"biz_tax_surchg",
+29673,
+29913,
+29907
+],
+"19-26": [
+"biz_tax_surchg",
+29913,
+29994,
+29960
+]
+},
+"sale_expense": {
+"07-12": [
+"sell_exp",
+28277,
+28367,
+28364
+],
+"13-18": [
+"sell_exp",
+28671,
+28791,
+28788
+],
+"19-26": [
+"sell_exp",
+28067,
+28960,
+28927
+]
+},
+"less_gerl_admin_exp": {
+"07-12": [
+"admin_exp",
+29277,
+29433,
+29431
+],
+"13-18": [
+"admin_exp",
+27074,
+29427,
+29422
+],
+"19-26": [
+"admin_exp",
+29298,
+29429,
+29397
+]
+},
+"financial_expense": {
+"07-12": [
+"fin_exp",
+29273,
+29419,
+29416
+],
+"13-18": [
+"fin_exp",
+29228,
+29424,
+29420
+],
+"19-26": [
+"fin_exp",
+29299,
+29415,
+29382
+]
+},
+"less_impair_loss_assets": {
+"07-12": [
+"assets_impair_loss",
+26260,
+26416,
+26389
+],
+"13-18": [
+"assets_impair_loss",
+25106,
+28315,
+28307
+],
+"19-26": [
+"assets_impair_loss",
+22632,
+23121,
+23053
+]
+},
+"plus_net_invest_inc": {
+"07-12": [
+"invest_income",
+20192,
+20275,
+20269
+],
+"13-18": [
+"invest_income",
+24396,
+24558,
+24553
+],
+"19-26": [
+"invest_income",
+27317,
+27459,
+27430
+]
+},
+"incl_inc_invest_assoc_jv_entp": {
+"07-12": [
+"ass_invest_income",
+10486,
+11178,
+10682
+],
+"13-18": [
+"ass_invest_income",
+14106,
+14659,
+14255
+],
+"19-26": [
+"ass_invest_income",
+16895,
+17289,
+16969
+]
+},
+"oper_profit": {
+"07-12": [
+"operate_profit",
+30000,
+30000,
+30000
+],
+"13-18": [
+"operate_profit",
+30000,
+30000,
+30000
+],
+"19-26": [
+"operate_profit",
+29994,
+30000,
+29994
+]
+},
+"plus_non_oper_rev": {
+"07-12": [
+"non_oper_income",
+29325,
+29430,
+29428
+],
+"13-18": [
+"non_oper_income",
+29455,
+29607,
+29604
+],
+"19-26": [
+"non_oper_income",
+28881,
+28962,
+28932
+]
+},
+"less_non_oper_exp": {
+"07-12": [
+"non_oper_exp",
+28565,
+28697,
+28695
+],
+"13-18": [
+"non_oper_exp",
+28758,
+28939,
+28936
+],
+"19-26": [
+"non_oper_exp",
+29095,
+29175,
+29143
+]
+},
+"tot_profit": {
+"07-12": [
+"total_profit",
+30000,
+30000,
+30000
+],
+"13-18": [
+"total_profit",
+30000,
+30000,
+30000
+],
+"19-26": [
+"total_profit",
+29998,
+30000,
+29998
+]
+},
+"net_profit_incl_min_int_inc": {
+"07-12": [
+"n_income",
+29991,
+30000,
+30000
+],
+"13-18": [
+"n_income",
+29990,
+30000,
+30000
+],
+"19-26": [
+"n_income",
+29992,
+30000,
+29998
+]
+},
+"net_profit_incl_min_int_inc_after": {
+"07-12": [
+"n_income_attr_p",
+318,
+28826,
+28826
+],
+"13-18": [
+"n_income_attr_p",
+79,
+29277,
+29277
+],
+"19-26": [
+"operate_profit",
+15,
+29202,
+29202
+]
+},
+"minority_int_inc": {
+"07-12": [
+"minority_gain",
+23081,
+23169,
+23166
+],
+"13-18": [
+"minority_gain",
+23346,
+23445,
+23444
+],
+"19-26": [
+"minority_gain",
+23433,
+23470,
+23467
+]
+},
+"s_fa_eps_basic": {
+"07-12": [
+"basic_eps",
+29368,
+29618,
+29573
+],
+"13-18": [
+"basic_eps",
+29373,
+29542,
+29518
+],
+"19-26": [
+"basic_eps",
+29589,
+29822,
+29777
+]
+},
+"s_fa_eps_diluted": {
+"07-12": [
+"basic_eps",
+28243,
+28470,
+28448
+],
+"13-18": [
+"basic_eps",
+28455,
+28621,
+28597
+],
+"19-26": [
+"basic_eps",
+28995,
+29233,
+29190
+]
+},
+"total_income": {
+"07-12": [
+"t_compr_income",
+19262,
+22529,
+19628
+],
+"13-18": [
+"t_compr_income",
+29372,
+29930,
+29628
+],
+"19-26": [
+"t_compr_income",
+29783,
+30000,
+29914
+]
+},
+"total_income_minority": {
+"07-12": [
+"compr_inc_attr_m_s",
+14104,
+16429,
+14252
+],
+"13-18": [
+"compr_inc_attr_m_s",
+22896,
+23292,
+23080
+],
+"19-26": [
+"compr_inc_attr_m_s",
+23336,
+23454,
+23390
+]
+},
+"other_compreh_inc": {
+"07-12": [
+"basic_eps",
+0,
+1,
+1
+],
+"13-18": [
+"invest_income",
+1,
+10612,
+9482
+],
+"19-26": [
+"fin_exp_int_inc",
+4,
+29684,
+28245
+]
+}
+},
+"ASHAREBALANCESHEET": {
+"fixed_capital_clearance": {
+"07-12": [
+"fixed_assets_disp",
+2942,
+2969,
+2957
+],
+"13-18": [
+"fixed_assets_disp",
+2710,
+2725,
+2719
+],
+"19-26": [
+"fixed_assets_disp",
+2197,
+2217,
+2198
+]
+},
+"should_pay_money": {
+"07-12": [
+"payable_to_reinsurer",
+66,
+70,
+66
+],
+"13-18": [
+"payable_to_reinsurer",
+69,
+73,
+69
+],
+"19-26": [
+"payable_to_reinsurer",
+35,
+35,
+35
+]
+},
+"settlement_payment": {
+"07-12": [
+"sett_rsrv",
+283,
+289,
+285
+],
+"13-18": [
+"sett_rsrv",
+355,
+357,
+355
+],
+"19-26": [
+"sett_rsrv",
+314,
+320,
+314
+]
+},
+"receivable_premium": {
+"07-12": [
+"premium_receiv",
+62,
+66,
+62
+],
+"13-18": [
+"premium_receiv",
+74,
+82,
+74
+],
+"19-26": [
+"premium_receiv",
+42,
+50,
+42
+]
+},
+"accounts_receivable_reinsurance": {
+"07-12": [
+"reinsur_receiv",
+52,
+52,
+52
+],
+"13-18": [
+"reinsur_receiv",
+63,
+63,
+63
+],
+"19-26": [
+"reinsur_receiv",
+34,
+35,
+34
+]
+},
+"reinsurance_contract_reserve": {
+"07-12": [
+"reinsur_res_receiv",
+16,
+27,
+16
+],
+"13-18": [
+"reinsur_res_receiv",
+13,
+19,
+13
+],
+"19-26": [
+"reinsur_res_receiv",
+15,
+19,
+15
+]
+},
+"dividends_payable": {
+"07-12": [
+"div_receiv",
+2977,
+3021,
+2995
+],
+"13-18": [
+"div_receiv",
+2887,
+2912,
+2896
+],
+"19-26": [
+"div_receiv",
+2945,
+2972,
+2948
+]
+},
+"apportioned_cost": {
+"07-12": [
+"lt_amor_exp",
+18816,
+18938,
+18924
+],
+"13-18": [
+"lt_amor_exp",
+23293,
+23456,
+23454
+],
+"19-26": [
+"lt_amor_exp",
+26208,
+26247,
+26242
+]
+},
+"current_assets_one_year": {
+"07-12": [
+"nca_within_1y",
+1745,
+1776,
+1758
+],
+"13-18": [
+"nca_within_1y",
+3690,
+3737,
+3714
+],
+"19-26": [
+"nca_within_1y",
+6231,
+6252,
+6244
+]
+},
+"long_term_receivables": {
+"07-12": [
+"lt_rec",
+2030,
+2066,
+2044
+],
+"13-18": [
+"lt_rec",
+4851,
+4888,
+4874
+],
+"19-26": [
+"lt_rec",
+6439,
+6460,
+6452
+]
+},
+"productive_biological_assets": {
+"07-12": [
+"produc_bio_assets",
+914,
+918,
+917
+],
+"13-18": [
+"produc_bio_assets",
+1068,
+1074,
+1072
+],
+"19-26": [
+"produc_bio_assets",
+965,
+965,
+965
+]
+},
+"public_welfare_biological_assets": {
+"07-12": [
+"oth_nca",
+1,
+36,
+1
+],
+"13-18": [
+"total_share",
+0,
+2,
+2
+],
+"19-26": [
+"total_share",
+0,
+2,
+2
+]
+},
+"oil_and_gas_assets": {
+"07-12": [
+"oil_and_gas_assets",
+62,
+85,
+62
+],
+"13-18": [
+"oil_and_gas_assets",
+102,
+113,
+102
+],
+"19-26": [
+"oil_and_gas_assets",
+135,
+146,
+135
+]
+},
+"development_expenditure": {
+"07-12": [
+"r_and_d",
+4149,
+4180,
+4171
+],
+"13-18": [
+"r_and_d",
+5703,
+5718,
+5716
+],
+"19-26": [
+"r_and_d",
+5803,
+5811,
+5807
+]
+},
+"other_non_mobile_assets": {
+"07-12": [
+"oth_nca",
+4152,
+4237,
+4183
+],
+"13-18": [
+"oth_nca",
+17976,
+18123,
+18097
+],
+"19-26": [
+"oth_nca",
+25695,
+25734,
+25729
+]
+},
+"handling_fee_and_commission": {
+"07-12": [
+"comm_payable",
+89,
+92,
+89
+],
+"13-18": [
+"comm_payable",
+84,
+88,
+84
+],
+"19-26": [
+"comm_payable",
+54,
+55,
+54
+]
+},
+"advance_cost": {
+"07-12": [
+"acc_exp",
+43,
+46,
+43
+],
+"13-18": [
+null,
+0,
+0,
+0
+],
+"19-26": [
+null,
+0,
+0,
+0
+]
+},
+"insurance_contract_reserve": {
+"07-12": [
+"rsrv_insur_cont",
+51,
+67,
+51
+],
+"13-18": [
+"rsrv_insur_cont",
+70,
+79,
+70
+],
+"19-26": [
+"rsrv_insur_cont",
+1,
+84,
+1
+]
+},
+"broker_buying_and_selling_securities": {
+"07-12": [
+"acting_trading_sec",
+259,
+267,
+265
+],
+"13-18": [
+"acting_trading_sec",
+329,
+336,
+336
+],
+"19-26": [
+"acting_trading_sec",
+282,
+288,
+284
+]
+},
+"acting_underwriting_securities": {
+"07-12": [
+"acting_uw_sec",
+41,
+43,
+41
+],
+"13-18": [
+"acting_uw_sec",
+59,
+62,
+59
+],
+"19-26": [
+"acting_uw_sec",
+83,
+83,
+83
+]
+},
+"deferred_income": {
+"07-12": [
+"defer_inc_non_cur_liab",
+722,
+781,
+729
+],
+"13-18": [
+"defer_inc_non_cur_liab",
+18533,
+19235,
+18694
+],
+"19-26": [
+"defer_inc_non_cur_liab",
+25683,
+25707,
+25703
+]
+},
+"provisions_not": {
+"07-12": [
+"estimated_liab",
+5072,
+5131,
+5110
+],
+"13-18": [
+"estimated_liab",
+7074,
+7131,
+7108
+],
+"19-26": [
+"estimated_liab",
+11577,
+11607,
+11595
+]
+},
+"cust_bank_dep": {
+"07-12": [
+"depos_oth_bfi",
+275,
+279,
+279
+],
+"13-18": [
+"depos_oth_bfi",
+254,
+256,
+256
+],
+"19-26": [
+"depos_oth_bfi",
+246,
+246,
+246
+]
+},
+"less_tsy_stk": {
+"07-12": [
+"treasury_share",
+124,
+127,
+124
+],
+"13-18": [
+"treasury_share",
+2962,
+2963,
+2962
+],
+"19-26": [
+"treasury_share",
+10356,
+10358,
+10358
+]
+},
+"cash_equivalents": {
+"07-12": [
+"money_cap",
+29681,
+29994,
+29716
+],
+"13-18": [
+"money_cap",
+29661,
+29991,
+29721
+],
+"19-26": [
+"money_cap",
+29698,
+30000,
+29728
+]
+},
+"loans_to_oth_banks": {
+"07-12": [
+"loanto_oth_bank_fi",
+294,
+297,
+297
+],
+"13-18": [
+"loanto_oth_bank_fi",
+290,
+295,
+293
+],
+"19-26": [
+"loanto_oth_bank_fi",
+341,
+342,
+341
+]
+},
+"tradable_fin_assets": {
+"07-12": [
+"trad_asset",
+6413,
+6456,
+6451
+],
+"13-18": [
+"trad_asset",
+5532,
+5586,
+5562
+],
+"19-26": [
+"trad_asset",
+17494,
+17517,
+17510
+]
+},
+"derivative_fin_assets": {
+"07-12": [
+"deriv_assets",
+300,
+302,
+301
+],
+"13-18": [
+"deriv_assets",
+854,
+876,
+860
+],
+"19-26": [
+"deriv_assets",
+2021,
+2030,
+2024
+]
+},
+"bill_receivable": {
+"07-12": [
+"notes_receiv",
+22166,
+22196,
+22194
+],
+"13-18": [
+"notes_receiv",
+24011,
+24124,
+24115
+],
+"19-26": [
+"notes_receiv",
+20716,
+20738,
+20731
+]
+},
+"account_receivable": {
+"07-12": [
+"accounts_receiv",
+28895,
+29012,
+29009
+],
+"13-18": [
+"accounts_receiv",
+29043,
+29106,
+29097
+],
+"19-26": [
+"accounts_receiv",
+29368,
+29391,
+29385
+]
+},
+"advance_payment": {
+"07-12": [
+"prepayment",
+28876,
+29047,
+29044
+],
+"13-18": [
+"prepayment",
+29044,
+29253,
+29252
+],
+"19-26": [
+"prepayment",
+29381,
+29437,
+29431
+]
+},
+"int_rcv": {
+"07-12": [
+"int_receiv",
+5246,
+5305,
+5285
+],
+"13-18": [
+"int_receiv",
+9238,
+9328,
+9290
+],
+"19-26": [
+"int_receiv",
+2749,
+2784,
+2756
+]
+},
+"other_receivable": {
+"07-12": [
+"oth_receiv",
+29153,
+29315,
+29307
+],
+"13-18": [
+"oth_receiv",
+26588,
+26960,
+26794
+],
+"19-26": [
+"oth_receiv",
+15075,
+15624,
+15146
+]
+},
+"red_monetary_cap_for_sale": {
+"07-12": [
+"pur_resale_fa",
+491,
+503,
+493
+],
+"13-18": [
+"pur_resale_fa",
+714,
+723,
+717
+],
+"19-26": [
+"pur_resale_fa",
+662,
+662,
+662
+]
+},
+"agency_bus_assets": {
+"07-12": [
+null,
+0,
+0,
+0
+],
+"13-18": [
+"fair_value_fin_assets",
+29,
+37,
+29
+],
+"19-26": [
+"fair_value_fin_assets",
+52,
+63,
+54
+]
+},
+"inventories": {
+"07-12": [
+"inventories",
+28801,
+28883,
+28881
+],
+"13-18": [
+"inventories",
+28920,
+28968,
+28967
+],
+"19-26": [
+"inventories",
+29135,
+29155,
+29150
+]
+},
+"other_current_assets": {
+"07-12": [
+"oth_cur_assets",
+8120,
+8213,
+8172
+],
+"13-18": [
+"oth_cur_assets",
+24718,
+24893,
+24886
+],
+"19-26": [
+"oth_cur_assets",
+29103,
+29155,
+29149
+]
+},
+"total_current_assets": {
+"07-12": [
+"total_cur_assets",
+29318,
+29408,
+29406
+],
+"13-18": [
+"total_cur_assets",
+29304,
+29402,
+29401
+],
+"19-26": [
+"total_cur_assets",
+29466,
+29487,
+29482
+]
+},
+"loans_and_adv_granted": {
+"07-12": [
+"decr_in_disbur",
+559,
+574,
+562
+],
+"13-18": [
+"decr_in_disbur",
+892,
+899,
+894
+],
+"19-26": [
+"decr_in_disbur",
+734,
+744,
+736
+]
+},
+"fin_assets_avail_for_sale": {
+"07-12": [
+"fa_avail_for_sale",
+6141,
+6182,
+6174
+],
+"13-18": [
+"fa_avail_for_sale",
+15782,
+16432,
+15986
+],
+"19-26": [
+"fa_avail_for_sale",
+127,
+140,
+127
+]
+},
+"held_to_mty_invest": {
+"07-12": [
+"htm_invest",
+1930,
+1942,
+1938
+],
+"13-18": [
+"htm_invest",
+1102,
+1109,
+1106
+],
+"19-26": [
+"htm_invest",
+15,
+16,
+15
+]
+},
+"long_term_eqy_invest": {
+"07-12": [
+"lt_eqt_invest",
+21730,
+21813,
+21802
+],
+"13-18": [
+"lt_eqt_invest",
+18900,
+19459,
+19440
+],
+"19-26": [
+"lt_eqt_invest",
+20334,
+20348,
+20348
+]
+},
+"invest_real_estate": {
+"07-12": [
+"invest_real_estate",
+11034,
+11095,
+11086
+],
+"13-18": [
+"invest_real_estate",
+12860,
+12904,
+12901
+],
+"19-26": [
+"invest_real_estate",
+14868,
+14878,
+14878
+]
+},
+"fix_assets": {
+"07-12": [
+"fix_assets",
+29831,
+29937,
+29935
+],
+"13-18": [
+"fix_assets",
+29424,
+29987,
+29812
+],
+"19-26": [
+"fix_assets_total",
+27102,
+29991,
+29254
+]
+},
+"constru_in_process": {
+"07-12": [
+"cip",
+25678,
+25771,
+25763
+],
+"13-18": [
+"cip",
+25376,
+26251,
+26008
+],
+"19-26": [
+"cip_total",
+23257,
+26358,
+25843
+]
+},
+"construction_materials": {
+"07-12": [
+"const_materials",
+6851,
+6911,
+6896
+],
+"13-18": [
+"const_materials",
+4919,
+4973,
+4960
+],
+"19-26": [
+"const_materials",
+2567,
+2617,
+2575
+]
+},
+"long_term_liabilities": {
+"07-12": [
+"total_ncl",
+9060,
+23995,
+23936
+],
+"13-18": [
+"total_ncl",
+11468,
+27618,
+27591
+],
+"19-26": [
+"total_ncl",
+10840,
+28848,
+28842
+]
+},
+"intang_assets": {
+"07-12": [
+"intan_assets",
+28635,
+28757,
+28754
+],
+"13-18": [
+"intan_assets",
+29519,
+29637,
+29637
+],
+"19-26": [
+"intan_assets",
+29813,
+29843,
+29839
+]
+},
+"goodwill": {
+"07-12": [
+"goodwill",
+9492,
+9535,
+9528
+],
+"13-18": [
+"goodwill",
+14105,
+14146,
+14146
+],
+"19-26": [
+"goodwill",
+14696,
+14702,
+14701
+]
+},
+"long_deferred_expense": {
+"07-12": [
+"lt_amor_exp",
+18816,
+18938,
+18924
+],
+"13-18": [
+"lt_amor_exp",
+23293,
+23456,
+23454
+],
+"19-26": [
+"lt_amor_exp",
+26208,
+26247,
+26242
+]
+},
+"deferred_tax_assets": {
+"07-12": [
+"defer_tax_assets",
+27908,
+28065,
+28065
+],
+"13-18": [
+"defer_tax_assets",
+28864,
+29057,
+29057
+],
+"19-26": [
+"defer_tax_assets",
+29242,
+29287,
+29283
+]
+},
+"total_non_current_assets": {
+"07-12": [
+"total_nca",
+29250,
+29369,
+29367
+],
+"13-18": [
+"total_nca",
+29289,
+29395,
+29394
+],
+"19-26": [
+"total_nca",
+29461,
+29487,
+29482
+]
+},
+"tot_assets": {
+"07-12": [
+"total_assets",
+30000,
+30000,
+30000
+],
+"13-18": [
+"total_assets",
+30000,
+30000,
+30000
+],
+"19-26": [
+"total_assets",
+29999,
+30000,
+29999
+]
+},
+"shortterm_loan": {
+"07-12": [
+"st_borr",
+24170,
+24205,
+24205
+],
+"13-18": [
+"st_borr",
+22904,
+22946,
+22940
+],
+"19-26": [
+"st_borr",
+23157,
+23182,
+23176
+]
+},
+"borrow_central_bank": {
+"07-12": [
+"cb_borr",
+121,
+122,
+121
+],
+"13-18": [
+"cb_borr",
+260,
+267,
+264
+],
+"19-26": [
+"cb_borr",
+288,
+291,
+289
+]
+},
+"loans_oth_banks": {
+"07-12": [
+"loan_oth_bank",
+356,
+375,
+375
+],
+"13-18": [
+"loan_oth_bank",
+554,
+574,
+574
+],
+"19-26": [
+"loan_oth_bank",
+563,
+578,
+577
+]
+},
+"tradable_fin_liab": {
+"07-12": [
+"trading_fl",
+1325,
+1557,
+1374
+],
+"13-18": [
+"trading_fl",
+2035,
+2349,
+2234
+],
+"19-26": [
+"trading_fl",
+2570,
+2834,
+2800
+]
+},
+"derivative_fin_liab": {
+"07-12": [
+"deriv_liab",
+285,
+290,
+289
+],
+"13-18": [
+"deriv_liab",
+820,
+844,
+827
+],
+"19-26": [
+"deriv_liab",
+1928,
+1941,
+1933
+]
+},
+"notes_payable": {
+"07-12": [
+"notes_payable",
+17935,
+17988,
+17970
+],
+"13-18": [
+"notes_payable",
+18199,
+18275,
+18250
+],
+"19-26": [
+"notes_payable",
+20024,
+20054,
+20040
+]
+},
+"accounts_payable": {
+"07-12": [
+"acct_payable",
+29112,
+29210,
+29207
+],
+"13-18": [
+"acct_payable",
+27577,
+27647,
+27627
+],
+"19-26": [
+"acct_payable",
+28912,
+28937,
+28928
+]
+},
+"advance_peceipts": {
+"07-12": [
+null,
+0,
+0,
+0
+],
+"13-18": [
+"contract_liab",
+194,
+201,
+194
+],
+"19-26": [
+"contract_liab",
+25388,
+25667,
+25413
+]
+},
+"fund_sales_fin_assets_rp": {
+"07-12": [
+"sold_for_repur_fa",
+564,
+570,
+567
+],
+"13-18": [
+"sold_for_repur_fa",
+736,
+743,
+740
+],
+"19-26": [
+"sold_for_repur_fa",
+640,
+642,
+641
+]
+},
+"empl_ben_payable": {
+"07-12": [
+"payroll_payable",
+29470,
+29605,
+29603
+],
+"13-18": [
+"payroll_payable",
+29602,
+29797,
+29797
+],
+"19-26": [
+"payroll_payable",
+29896,
+29931,
+29926
+]
+},
+"taxes_surcharges_payable": {
+"07-12": [
+"taxes_payable",
+29830,
+29965,
+29964
+],
+"13-18": [
+"taxes_payable",
+29824,
+29992,
+29992
+],
+"19-26": [
+"taxes_payable",
+29955,
+30000,
+29996
+]
+},
+"int_payable": {
+"07-12": [
+"int_payable",
+14013,
+14188,
+14120
+],
+"13-18": [
+"int_payable",
+17942,
+18237,
+18159
+],
+"19-26": [
+"int_payable",
+4464,
+4533,
+4478
+]
+},
+"dividend_payable": {
+"07-12": [
+"div_payable",
+11809,
+11979,
+11857
+],
+"13-18": [
+"div_payable",
+10528,
+10602,
+10569
+],
+"19-26": [
+"div_payable",
+8643,
+8713,
+8661
+]
+},
+"other_payable": {
+"07-12": [
+"oth_payable",
+29100,
+29343,
+29339
+],
+"13-18": [
+"oth_payable",
+27019,
+27480,
+27361
+],
+"19-26": [
+"oth_payable",
+15805,
+16435,
+15904
+]
+},
+"non_current_liability_in_one_year": {
+"07-12": [
+"non_cur_liab_due_1y",
+12491,
+12673,
+12623
+],
+"13-18": [
+"non_cur_liab_due_1y",
+14230,
+14413,
+14384
+],
+"19-26": [
+"non_cur_liab_due_1y",
+24210,
+24244,
+24238
+]
+},
+"other_current_liability": {
+"07-12": [
+"oth_cur_liab",
+7862,
+8104,
+7963
+],
+"13-18": [
+"oth_cur_liab",
+8715,
+8825,
+8781
+],
+"19-26": [
+"oth_cur_liab",
+24641,
+24683,
+24667
+]
+},
+"total_current_liability": {
+"07-12": [
+"total_cur_liab",
+29200,
+29408,
+29406
+],
+"13-18": [
+"total_cur_liab",
+29126,
+29402,
+29401
+],
+"19-26": [
+"total_cur_liab",
+29456,
+29487,
+29482
+]
+},
+"long_term_loans": {
+"07-12": [
+"lt_borr",
+16446,
+16499,
+16493
+],
+"13-18": [
+"lt_borr",
+15479,
+15509,
+15505
+],
+"19-26": [
+"lt_borr",
+17387,
+17398,
+17393
+]
+},
+"bonds_payable": {
+"07-12": [
+"bond_payable",
+2762,
+2781,
+2774
+],
+"13-18": [
+"bond_payable",
+5763,
+5792,
+5786
+],
+"19-26": [
+"bond_payable",
+5211,
+5213,
+5212
+]
+},
+"longterm_account_payable": {
+"07-12": [
+"lt_payable",
+7273,
+7382,
+7339
+],
+"13-18": [
+"lt_payable",
+7749,
+7882,
+7795
+],
+"19-26": [
+"lt_payable",
+3818,
+3977,
+3849
+]
+},
+"grants_received": {
+"07-12": [
+"specific_payables",
+7012,
+7097,
+7039
+],
+"13-18": [
+"specific_payables",
+4469,
+4527,
+4484
+],
+"19-26": [
+"specific_payables",
+1541,
+1614,
+1554
+]
+},
+"deferred_tax_liab": {
+"07-12": [
+"defer_tax_liab",
+11577,
+11649,
+11640
+],
+"13-18": [
+"defer_tax_liab",
+15254,
+15330,
+15325
+],
+"19-26": [
+"defer_tax_liab",
+23375,
+23398,
+23397
+]
+},
+"other_non_current_liabilities": {
+"07-12": [
+"oth_ncl",
+14651,
+14998,
+14768
+],
+"13-18": [
+"oth_ncl",
+7408,
+7726,
+7481
+],
+"19-26": [
+"oth_ncl",
+4435,
+4454,
+4446
+]
+},
+"non_current_liabilities": {
+"07-12": [
+"total_ncl",
+25797,
+26034,
+26020
+],
+"13-18": [
+"total_ncl",
+27740,
+28080,
+28074
+],
+"19-26": [
+"total_ncl",
+29218,
+29263,
+29258
+]
+},
+"tot_liab": {
+"07-12": [
+"total_liab",
+29997,
+29997,
+29997
+],
+"13-18": [
+"total_liab",
+30000,
+30000,
+30000
+],
+"19-26": [
+"total_liab",
+29999,
+30000,
+29999
+]
+},
+"cap_stk": {
+"07-12": [
+"total_share",
+29919,
+29990,
+29987
+],
+"13-18": [
+"total_share",
+29672,
+29999,
+29999
+],
+"19-26": [
+"total_share",
+28743,
+29998,
+29434
+]
+},
+"cap_rsrv": {
+"07-12": [
+"cap_rese",
+29560,
+29725,
+29721
+],
+"13-18": [
+"cap_rese",
+29439,
+29817,
+29816
+],
+"19-26": [
+"cap_rese",
+29849,
+29908,
+29903
+]
+},
+"specific_reserves": {
+"07-12": [
+"special_rese",
+2710,
+2796,
+2726
+],
+"13-18": [
+"special_rese",
+6947,
+6996,
+6987
+],
+"19-26": [
+"special_rese",
+9103,
+9115,
+9114
+]
+},
+"surplus_rsrv": {
+"07-12": [
+"surplus_rese",
+29240,
+29527,
+29525
+],
+"13-18": [
+"surplus_rese",
+29540,
+29730,
+29724
+],
+"19-26": [
+"surplus_rese",
+29512,
+29580,
+29572
+]
+},
+"prov_nom_risks": {
+"07-12": [
+"ordin_risk_reser",
+504,
+755,
+711
+],
+"13-18": [
+"ordin_risk_reser",
+1006,
+1113,
+1087
+],
+"19-26": [
+"ordin_risk_reser",
+1194,
+1227,
+1226
+]
+},
+"undistributed_profit": {
+"07-12": [
+"undistr_porfit",
+29677,
+29943,
+29943
+],
+"13-18": [
+"undistr_porfit",
+29826,
+29984,
+29984
+],
+"19-26": [
+"undistr_porfit",
+29901,
+29986,
+29982
+]
+},
+"cnvd_diff_foreign_curr_stat": {
+"07-12": [
+"forex_differ",
+6313,
+6389,
+6370
+],
+"13-18": [
+"forex_differ",
+1910,
+1942,
+1911
+],
+"19-26": [
+null,
+0,
+0,
+0
+]
+},
+"tot_shrhldr_eqy_excl_min_int": {
+"07-12": [
+"total_hldr_eqy_exc_min_int",
+29996,
+29996,
+29996
+],
+"13-18": [
+"total_hldr_eqy_exc_min_int",
+30000,
+30000,
+30000
+],
+"19-26": [
+"total_hldr_eqy_exc_min_int",
+30000,
+30000,
+30000
+]
+},
+"minority_int": {
+"07-12": [
+"minority_int",
+23332,
+23400,
+23400
+],
+"13-18": [
+"minority_int",
+23287,
+23372,
+23372
+],
+"19-26": [
+"minority_int",
+23686,
+23701,
+23700
+]
+},
+"total_equity": {
+"07-12": [
+"total_hldr_eqy_inc_min_int",
+29992,
+29996,
+29996
+],
+"13-18": [
+"total_hldr_eqy_inc_min_int",
+29998,
+30000,
+30000
+],
+"19-26": [
+"total_hldr_eqy_inc_min_int",
+29999,
+30000,
+30000
+]
+},
+"tot_liab_shrhldr_eqy": {
+"07-12": [
+"total_assets",
+29998,
+30000,
+30000
+],
+"13-18": [
+"total_assets",
+30000,
+30000,
+30000
+],
+"19-26": [
+"total_liab_hldr_eqy",
+29999,
+30000,
+29999
+]
+}
+},
+"ASHARECASHFLOW": {
+"cash_received_ori_ins_contract_pre": {
+"07-12": [
+"prem_fr_orig_contr",
+66,
+74,
+71
+],
+"13-18": [
+"prem_fr_orig_contr",
+78,
+81,
+79
+],
+"19-26": [
+"prem_fr_orig_contr",
+64,
+70,
+64
+]
+},
+"net_cash_received_rei_ope": {
+"07-12": [
+"n_reinsur_prem",
+24,
+24,
+24
+],
+"13-18": [
+"n_reinsur_prem",
+14,
+14,
+14
+],
+"19-26": [
+"n_reinsur_prem",
+7,
+7,
+7
+]
+},
+"net_increase_insured_funds": {
+"07-12": [
+"n_incr_insured_dep",
+22,
+26,
+22
+],
+"13-18": [
+"n_incr_insured_dep",
+40,
+40,
+40
+],
+"19-26": [
+"n_incr_insured_dep",
+21,
+21,
+21
+]
+},
+"net_increase_in_disposal": {
+"07-12": [
+"n_incr_disp_tfa",
+145,
+160,
+145
+],
+"13-18": [
+"n_incr_disp_tfa",
+153,
+171,
+157
+],
+"19-26": [
+"n_incr_disp_tfa",
+18,
+103,
+18
+]
+},
+"cash_for_interest": {
+"07-12": [
+"ifc_cash_incr",
+935,
+968,
+949
+],
+"13-18": [
+"ifc_cash_incr",
+1472,
+1499,
+1477
+],
+"19-26": [
+"ifc_cash_incr",
+1310,
+1327,
+1315
+]
+},
+"net_increase_in_repurchase_funds": {
+"07-12": [
+"n_cap_incr_repur",
+166,
+176,
+167
+],
+"13-18": [
+"n_cap_incr_repur",
+319,
+337,
+321
+],
+"19-26": [
+"n_cap_incr_repur",
+317,
+332,
+318
+]
+},
+"cash_for_payment_original_insurance": {
+"07-12": [
+"c_pay_claims_orig_inco",
+58,
+63,
+63
+],
+"13-18": [
+"c_pay_claims_orig_inco",
+62,
+64,
+62
+],
+"19-26": [
+"c_pay_claims_orig_inco",
+44,
+50,
+44
+]
+},
+"cash_payment_policy_dividends": {
+"07-12": [
+"pay_comm_insur_plcy",
+48,
+49,
+48
+],
+"13-18": [
+"pay_comm_insur_plcy",
+47,
+48,
+47
+],
+"19-26": [
+"pay_comm_insur_plcy",
+34,
+35,
+34
+]
+},
+"disposal_other_business_units": {
+"07-12": [
+"n_recp_disp_sobu",
+2738,
+2894,
+2768
+],
+"13-18": [
+"n_recp_disp_sobu",
+3285,
+3412,
+3309
+],
+"19-26": [
+"n_recp_disp_sobu",
+3310,
+3422,
+3324
+]
+},
+"cash_paid_for_investments": {
+"07-12": [
+"c_paid_invest",
+13126,
+13298,
+13238
+],
+"13-18": [
+"c_paid_invest",
+17497,
+17641,
+17580
+],
+"19-26": [
+"c_paid_invest",
+20246,
+20335,
+20288
+]
+},
+"net_increase_in_pledged_loans": {
+"07-12": [
+"n_incr_pledge_loan",
+62,
+83,
+62
+],
+"13-18": [
+"n_incr_pledge_loan",
+54,
+69,
+54
+],
+"19-26": [
+"n_incr_pledge_loan",
+30,
+40,
+30
+]
+},
+"cash_paid_by_subsidiaries": {
+"07-12": [
+"n_disp_subs_oth_biz",
+3271,
+3517,
+3325
+],
+"13-18": [
+"n_disp_subs_oth_biz",
+4942,
+5153,
+4992
+],
+"19-26": [
+"n_disp_subs_oth_biz",
+3489,
+3601,
+3502
+]
+},
+"cass_received_sub_abs": {
+"07-12": [
+"incl_cash_rec_saims",
+4557,
+4885,
+4583
+],
+"13-18": [
+"incl_cash_rec_saims",
+5982,
+6241,
+6004
+],
+"19-26": [
+"incl_cash_rec_saims",
+6196,
+6518,
+6206
+]
+},
+"cass_received_sub_investments": {
+"07-12": [
+"incl_dvd_profit_paid_sc_ms",
+4893,
+5304,
+4944
+],
+"13-18": [
+"incl_dvd_profit_paid_sc_ms",
+5592,
+5858,
+5657
+],
+"19-26": [
+"incl_dvd_profit_paid_sc_ms",
+5590,
+5973,
+5623
+]
+},
+"goods_sale_and_service_render_cash": {
+"07-12": [
+"c_fr_sale_sg",
+29051,
+29199,
+29194
+],
+"13-18": [
+"c_fr_sale_sg",
+29112,
+29251,
+29238
+],
+"19-26": [
+"c_fr_sale_sg",
+29202,
+29313,
+29299
+]
+},
+"net_incr_dep_cob": {
+"07-12": [
+"n_depos_incr_fi",
+396,
+463,
+443
+],
+"13-18": [
+"n_depos_incr_fi",
+483,
+529,
+497
+],
+"19-26": [
+"n_depos_incr_fi",
+463,
+504,
+476
+]
+},
+"net_incr_loans_central_bank": {
+"07-12": [
+"n_incr_loans_cb",
+102,
+104,
+102
+],
+"13-18": [
+"n_incr_loans_cb",
+225,
+233,
+227
+],
+"19-26": [
+"n_incr_loans_cb",
+224,
+231,
+224
+]
+},
+"net_incr_fund_borr_ofi": {
+"07-12": [
+"n_incr_loans_oth_bank",
+101,
+360,
+180
+],
+"13-18": [
+"n_inc_borr_oth_fi",
+109,
+386,
+120
+],
+"19-26": [
+"n_incr_loans_oth_bank",
+61,
+363,
+233
+]
+},
+"tax_levy_refund": {
+"07-12": [
+"recp_tax_rends",
+17700,
+17798,
+17763
+],
+"13-18": [
+"recp_tax_rends",
+19494,
+19591,
+19558
+],
+"19-26": [
+"recp_tax_rends",
+23253,
+23308,
+23285
+]
+},
+"other_cash_recp_ral_oper_act": {
+"07-12": [
+"c_fr_oth_operate_a",
+29505,
+29783,
+29775
+],
+"13-18": [
+"c_fr_oth_operate_a",
+29715,
+29946,
+29940
+],
+"19-26": [
+"c_fr_oth_operate_a",
+29848,
+29988,
+29978
+]
+},
+"stot_cash_inflows_oper_act": {
+"07-12": [
+"c_inf_fr_operate_a",
+29728,
+29985,
+29985
+],
+"13-18": [
+"c_inf_fr_operate_a",
+29816,
+30000,
+29994
+],
+"19-26": [
+"c_inf_fr_operate_a",
+29900,
+30000,
+29990
+]
+},
+"goods_and_services_cash_paid": {
+"07-12": [
+"c_paid_goods_s",
+28950,
+29150,
+29150
+],
+"13-18": [
+"c_paid_goods_s",
+29052,
+29250,
+29243
+],
+"19-26": [
+"c_paid_goods_s",
+29045,
+29319,
+29307
+]
+},
+"net_incr_clients_loan_adv": {
+"07-12": [
+"n_incr_clt_loan_adv",
+560,
+585,
+566
+],
+"13-18": [
+"n_incr_clt_loan_adv",
+969,
+992,
+974
+],
+"19-26": [
+"n_incr_clt_loan_adv",
+848,
+875,
+854
+]
+},
+"net_incr_dep_cbob": {
+"07-12": [
+"n_incr_dep_cbob",
+394,
+435,
+420
+],
+"13-18": [
+"n_incr_dep_cbob",
+368,
+387,
+374
+],
+"19-26": [
+"n_incr_dep_cbob",
+346,
+372,
+352
+]
+},
+"handling_chrg_paid": {
+"07-12": [
+"pay_handling_chrg",
+880,
+897,
+890
+],
+"13-18": [
+"pay_handling_chrg",
+1186,
+1196,
+1190
+],
+"19-26": [
+"pay_handling_chrg",
+1066,
+1071,
+1070
+]
+},
+"cash_pay_beh_empl": {
+"07-12": [
+"c_paid_to_for_empl",
+29856,
+29989,
+29985
+],
+"13-18": [
+"c_paid_to_for_empl",
+29896,
+29994,
+29988
+],
+"19-26": [
+"c_paid_to_for_empl",
+29960,
+29996,
+29985
+]
+},
+"pay_all_typ_tax": {
+"07-12": [
+"c_paid_for_taxes",
+29855,
+29924,
+29919
+],
+"13-18": [
+"c_paid_for_taxes",
+29907,
+29991,
+29985
+],
+"19-26": [
+"c_paid_for_taxes",
+29952,
+29999,
+29988
+]
+},
+"other_cash_pay_ral_oper_act": {
+"07-12": [
+"oth_cash_pay_oper_act",
+29640,
+29959,
+29959
+],
+"13-18": [
+"oth_cash_pay_oper_act",
+29759,
+29992,
+29985
+],
+"19-26": [
+"oth_cash_pay_oper_act",
+29694,
+30000,
+29990
+]
+},
+"stot_cash_outflows_oper_act": {
+"07-12": [
+"st_cash_out_act",
+29738,
+29996,
+29996
+],
+"13-18": [
+"st_cash_out_act",
+29817,
+30000,
+29994
+],
+"19-26": [
+"st_cash_out_act",
+29901,
+30000,
+29990
+]
+},
+"net_cash_flows_oper_act": {
+"07-12": [
+"n_cashflow_act",
+29997,
+29997,
+29997
+],
+"13-18": [
+"n_cashflow_act",
+30000,
+30000,
+30000
+],
+"19-26": [
+"n_cashflow_act",
+30000,
+30000,
+30000
+]
+},
+"cash_recp_disp_withdrwl_invest": {
+"07-12": [
+"c_disp_withdrwl_invest",
+10093,
+10245,
+10171
+],
+"13-18": [
+"c_disp_withdrwl_invest",
+13750,
+13870,
+13812
+],
+"19-26": [
+"c_disp_withdrwl_invest",
+18481,
+18571,
+18518
+]
+},
+"cash_recp_return_invest": {
+"07-12": [
+"c_recp_return_invest",
+13221,
+13425,
+13325
+],
+"13-18": [
+"c_recp_return_invest",
+17897,
+18074,
+18000
+],
+"19-26": [
+"c_recp_return_invest",
+21321,
+21426,
+21384
+]
+},
+"net_cash_recp_disp_fiolta": {
+"07-12": [
+"n_recp_disp_fiolta",
+21574,
+21731,
+21678
+],
+"13-18": [
+"n_recp_disp_fiolta",
+22857,
+23045,
+23000
+],
+"19-26": [
+"n_recp_disp_fiolta",
+23601,
+23691,
+23654
+]
+},
+"other_cash_recp_ral_inv_act": {
+"07-12": [
+"oth_recp_ral_inv_act",
+9374,
+9485,
+9440
+],
+"13-18": [
+"oth_recp_ral_inv_act",
+12525,
+12650,
+12602
+],
+"19-26": [
+"oth_recp_ral_inv_act",
+11665,
+11709,
+11694
+]
+},
+"stot_cash_inflows_inv_act": {
+"07-12": [
+"stot_inflows_inv_act",
+25403,
+25565,
+25562
+],
+"13-18": [
+"stot_inflows_inv_act",
+27434,
+27572,
+27566
+],
+"19-26": [
+"stot_inflows_inv_act",
+28437,
+28494,
+28484
+]
+},
+"cash_pay_acq_const_fiolta": {
+"07-12": [
+"c_pay_acq_const_fiolta",
+29622,
+29711,
+29706
+],
+"13-18": [
+"c_pay_acq_const_fiolta",
+29805,
+29907,
+29900
+],
+"19-26": [
+"c_pay_acq_const_fiolta",
+29829,
+29892,
+29876
+]
+},
+"stot_cash_outflows_inv_act": {
+"07-12": [
+"stot_out_inv_act",
+29616,
+29747,
+29746
+],
+"13-18": [
+"stot_out_inv_act",
+29802,
+29933,
+29927
+],
+"19-26": [
+"stot_out_inv_act",
+29873,
+29936,
+29926
+]
+},
+"net_cash_flows_inv_act": {
+"07-12": [
+"n_cashflow_inv_act",
+29704,
+29814,
+29812
+],
+"13-18": [
+"n_cashflow_inv_act",
+29861,
+29958,
+29955
+],
+"19-26": [
+"n_cashflow_inv_act",
+29919,
+29971,
+29965
+]
+},
+"cash_recp_cap_contrib": {
+"07-12": [
+"c_recp_cap_contrib",
+9918,
+10030,
+9981
+],
+"13-18": [
+"c_recp_cap_contrib",
+11687,
+11749,
+11712
+],
+"19-26": [
+"c_recp_cap_contrib",
+11340,
+11380,
+11358
+]
+},
+"cash_recp_borrow": {
+"07-12": [
+"c_recp_borrow",
+23683,
+23778,
+23751
+],
+"13-18": [
+"c_recp_borrow",
+22698,
+22884,
+22858
+],
+"19-26": [
+"c_recp_borrow",
+22646,
+22732,
+22714
+]
+},
+"proc_issue_bonds": {
+"07-12": [
+"proc_issue_bonds",
+1149,
+1240,
+1165
+],
+"13-18": [
+"proc_issue_bonds",
+2212,
+2289,
+2238
+],
+"19-26": [
+"proc_issue_bonds",
+963,
+1039,
+984
+]
+},
+"other_cash_recp_ral_fnc_act": {
+"07-12": [
+"oth_cash_recp_ral_fnc_act",
+9127,
+9227,
+9182
+],
+"13-18": [
+"oth_cash_recp_ral_fnc_act",
+11622,
+11712,
+11672
+],
+"19-26": [
+"oth_cash_recp_ral_fnc_act",
+12157,
+12216,
+12186
+]
+},
+"stot_cash_inflows_fnc_act": {
+"07-12": [
+"stot_cash_in_fnc_act",
+26105,
+26191,
+26189
+],
+"13-18": [
+"stot_cash_in_fnc_act",
+26079,
+26144,
+26139
+],
+"19-26": [
+"stot_cash_in_fnc_act",
+25867,
+25905,
+25895
+]
+},
+"cash_prepay_amt_borr": {
+"07-12": [
+"c_prepay_amt_borr",
+24928,
+25015,
+24990
+],
+"13-18": [
+"c_prepay_amt_borr",
+23955,
+24050,
+24023
+],
+"19-26": [
+"c_prepay_amt_borr",
+23420,
+23659,
+23611
+]
+},
+"cash_pay_dist_dpcp_int_exp": {
+"07-12": [
+"c_pay_dist_dpcp_int_exp",
+27950,
+28115,
+28101
+],
+"13-18": [
+"c_pay_dist_dpcp_int_exp",
+28050,
+28200,
+28186
+],
+"19-26": [
+"c_pay_dist_dpcp_int_exp",
+27651,
+27777,
+27766
+]
+},
+"other_cash_pay_ral_fnc_act": {
+"07-12": [
+"oth_cashpay_ral_fnc_act",
+14015,
+14112,
+14077
+],
+"13-18": [
+"oth_cashpay_ral_fnc_act",
+16973,
+17083,
+17059
+],
+"19-26": [
+"oth_cashpay_ral_fnc_act",
+24320,
+24409,
+24377
+]
+},
+"stot_cash_outflows_fnc_act": {
+"07-12": [
+"stot_cashout_fnc_act",
+28543,
+28651,
+28650
+],
+"13-18": [
+"stot_cashout_fnc_act",
+28652,
+28742,
+28736
+],
+"19-26": [
+"stot_cashout_fnc_act",
+29224,
+29272,
+29262
+]
+},
+"net_cash_flows_fnc_act": {
+"07-12": [
+"n_cash_flows_fnc_act",
+28783,
+28901,
+28900
+],
+"13-18": [
+"n_cash_flows_fnc_act",
+28977,
+29070,
+29066
+],
+"19-26": [
+"n_cash_flows_fnc_act",
+29376,
+29427,
+29421
+]
+},
+"eff_fx_flu_cash": {
+"07-12": [
+"eff_fx_flu_cash",
+15823,
+15932,
+15926
+],
+"13-18": [
+"eff_fx_flu_cash",
+20452,
+20566,
+20561
+],
+"19-26": [
+"eff_fx_flu_cash",
+23276,
+23332,
+23323
+]
+},
+"net_incr_cash_cash_equ": {
+"07-12": [
+"n_incr_cash_cash_equ",
+29999,
+30000,
+29999
+],
+"13-18": [
+"n_incr_cash_cash_equ",
+29996,
+30000,
+29996
+],
+"19-26": [
+"n_incr_cash_cash_equ",
+29992,
+29999,
+29992
+]
+},
+"cash_cash_equ_beg_period": {
+"07-12": [
+"c_cash_equ_beg_period",
+29179,
+29515,
+29334
+],
+"13-18": [
+"c_cash_equ_beg_period",
+29826,
+29972,
+29950
+],
+"19-26": [
+"c_cash_equ_beg_period",
+29922,
+30000,
+29990
+]
+},
+"cash_cash_equ_end_period": {
+"07-12": [
+"c_cash_equ_end_period",
+29300,
+29952,
+29667
+],
+"13-18": [
+"c_cash_equ_end_period",
+29846,
+29998,
+29971
+],
+"19-26": [
+"c_cash_equ_end_period",
+29922,
+30000,
+29990
+]
+}
+}
+}

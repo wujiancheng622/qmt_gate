@@ -6,7 +6,8 @@ their announce dates and can answer "as of" queries. Nothing here talks to QMT o
 
 Layout (see financial_schema.json): fixed-size records of little-endian 8-byte slots (int64 milliseconds in Beijing time,
 float64, or fixed text); DBL_MAX means "no value". A file can be rewritten by QMT while a download runs, so a read is
-accepted only when the file's size and mtime did not change while it was read and it has been quiet for a moment.
+accepted only when the file's size and mtime did not change while it was read and it has been quiet for a moment. A file
+whose layout no longer matches the schema (QMT changed its format) is refused, never parsed into shifted numbers.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import numpy as np
 
 SCHEMA_PATH = Path(__file__).with_name("financial_schema.json")
 CODE_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+FIXED_COLUMNS = ["code", "period", "announce", "version", "n_versions", "first_announce"]
 _MISSING = 1e300  # DBL_MAX is stored for "no value"; anything this large is not a real figure
 _TINY = 1e-300  # a float this small is an integer or padding, not a figure
 _DAY_MS = 86_400_000
@@ -33,6 +35,8 @@ _MAX_CELLS = 5_000_000
 _ROW_BATCH = 2000
 _BUSY_SECONDS = 60
 _SETTLE_SECONDS = 0.5
+_DOWNLOAD_SECONDS = 600
+_MAX_BAD_DATES = 0.01
 
 
 class FinancialQueryError(ValueError):
@@ -40,7 +44,7 @@ class FinancialQueryError(ValueError):
 
 
 class FinancialUnavailable(RuntimeError):
-    """The data directory is missing or not configured (maps to HTTP 503)."""
+    """The data directory is missing, not configured, or a file cannot be read safely (maps to HTTP 503)."""
 
 
 def _ymd(ms: np.ndarray) -> np.ndarray:
@@ -51,6 +55,19 @@ def _ymd(ms: np.ndarray) -> np.ndarray:
     month = months.astype(np.int64) % 12 + 1
     day = (days - months).astype(np.int64) + 1
     return year * 10000 + month * 100 + day
+
+
+def _dates(spec: dict, mat: np.ndarray):
+    """(period, announce, valid) for every record."""
+    period = _ymd(mat[:, spec["period_slot"]])
+    announce = _ymd(mat[:, spec["announce_slot"]])
+    ok = (period >= 19900101) & (period <= 21001231) & (announce >= 19900101) & (announce <= 21001231)
+    return period, announce, ok
+
+
+def _layout_error(path: Path, reason: str) -> FinancialUnavailable:
+    return FinancialUnavailable(f"{path.name}: file layout check failed ({reason}); QMT may have changed its format, "
+                                "run scripts/financial_layout_check.py")
 
 
 def encode_result(result: dict) -> bytes:
@@ -101,6 +118,8 @@ class FinancialStore:
             "coverage": "QMT keeps only currently listed Shanghai/Shenzhen stocks: delisted stocks and Beijing "
                         "exchange are absent, so cross-check or supplement with another source for those",
             "units": "amounts in yuan, share counts in shares (QMT raw values); ratios exactly as QMT stores them",
+            "columns": "every row starts with code, period, announce (this version's date), version and n_versions "
+                       "(numbered among the versions visible under as_of), first_announce (earliest visible date)",
             "field_status": {
                 "verified": "slot confirmed by comparing QMT's own API answer and/or Tushare against the file",
                 "order": "slot taken from the position in QMT's field list; every testable neighbour followed the same rule",
@@ -119,31 +138,36 @@ class FinancialStore:
             },
         }
 
-    def _resolve_fields(self, table: str, wanted: Optional[list]) -> list:
+    def _resolve_fields(self, table: str, wanted: Optional[list]) -> tuple:
+        """(fields to serve, request names that matched in this table)."""
         fields = self._tables[table]["fields"]
         if not wanted:
-            return [f for f in fields if f["status"] not in ("no_data", "constant")]
+            return [f for f in fields if f["status"] not in ("no_data", "constant")], set()
         by_name = {}
         for f in fields:
             by_name[f["name"]] = f
             for a in f.get("alias", []):
                 by_name.setdefault(a, f)
-        out = []
+        out, matched = [], set()
         for w in wanted:
+            name = w
             if "." in w:
-                tb, _, nm = w.partition(".")
+                tb, _, name = w.partition(".")
                 if tb != table:
                     continue
-                w = nm
-            f = by_name.get(w)
-            if f is not None and f not in out:
-                out.append(f)
-        return out
+            f = by_name.get(name)
+            if f is not None:
+                matched.add(w)
+                if f not in out:
+                    out.append(f)
+        return out, matched
 
     # ---- files --------------------------------------------------------------------------------------------------
     def _require_root(self) -> Path:
-        if self.root is None or not self.root.is_dir():
-            raise FinancialUnavailable("financial data directory is not configured or missing (QMT_FINANCIAL_ROOT)")
+        if self.root is None:
+            raise FinancialUnavailable("financial data not configured (QMT_FINANCIAL_ROOT is empty)")
+        if not self.root.is_dir():
+            raise FinancialUnavailable(f"QMT_FINANCIAL_ROOT does not exist or is not a directory: {self.root}")
         return self.root
 
     def _path(self, code: str, file_no: str) -> Path:
@@ -160,40 +184,65 @@ class FinancialStore:
                 codes += sorted(f"{n[:6]}.{ex}" for n in os.listdir(d) if n.endswith(suffix))
         return codes
 
-    def _read_raw(self, path: Path, rec_bytes: int):
-        """(int64 matrix [records, slots], mtime_ns, trailing_partial_bytes) or None when absent."""
+    def _read_raw(self, path: Path, spec: dict):
+        """(int64 matrix [records, slots], mtime_ns) or None when the file does not exist."""
         key = str(path)
+        rec_bytes = spec["record_bytes"]
+        problem = ""
         for attempt in range(4):
             try:
                 st = path.stat()
             except FileNotFoundError:
-                return None
-            with self._lock:
-                hit = self._cache.get(key)
-                if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-                    self._cache.move_to_end(key)
-                    return hit[2], st.st_mtime_ns, hit[3]
-            data = path.read_bytes()
-            st2 = path.stat()
-            unsettled = time.time() - st2.st_mtime_ns / 1e9 < _SETTLE_SECONDS
-            if unsettled or (st2.st_mtime_ns, st2.st_size) != (st.st_mtime_ns, st.st_size) or len(data) != st.st_size:
-                time.sleep(_SETTLE_SECONDS)  # QMT is rewriting this file; a half-written copy must not be served or cached
-                continue
-            n = rec_bytes // 8
-            whole = len(data) // rec_bytes
-            mat = np.frombuffer(data, dtype="<i8", count=whole * n).reshape(whole, n)
-            partial = len(data) - whole * rec_bytes
-            with self._lock:
-                old = self._cache.pop(key, None)
-                if old:
-                    self._cache_bytes -= old[2].nbytes
-                self._cache[key] = (st.st_mtime_ns, st.st_size, mat, partial)
-                self._cache_bytes += mat.nbytes
-                while self._cache_bytes > self._cache_limit and len(self._cache) > 1:
-                    _, ev = self._cache.popitem(last=False)
-                    self._cache_bytes -= ev[2].nbytes
-            return mat, st.st_mtime_ns, partial
-        raise FinancialUnavailable(f"{path.name} kept changing while being read; retry shortly")
+                if attempt == 0:
+                    return None
+                st = None  # it existed a moment ago: QMT is replacing it
+            if st is not None:
+                with self._lock:
+                    hit = self._cache.get(key)
+                    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+                        self._cache.move_to_end(key)
+                        return hit[2], st.st_mtime_ns
+                try:
+                    data = path.read_bytes()
+                    st2 = path.stat()
+                except OSError as exc:  # PermissionError while QMT holds the file, FileNotFoundError mid-replace
+                    problem = f"unreadable while QMT writes it ({exc.__class__.__name__})"
+                else:
+                    unsettled = time.time() - st2.st_mtime_ns / 1e9 < _SETTLE_SECONDS
+                    if unsettled or (st2.st_mtime_ns, st2.st_size) != (st.st_mtime_ns, st.st_size) or len(data) != st.st_size:
+                        problem = "kept changing while being read"
+                    elif len(data) % rec_bytes:
+                        problem = f"size {len(data)} is not a multiple of the {rec_bytes}-byte record"
+                    else:
+                        mat = np.frombuffer(data, dtype="<i8").reshape(-1, rec_bytes // 8)
+                        self._check_layout(path, spec, mat)
+                        with self._lock:
+                            old = self._cache.pop(key, None)
+                            if old:
+                                self._cache_bytes -= old[2].nbytes
+                            self._cache[key] = (st.st_mtime_ns, st.st_size, mat)
+                            self._cache_bytes += mat.nbytes
+                            while self._cache_bytes > self._cache_limit and len(self._cache) > 1:
+                                _, ev = self._cache.popitem(last=False)
+                                self._cache_bytes -= ev[2].nbytes
+                        return mat, st.st_mtime_ns
+            else:
+                problem = "vanished while being replaced"
+            time.sleep(_SETTLE_SECONDS)  # QMT is rewriting this file; a half-written copy must not be served or cached
+        if problem.startswith("size"):
+            raise _layout_error(path, problem)
+        raise FinancialUnavailable(f"{path.name} {problem}; retry shortly")
+
+    @staticmethod
+    def _check_layout(path: Path, spec: dict, mat: np.ndarray) -> None:
+        if not len(mat):
+            return
+        for fp in spec.get("fingerprint", []):
+            if not (mat[:, fp["slot"]] == fp["int64"]).all():
+                raise _layout_error(path, f"padding at slot {fp['slot']} changed")
+        _, _, ok = _dates(spec, mat)
+        if (~ok).mean() > _MAX_BAD_DATES:
+            raise _layout_error(path, f"{int((~ok).sum())} of {len(mat)} records have no valid dates")
 
     # ---- status -------------------------------------------------------------------------------------------------
     def status(self) -> dict:
@@ -201,7 +250,7 @@ class FinancialStore:
         if self._status_cache and now - self._status_cache[0] < 30:
             return self._status_cache[1]
         root = self._require_root()
-        out = {}
+        out, latest = {}, 0.0
         for name, t in self._tables.items():
             suffix = f"_{t['file']}.DAT"
             count, newest, oldest = 0, 0.0, None
@@ -216,12 +265,20 @@ class FinancialStore:
                             count += 1
                             newest = max(newest, m)
                             oldest = m if oldest is None else min(oldest, m)
+            latest = max(latest, newest)
             out[name] = {
                 "files": count,
                 "newest_file_mtime": datetime.fromtimestamp(newest).isoformat(timespec="seconds") if count else None,
                 "oldest_file_mtime": datetime.fromtimestamp(oldest).isoformat(timespec="seconds") if count else None,
             }
-        result = {"root_configured": True, "tables": out, "checked_at": datetime.now().isoformat(timespec="seconds")}
+        result = {
+            "root_configured": True,
+            "newest_file_mtime": datetime.fromtimestamp(latest).isoformat(timespec="seconds") if latest else None,
+            # QMT rewrites the tables one after another; a query in that window can mix old and new files
+            "possibly_downloading": bool(latest) and now - latest < _DOWNLOAD_SECONDS,
+            "tables": out,
+            "checked_at": datetime.now().isoformat(timespec="seconds"),
+        }
         self._status_cache = (now, result)
         return result
 
@@ -234,6 +291,8 @@ class FinancialStore:
         start, end, asof = _check_date(start_period, "start_period"), _check_date(end_period, "end_period"), _check_date(as_of, "as_of")
         if start and end and start > end:
             raise FinancialQueryError("start_period must not be later than end_period")
+        if isinstance(tables, str) and tables != "all":
+            tables = [tables]
         if tables == "all" or tables == ["all"]:
             tables = list(self._tables)
         if not isinstance(tables, list) or not tables:
@@ -241,6 +300,9 @@ class FinancialStore:
         for t in tables:
             if t not in self._tables:
                 raise FinancialQueryError(f"unknown table {t!r}; known: {', '.join(self._tables)}")
+        tables = list(dict.fromkeys(tables))
+        if isinstance(codes, str) and codes != "all":
+            codes = [codes]
         if codes == "all":
             codes = self.list_codes(self._tables[tables[0]]["file"])
         if not isinstance(codes, list) or not codes:
@@ -248,27 +310,48 @@ class FinancialStore:
         for c in codes:
             if not CODE_RE.match(str(c)):
                 raise FinancialQueryError(f"invalid stock code (expected 600519.SH style): {c!r}")
+        codes = list(dict.fromkeys(codes))
         wanted = list(fields) if fields else None
 
         warnings, out_tables = [], {}
+        plan, matched = {}, set()
+        for table in tables:
+            plan[table], hit = self._resolve_fields(table, wanted)
+            matched |= hit
+        if wanted:
+            unknown = [w for w in wanted if w not in matched]
+            if unknown:
+                raise FinancialQueryError(f"unknown field(s) for the requested tables: {', '.join(unknown)}; "
+                                          "see /api/v1/financial/tables")
+            for table, flds in plan.items():
+                if not flds:
+                    warnings.append(f"{table}: none of the requested fields belong to this table; no rows returned")
+                for f in flds:
+                    if f["status"] in ("no_data", "constant"):
+                        warnings.append(f"{table}.{f['name']}: {'always null' if f['status'] == 'no_data' else 'a constant, not data'}")
+        try:
+            if self.status()["possibly_downloading"]:
+                warnings.append("QMT finance download seems to be running (files changed within 10 min); "
+                                "results may mix old and new files")
+        except FinancialUnavailable:
+            pass
+
         budget = _MAX_CELLS
         for table in tables:
-            spec = self._tables[table]
-            flds = self._resolve_fields(table, wanted)
-            if wanted and not flds:
-                warnings.append(f"{table}: none of the requested fields exist in this table")
-            columns = ["code", "period", "announce", "version", "n_versions"] + [f["name"] for f in flds]
+            spec, flds = self._tables[table], plan[table]
+            columns = FIXED_COLUMNS + [f["name"] for f in flds]
             rows, files = [], {}
             missing, fresh = [], 0
+            if wanted and not flds:
+                out_tables[table] = {"columns": columns, "rows": rows, "files": files}
+                continue
             for code in codes:
-                got = self._read_raw(self._path(code, spec["file"]), spec["record_bytes"])
+                got = self._read_raw(self._path(code, spec["file"]), spec)
                 if got is None:
                     missing.append(code)
                     continue
-                mat, mtime_ns, partial = got
+                mat, mtime_ns = got
                 fresh += time.time() - mtime_ns / 1e9 < _BUSY_SECONDS
-                if partial:
-                    warnings.append(f"{code} {table}: {partial} trailing bytes ignored (file being written?)")
                 files[code] = {
                     "mtime": datetime.fromtimestamp(mtime_ns / 1e9).isoformat(timespec="seconds"),
                     "records": int(len(mat)),
@@ -297,10 +380,7 @@ class FinancialStore:
         }
 
     def _rows(self, spec, flds, code, mat, start, end, asof, versions, warnings) -> list:
-        period_slot, announce_slot = spec["period_slot"], spec["announce_slot"]
-        period = _ymd(mat[:, period_slot])
-        announce = _ymd(mat[:, announce_slot])
-        ok = (period >= 19900101) & (period <= 21001231) & (announce >= 19900101) & (announce <= 21001231)
+        period, announce, ok = _dates(spec, mat)
         if not ok.all():
             warnings.append(f"{code} {spec['label']}: {int((~ok).sum())} record(s) with invalid dates skipped")
         sel = ok.copy()
@@ -331,7 +411,7 @@ class FinancialStore:
             keep = vers[-1:] if versions == "latest" else vers
             first_no = len(vers) - len(keep) + 1
             for k, (a, i) in enumerate(keep):
-                rows.append([code, p, a, first_no + k, len(vers)] + self._values(spec, flds, mat[i]))
+                rows.append([code, p, a, first_no + k, len(vers), vers[0][0]] + self._values(spec, flds, mat[i]))
         return rows
 
     def _holder_rows(self, spec, flds, code, mat, period, announce, idx, versions) -> list:
@@ -349,7 +429,7 @@ class FinancialStore:
                 mine = [i for i in mine if int(announce[i]) == newest[int(rank[i])]]
             for i in sorted(mine, key=lambda i: (int(rank[i]), int(announce[i]), int(i))):
                 a = int(announce[i])
-                rows.append([code, p, a, dates.index(a) + 1, len(dates)] + self._values(spec, flds, mat[i]))
+                rows.append([code, p, a, dates.index(a) + 1, len(dates), dates[0]] + self._values(spec, flds, mat[i]))
         return rows
 
     @staticmethod
@@ -376,7 +456,8 @@ class FinancialStore:
                     vals.append(None)
                 else:
                     b = raw[f["offset"]:f["offset"] + f["size"]].split(b"\0", 1)[0]
-                    vals.append(b.decode("utf-8", "replace"))
+                    # a long name can be cut inside a multi-byte character at the end of the fixed field
+                    vals.append(b.decode("utf-8", "replace").rstrip("�"))
             else:
                 vals.append(None)
         return vals

@@ -1,0 +1,2655 @@
+{
+"ASHAREBALANCESHEET": {
+"account_receivable": {
+"n": 104,
+"top": [
+[
+51,
+104
+]
+]
+},
+"accounts_payable": {
+"n": 104,
+"top": [
+[
+82,
+104
+]
+]
+},
+"accounts_receivable_reinsurance": {
+"n": 0,
+"top": []
+},
+"accumulated_depreciation": {
+"n": 0,
+"top": []
+},
+"acting_underwriting_securities": {
+"n": 13,
+"top": [
+[
+34,
+13
+]
+]
+},
+"advance_cost": {
+"n": 0,
+"top": []
+},
+"advance_payment": {
+"n": 104,
+"top": [
+[
+52,
+104
+]
+]
+},
+"advance_peceipts": {
+"n": 104,
+"top": [
+[
+83,
+104
+]
+]
+},
+"agency_bus_assets": {
+"n": 0,
+"top": []
+},
+"apportioned_cost": {
+"n": 90,
+"top": [
+[
+13,
+90
+],
+[
+72,
+90
+]
+]
+},
+"bill_receivable": {
+"n": 82,
+"top": [
+[
+50,
+82
+]
+]
+},
+"bonds_payable": {
+"n": 80,
+"top": [
+[
+94,
+80
+]
+]
+},
+"borrow_central_bank": {
+"n": 15,
+"top": [
+[
+77,
+15
+]
+]
+},
+"broker_buying_and_selling_securities": {
+"n": 15,
+"top": [
+[
+33,
+15
+]
+]
+},
+"cap_rsrv": {
+"n": 149,
+"top": [
+[
+102,
+149
+]
+]
+},
+"cap_stk": {
+"n": 149,
+"top": [
+[
+101,
+149
+]
+]
+},
+"cash_equivalents": {
+"n": 149,
+"top": [
+[
+46,
+149
+]
+]
+},
+"cnvd_diff_foreign_curr_stat": {
+"n": 0,
+"top": []
+},
+"constru_in_process": {
+"n": 119,
+"top": [
+[
+67,
+119
+]
+]
+},
+"construction_materials": {
+"n": 6,
+"top": [
+[
+68,
+6
+]
+]
+},
+"current_assets_one_year": {
+"n": 69,
+"top": [
+[
+15,
+69
+]
+]
+},
+"current_ratio": {
+"n": 0,
+"top": []
+},
+"cust_bank_dep": {
+"n": 15,
+"top": [
+[
+43,
+15
+]
+]
+},
+"deferred_income": {
+"n": 77,
+"top": [
+[
+37,
+77
+]
+]
+},
+"deferred_tax_assets": {
+"n": 149,
+"top": [
+[
+73,
+149
+]
+]
+},
+"deferred_tax_liab": {
+"n": 134,
+"top": [
+[
+97,
+134
+]
+]
+},
+"deposit_receivable": {
+"n": 0,
+"top": []
+},
+"depreciation_reserves_of_fixed_assets": {
+"n": 0,
+"top": []
+},
+"derivative_fin_assets": {
+"n": 87,
+"top": [
+[
+49,
+87
+],
+[
+48,
+1
+]
+]
+},
+"derivative_fin_liab": {
+"n": 101,
+"top": [
+[
+80,
+101
+],
+[
+79,
+2
+]
+]
+},
+"development_expenditure": {
+"n": 30,
+"top": [
+[
+24,
+30
+]
+]
+},
+"dividend_payable": {
+"n": 51,
+"top": [
+[
+88,
+51
+]
+]
+},
+"dividends_payable": {
+"n": 29,
+"top": [
+[
+9,
+29
+]
+]
+},
+"domestic_ticket_settlement": {
+"n": 0,
+"top": []
+},
+"empl_ben_payable": {
+"n": 149,
+"top": [
+[
+85,
+149
+]
+]
+},
+"fin_assets_avail_for_sale": {
+"n": 0,
+"top": []
+},
+"fix_assets": {
+"n": 149,
+"top": [
+[
+66,
+149
+]
+]
+},
+"fixed_capital_clearance": {
+"n": 0,
+"top": []
+},
+"fund_sales_fin_assets_rp": {
+"n": 45,
+"top": [
+[
+84,
+45
+]
+]
+},
+"goodwill": {
+"n": 75,
+"top": [
+[
+71,
+75
+]
+]
+},
+"grants_received": {
+"n": 0,
+"top": []
+},
+"handling_fee_and_commission": {
+"n": 0,
+"top": []
+},
+"held_to_mty_invest": {
+"n": 0,
+"top": []
+},
+"insurance_contract_reserve": {
+"n": 0,
+"top": []
+},
+"int_payable": {
+"n": 11,
+"top": [
+[
+87,
+11
+]
+]
+},
+"int_rcv": {
+"n": 15,
+"top": [
+[
+53,
+15
+]
+]
+},
+"intang_assets": {
+"n": 149,
+"top": [
+[
+70,
+149
+]
+]
+},
+"internal_accounts_payable": {
+"n": 0,
+"top": []
+},
+"internal_shoule_recv": {
+"n": 0,
+"top": []
+},
+"international_ticket_settlement": {
+"n": 0,
+"top": []
+},
+"inventories": {
+"n": 104,
+"top": [
+[
+57,
+104
+]
+]
+},
+"inventory_depreciation_reserve": {
+"n": 0,
+"top": []
+},
+"invest_real_estate": {
+"n": 90,
+"top": [
+[
+64,
+90
+]
+]
+},
+"less_tsy_stk": {
+"n": 63,
+"top": [
+[
+45,
+63
+]
+]
+},
+"loans_and_adv_granted": {
+"n": 30,
+"top": [
+[
+60,
+30
+]
+]
+},
+"loans_oth_banks": {
+"n": 45,
+"top": [
+[
+78,
+45
+]
+]
+},
+"loans_to_oth_banks": {
+"n": 45,
+"top": [
+[
+47,
+45
+]
+]
+},
+"long_deferred_expense": {
+"n": 90,
+"top": [
+[
+13,
+90
+],
+[
+72,
+90
+]
+]
+},
+"long_term_deferred_income": {
+"n": 0,
+"top": []
+},
+"long_term_eqy_invest": {
+"n": 123,
+"top": [
+[
+63,
+123
+]
+]
+},
+"long_term_liabilities": {
+"n": 102,
+"top": [
+[
+69,
+102
+],
+[
+99,
+30
+]
+]
+},
+"long_term_loans": {
+"n": 104,
+"top": [
+[
+93,
+104
+]
+]
+},
+"long_term_receivables": {
+"n": 30,
+"top": [
+[
+16,
+30
+]
+]
+},
+"longterm_account_payable": {
+"n": 7,
+"top": [
+[
+95,
+7
+]
+]
+},
+"m_capitalInvicariousBussiness": {
+"n": 0,
+"top": []
+},
+"m_capitalPremium": {
+"n": 0,
+"top": []
+},
+"m_cashAdepositsCentralBank": {
+"n": 0,
+"top": []
+},
+"m_currentInvestment": {
+"n": 0,
+"top": []
+},
+"m_depositForcapitalRecognizance": {
+"n": 0,
+"top": []
+},
+"m_depositsOtherFinancialInstitutions": {
+"n": 0,
+"top": []
+},
+"m_depositsWithBanksOtherFinancialIns": {
+"n": 0,
+"top": []
+},
+"m_fixedTimeDeposit": {
+"n": 0,
+"top": []
+},
+"m_guaranteeInvestmentFunds": {
+"n": 0,
+"top": []
+},
+"m_indemnityPayable": {
+"n": 0,
+"top": []
+},
+"m_insuranceLiabilities": {
+"n": 0,
+"top": []
+},
+"m_liabilitiesIndependentAccounts": {
+"n": 0,
+"top": []
+},
+"m_liabilitiesVicariousBusiness": {
+"n": 0,
+"top": []
+},
+"m_netAmountLoanPledged": {
+"n": 0,
+"top": []
+},
+"m_netAmountSubrogation": {
+"n": 0,
+"top": []
+},
+"m_netBalConstructionProgress": {
+"n": 0,
+"top": []
+},
+"m_netLongtermDebtInvestments": {
+"n": 0,
+"top": []
+},
+"m_nobleMetal": {
+"n": 0,
+"top": []
+},
+"m_otherAssets": {
+"n": 0,
+"top": []
+},
+"m_otherLiablities": {
+"n": 0,
+"top": []
+},
+"m_otherReserves": {
+"n": 0,
+"top": []
+},
+"m_permanentInvestment": {
+"n": 0,
+"top": []
+},
+"m_petainedProfit": {
+"n": 0,
+"top": []
+},
+"m_policyDividendPayable": {
+"n": 0,
+"top": []
+},
+"m_premiumsReceivedAdvance": {
+"n": 0,
+"top": []
+},
+"m_provisionTransactionRisk": {
+"n": 0,
+"top": []
+},
+"m_redemptoryMonetaryCapitalSale": {
+"n": 0,
+"top": []
+},
+"m_refundableDeposits": {
+"n": 0,
+"top": []
+},
+"m_separateAccountAssets": {
+"n": 0,
+"top": []
+},
+"margin_payable": {
+"n": 0,
+"top": []
+},
+"minority_int": {
+"n": 134,
+"top": [
+[
+109,
+134
+]
+]
+},
+"net_value_of_fixed_assets": {
+"n": 0,
+"top": []
+},
+"non_current_liabilities": {
+"n": 104,
+"top": [
+[
+99,
+104
+],
+[
+69,
+30
+]
+]
+},
+"non_current_liability_in_one_year": {
+"n": 99,
+"top": [
+[
+90,
+99
+]
+]
+},
+"notes_payable": {
+"n": 42,
+"top": [
+[
+81,
+42
+]
+]
+},
+"oil_and_gas_assets": {
+"n": 0,
+"top": []
+},
+"original_value_of_fixed_assets": {
+"n": 0,
+"top": []
+},
+"other_current_assets": {
+"n": 104,
+"top": [
+[
+58,
+104
+]
+]
+},
+"other_current_liability": {
+"n": 104,
+"top": [
+[
+91,
+104
+]
+]
+},
+"other_long_term_investments": {
+"n": 0,
+"top": []
+},
+"other_non_current_liabilities": {
+"n": 72,
+"top": [
+[
+98,
+72
+]
+]
+},
+"other_non_mobile_assets": {
+"n": 101,
+"top": [
+[
+26,
+101
+]
+]
+},
+"other_payable": {
+"n": 57,
+"top": [
+[
+89,
+57
+]
+]
+},
+"other_payables": {
+"n": 0,
+"top": []
+},
+"other_receivable": {
+"n": 50,
+"top": [
+[
+54,
+50
+]
+]
+},
+"productive_biological_assets": {
+"n": 15,
+"top": [
+[
+21,
+15
+]
+]
+},
+"profit_and_current_assets_with_deal": {
+"n": 0,
+"top": []
+},
+"prov_nom_risks": {
+"n": 60,
+"top": [
+[
+105,
+60
+]
+]
+},
+"provisions": {
+"n": 0,
+"top": []
+},
+"provisions_not": {
+"n": 90,
+"top": [
+[
+42,
+90
+]
+]
+},
+"public_welfare_biological_assets": {
+"n": 0,
+"top": []
+},
+"quasi_distribution_of_cash_dividends": {
+"n": 0,
+"top": []
+},
+"receivable_premium": {
+"n": 0,
+"top": []
+},
+"red_monetary_cap_for_sale": {
+"n": 58,
+"top": [
+[
+55,
+58
+]
+]
+},
+"reinsurance_contract_reserve": {
+"n": 0,
+"top": []
+},
+"right_of_split_share_distribution": {
+"n": 0,
+"top": []
+},
+"settlement_payment": {
+"n": 15,
+"top": [
+[
+5,
+15
+]
+]
+},
+"short_term_bonds_payable": {
+"n": 0,
+"top": []
+},
+"shortterm_loan": {
+"n": 108,
+"top": [
+[
+76,
+108
+]
+]
+},
+"should_pay_money": {
+"n": 0,
+"top": []
+},
+"specific_reserves": {
+"n": 29,
+"top": [
+[
+103,
+29
+]
+]
+},
+"subsidies_receivable": {
+"n": 0,
+"top": []
+},
+"surplus_rsrv": {
+"n": 135,
+"top": [
+[
+104,
+135
+]
+]
+},
+"tax_rebate_for_export": {
+"n": 0,
+"top": []
+},
+"taxes_surcharges_payable": {
+"n": 149,
+"top": [
+[
+86,
+149
+]
+]
+},
+"tot_assets": {
+"n": 149,
+"top": [
+[
+75,
+149
+],
+[
+111,
+149
+]
+]
+},
+"tot_liab": {
+"n": 149,
+"top": [
+[
+100,
+149
+]
+]
+},
+"tot_liab_shrhldr_eqy": {
+"n": 149,
+"top": [
+[
+75,
+149
+],
+[
+111,
+149
+]
+]
+},
+"tot_shrhldr_eqy_excl_min_int": {
+"n": 149,
+"top": [
+[
+108,
+149
+],
+[
+110,
+15
+]
+]
+},
+"total_current_assets": {
+"n": 104,
+"top": [
+[
+59,
+104
+]
+]
+},
+"total_current_liability": {
+"n": 104,
+"top": [
+[
+92,
+104
+]
+]
+},
+"total_equity": {
+"n": 149,
+"top": [
+[
+110,
+149
+],
+[
+108,
+15
+]
+]
+},
+"total_non_current_assets": {
+"n": 104,
+"top": [
+[
+74,
+104
+]
+]
+},
+"tradable_fin_assets": {
+"n": 130,
+"top": [
+[
+48,
+130
+]
+]
+},
+"tradable_fin_liab": {
+"n": 57,
+"top": [
+[
+79,
+57
+]
+]
+},
+"undetermined_investment_losses": {
+"n": 0,
+"top": []
+},
+"undistributed_profit": {
+"n": 149,
+"top": [
+[
+106,
+149
+]
+]
+}
+},
+"ASHARECASHFLOW": {
+"amort_intang_assets": {
+"n": 0,
+"top": []
+},
+"amort_lt_deferred_exp": {
+"n": 0,
+"top": []
+},
+"cash_cash_equ_beg_period": {
+"n": 149,
+"top": [
+[
+63,
+149
+]
+]
+},
+"cash_cash_equ_end_period": {
+"n": 149,
+"top": [
+[
+64,
+149
+]
+]
+},
+"cash_for_interest": {
+"n": 60,
+"top": [
+[
+7,
+60
+]
+]
+},
+"cash_for_payment_original_insurance": {
+"n": 1,
+"top": [
+[
+9,
+1
+]
+]
+},
+"cash_from_mino_s_invest_sub": {
+"n": 0,
+"top": []
+},
+"cash_paid_by_subsidiaries": {
+"n": 45,
+"top": [
+[
+15,
+45
+],
+[
+17,
+1
+],
+[
+51,
+1
+]
+]
+},
+"cash_paid_for_investments": {
+"n": 142,
+"top": [
+[
+13,
+142
+]
+]
+},
+"cash_paid_invest": {
+"n": 0,
+"top": []
+},
+"cash_pay_acq_const_fiolta": {
+"n": 149,
+"top": [
+[
+48,
+149
+],
+[
+49,
+4
+]
+]
+},
+"cash_pay_beh_empl": {
+"n": 149,
+"top": [
+[
+38,
+149
+]
+]
+},
+"cash_pay_dist_dpcp_int_exp": {
+"n": 142,
+"top": [
+[
+57,
+142
+]
+]
+},
+"cash_payment_policy_dividends": {
+"n": 0,
+"top": []
+},
+"cash_prepay_amt_borr": {
+"n": 130,
+"top": [
+[
+56,
+130
+],
+[
+52,
+3
+],
+[
+55,
+3
+]
+]
+},
+"cash_received_from_pledges": {
+"n": 0,
+"top": []
+},
+"cash_received_ori_ins_contract_pre": {
+"n": 2,
+"top": [
+[
+3,
+2
+]
+]
+},
+"cash_recp_borrow": {
+"n": 116,
+"top": [
+[
+52,
+116
+],
+[
+55,
+18
+],
+[
+56,
+3
+]
+]
+},
+"cash_recp_cap_contrib": {
+"n": 95,
+"top": [
+[
+51,
+95
+],
+[
+17,
+47
+],
+[
+15,
+1
+]
+]
+},
+"cash_recp_disp_withdrwl_invest": {
+"n": 143,
+"top": [
+[
+43,
+143
+]
+]
+},
+"cash_recp_return_invest": {
+"n": 141,
+"top": [
+[
+44,
+141
+]
+]
+},
+"cass_received_sub_abs": {
+"n": 75,
+"top": [
+[
+17,
+75
+],
+[
+51,
+47
+],
+[
+15,
+1
+]
+]
+},
+"cass_received_sub_investments": {
+"n": 95,
+"top": [
+[
+18,
+95
+]
+]
+},
+"conv_corp_bonds_due_within_1y": {
+"n": 0,
+"top": []
+},
+"conv_debt_into_cap": {
+"n": 0,
+"top": []
+},
+"decr_deferred_exp": {
+"n": 0,
+"top": []
+},
+"decr_deferred_inc_tax_assets": {
+"n": 0,
+"top": []
+},
+"decr_inventories": {
+"n": 0,
+"top": []
+},
+"decr_oper_payable": {
+"n": 0,
+"top": []
+},
+"depr_fa_coga_dpba": {
+"n": 0,
+"top": []
+},
+"disposal_other_business_units": {
+"n": 39,
+"top": [
+[
+11,
+39
+]
+]
+},
+"eff_fx_flu_cash": {
+"n": 133,
+"top": [
+[
+61,
+133
+]
+]
+},
+"end_bal_cash": {
+"n": 0,
+"top": []
+},
+"fa_fnc_leases": {
+"n": 0,
+"top": []
+},
+"fin_exp": {
+"n": 0,
+"top": []
+},
+"fix_intan_other_asset_dispo_cash_payment": {
+"n": 0,
+"top": []
+},
+"goods_and_services_cash_paid": {
+"n": 104,
+"top": [
+[
+34,
+104
+]
+]
+},
+"goods_sale_and_service_render_cash": {
+"n": 104,
+"top": [
+[
+26,
+104
+]
+]
+},
+"handling_chrg_paid": {
+"n": 60,
+"top": [
+[
+37,
+60
+]
+]
+},
+"im_net_cash_flows_oper_act": {
+"n": 0,
+"top": []
+},
+"im_net_incr_cash_cash_equ": {
+"n": 0,
+"top": []
+},
+"incr_acc_exp": {
+"n": 0,
+"top": []
+},
+"incr_deferred_inc_tax_liab": {
+"n": 0,
+"top": []
+},
+"increase_in_cash_paid": {
+"n": 0,
+"top": []
+},
+"increase_operational_payables": {
+"n": 0,
+"top": []
+},
+"invest_loss": {
+"n": 0,
+"top": []
+},
+"less_beg_bal_cash": {
+"n": 0,
+"top": []
+},
+"less_beg_bal_cash_equ": {
+"n": 0,
+"top": []
+},
+"loss_disp_fiolta": {
+"n": 0,
+"top": []
+},
+"loss_fv_chg": {
+"n": 0,
+"top": []
+},
+"loss_scr_fa": {
+"n": 0,
+"top": []
+},
+"m_absorbCashEquityInv": {
+"n": 0,
+"top": []
+},
+"m_addOperatingReceivableItems": {
+"n": 0,
+"top": []
+},
+"m_cashOutFlowsInvesactivities": {
+"n": 0,
+"top": []
+},
+"m_netCashReinsuranceBusiness": {
+"n": 0,
+"top": []
+},
+"m_netDecreaseUnwindingFunds": {
+"n": 0,
+"top": []
+},
+"m_netIncreaseDepositsBanks": {
+"n": 0,
+"top": []
+},
+"m_netIncreaseUnwindingFunds": {
+"n": 0,
+"top": []
+},
+"m_netReductionAmountBorrowedFunds": {
+"n": 0,
+"top": []
+},
+"m_netReductionDeposInveFunds": {
+"n": 0,
+"top": []
+},
+"m_netReductionPurchaseRebates": {
+"n": 0,
+"top": []
+},
+"m_netReductionSaleRepurchaseProceeds": {
+"n": 0,
+"top": []
+},
+"m_otherImpactsOnCash": {
+"n": 0,
+"top": []
+},
+"m_paymentOtherCashRelated": {
+"n": 0,
+"top": []
+},
+"minority_shareholder_profit_loss": {
+"n": 0,
+"top": []
+},
+"ncrease_deferred_income": {
+"n": 0,
+"top": []
+},
+"net_cash_deal_subcompany": {
+"n": 0,
+"top": []
+},
+"net_cash_flows_fnc_act": {
+"n": 149,
+"top": [
+[
+60,
+149
+]
+]
+},
+"net_cash_flows_inv_act": {
+"n": 149,
+"top": [
+[
+50,
+149
+]
+]
+},
+"net_cash_flows_oper_act": {
+"n": 149,
+"top": [
+[
+42,
+149
+]
+]
+},
+"net_cash_received_rei_ope": {
+"n": 1,
+"top": [
+[
+4,
+1
+]
+]
+},
+"net_cash_recp_disp_fiolta": {
+"n": 137,
+"top": [
+[
+45,
+137
+],
+[
+46,
+1
+]
+]
+},
+"net_incr_cash_cash_equ": {
+"n": 149,
+"top": [
+[
+62,
+149
+]
+]
+},
+"net_incr_clients_loan_adv": {
+"n": 45,
+"top": [
+[
+35,
+45
+]
+]
+},
+"net_incr_dep_cbob": {
+"n": 19,
+"top": [
+[
+36,
+19
+]
+]
+},
+"net_incr_dep_cob": {
+"n": 45,
+"top": [
+[
+27,
+45
+]
+]
+},
+"net_incr_fund_borr_ofi": {
+"n": 15,
+"top": [
+[
+29,
+15
+]
+]
+},
+"net_incr_loans_central_bank": {
+"n": 14,
+"top": [
+[
+28,
+14
+]
+]
+},
+"net_increase_in_disposal": {
+"n": 0,
+"top": []
+},
+"net_increase_in_pledged_loans": {
+"n": 0,
+"top": []
+},
+"net_increase_in_repurchase_funds": {
+"n": 15,
+"top": [
+[
+8,
+15
+]
+]
+},
+"net_increase_insured_funds": {
+"n": 0,
+"top": []
+},
+"net_profit": {
+"n": 0,
+"top": []
+},
+"other_cash_pay_ral_fnc_act": {
+"n": 143,
+"top": [
+[
+58,
+143
+],
+[
+59,
+6
+]
+]
+},
+"other_cash_pay_ral_inv_act": {
+"n": 0,
+"top": []
+},
+"other_cash_pay_ral_oper_act": {
+"n": 149,
+"top": [
+[
+40,
+149
+]
+]
+},
+"other_cash_recp_ral_fnc_act": {
+"n": 62,
+"top": [
+[
+54,
+62
+]
+]
+},
+"other_cash_recp_ral_inv_act": {
+"n": 109,
+"top": [
+[
+46,
+109
+]
+]
+},
+"other_cash_recp_ral_oper_act": {
+"n": 149,
+"top": [
+[
+32,
+149
+]
+]
+},
+"others": {
+"n": 0,
+"top": []
+},
+"pay_all_typ_tax": {
+"n": 134,
+"top": [
+[
+39,
+134
+]
+]
+},
+"plus_end_bal_cash_equ": {
+"n": 0,
+"top": []
+},
+"plus_prov_depr_assets": {
+"n": 0,
+"top": []
+},
+"proc_issue_bonds": {
+"n": 58,
+"top": [
+[
+53,
+58
+],
+[
+55,
+15
+]
+]
+},
+"projected_liability": {
+"n": 0,
+"top": []
+},
+"reduction_outstanding_amounts_less": {
+"n": 0,
+"top": []
+},
+"reduction_outstanding_amounts_more": {
+"n": 0,
+"top": []
+},
+"stot_cash_inflows_fnc_act": {
+"n": 132,
+"top": [
+[
+55,
+132
+],
+[
+52,
+18
+],
+[
+53,
+15
+]
+]
+},
+"stot_cash_inflows_inv_act": {
+"n": 119,
+"top": [
+[
+47,
+119
+]
+]
+},
+"stot_cash_inflows_oper_act": {
+"n": 149,
+"top": [
+[
+33,
+149
+]
+]
+},
+"stot_cash_outflows_fnc_act": {
+"n": 134,
+"top": [
+[
+59,
+134
+],
+[
+58,
+4
+]
+]
+},
+"stot_cash_outflows_inv_act": {
+"n": 149,
+"top": [
+[
+49,
+149
+],
+[
+48,
+4
+]
+]
+},
+"stot_cash_outflows_oper_act": {
+"n": 149,
+"top": [
+[
+41,
+149
+]
+]
+},
+"tax_levy_refund": {
+"n": 66,
+"top": [
+[
+30,
+66
+]
+]
+},
+"unrecognized_investment_losses": {
+"n": 0,
+"top": []
+}
+},
+"ASHAREINCOME": {
+"change_income_fair_value": {
+"n": 148,
+"top": [
+[
+14,
+148
+]
+]
+},
+"cost_of_goods_sold": {
+"n": 0,
+"top": []
+},
+"earned_premium": {
+"n": 15,
+"top": [
+[
+4,
+15
+]
+]
+},
+"financial_expense": {
+"n": 104,
+"top": [
+[
+36,
+104
+]
+]
+},
+"futures_loss": {
+"n": 0,
+"top": []
+},
+"handling_chrg_comm_inc": {
+"n": 30,
+"top": [
+[
+21,
+30
+]
+]
+},
+"il_net_loss_disp_noncur_asset": {
+"n": 147,
+"top": [
+[
+25,
+147
+]
+]
+},
+"inc_tax": {
+"n": 149,
+"top": [
+[
+26,
+149
+]
+]
+},
+"incl_inc_invest_assoc_jv_entp": {
+"n": 121,
+"top": [
+[
+39,
+121
+]
+]
+},
+"int_inc": {
+"n": 45,
+"top": [
+[
+20,
+45
+]
+]
+},
+"less_gerl_admin_exp": {
+"n": 104,
+"top": [
+[
+35,
+104
+]
+]
+},
+"less_handling_chrg_comm_exp": {
+"n": 15,
+"top": [
+[
+22,
+15
+]
+]
+},
+"less_impair_loss_assets": {
+"n": 81,
+"top": [
+[
+37,
+81
+]
+]
+},
+"less_int_exp": {
+"n": 15,
+"top": [
+[
+29,
+15
+]
+]
+},
+"less_non_oper_exp": {
+"n": 149,
+"top": [
+[
+42,
+149
+]
+]
+},
+"less_taxes_surcharges_ops": {
+"n": 149,
+"top": [
+[
+33,
+149
+]
+]
+},
+"m_amortizeInsuranceReserve": {
+"n": 0,
+"top": []
+},
+"m_amortizedCompensationExpenses": {
+"n": 0,
+"top": []
+},
+"m_amortizedReinsuranceExpenditure": {
+"n": 0,
+"top": []
+},
+"m_asideReservesUndueLiabilities": {
+"n": 0,
+"top": []
+},
+"m_insuranceBusiness": {
+"n": 0,
+"top": []
+},
+"m_netFeesCommissions": {
+"n": 0,
+"top": []
+},
+"m_netProfitLossdisposalNonassets": {
+"n": 0,
+"top": []
+},
+"m_netReserveInsuranceLiability": {
+"n": 0,
+"top": []
+},
+"m_netinterestIncome": {
+"n": 0,
+"top": []
+},
+"m_nsuranceFeesCommissionExpenses": {
+"n": 0,
+"top": []
+},
+"m_operationAdministrativeExpense": {
+"n": 0,
+"top": []
+},
+"m_otherItemsAffectingNetProfit": {
+"n": 0,
+"top": []
+},
+"m_paymentsInsuranceClaims": {
+"n": 0,
+"top": []
+},
+"m_policyReserve": {
+"n": 0,
+"top": []
+},
+"m_separatePremium": {
+"n": 0,
+"top": []
+},
+"minority_int_inc": {
+"n": 134,
+"top": [
+[
+46,
+134
+],
+[
+50,
+10
+]
+]
+},
+"net_payments": {
+"n": 0,
+"top": []
+},
+"net_profit_excl_merged_int_inc": {
+"n": 0,
+"top": []
+},
+"net_profit_excl_min_int_inc": {
+"n": 149,
+"top": [
+[
+28,
+149
+],
+[
+44,
+15
+]
+]
+},
+"net_profit_incl_min_int_inc": {
+"n": 149,
+"top": [
+[
+44,
+149
+],
+[
+28,
+15
+],
+[
+49,
+1
+]
+]
+},
+"net_profit_incl_min_int_inc_after": {
+"n": 131,
+"top": [
+[
+45,
+131
+]
+]
+},
+"net_withdrawal_ins_con_res": {
+"n": 0,
+"top": []
+},
+"oper_profit": {
+"n": 149,
+"top": [
+[
+40,
+149
+]
+]
+},
+"operating_revenue": {
+"n": 0,
+"top": []
+},
+"other_bus_cost": {
+"n": 30,
+"top": [
+[
+23,
+30
+]
+]
+},
+"other_bus_inc": {
+"n": 45,
+"top": [
+[
+30,
+45
+]
+]
+},
+"other_business_profits": {
+"n": 0,
+"top": []
+},
+"other_compreh_inc": {
+"n": 134,
+"top": [
+[
+51,
+134
+]
+]
+},
+"plus_net_gain_fx_trans": {
+"n": 45,
+"top": [
+[
+24,
+45
+]
+]
+},
+"plus_net_invest_inc": {
+"n": 149,
+"top": [
+[
+38,
+149
+]
+]
+},
+"plus_non_oper_rev": {
+"n": 149,
+"top": [
+[
+41,
+149
+]
+]
+},
+"policy_dividend_expenses": {
+"n": 0,
+"top": []
+},
+"real_estate_sales_cost": {
+"n": 0,
+"top": []
+},
+"real_estate_sales_income": {
+"n": 0,
+"top": []
+},
+"reinsurance_cost": {
+"n": 0,
+"top": []
+},
+"research_expenses": {
+"n": 104,
+"top": [
+[
+8,
+104
+]
+]
+},
+"revenue": {
+"n": 149,
+"top": [
+[
+31,
+149
+],
+[
+3,
+134
+]
+]
+},
+"revenue_inc": {
+"n": 134,
+"top": [
+[
+3,
+134
+],
+[
+31,
+119
+]
+]
+},
+"s_fa_eps_basic": {
+"n": 149,
+"top": [
+[
+47,
+149
+],
+[
+48,
+118
+]
+]
+},
+"s_fa_eps_diluted": {
+"n": 149,
+"top": [
+[
+48,
+149
+],
+[
+47,
+118
+]
+]
+},
+"sale_expense": {
+"n": 104,
+"top": [
+[
+34,
+104
+]
+]
+},
+"subsidize_revenue": {
+"n": 0,
+"top": []
+},
+"surrender_value": {
+"n": 0,
+"top": []
+},
+"tot_profit": {
+"n": 149,
+"top": [
+[
+43,
+149
+]
+]
+},
+"total_expense": {
+"n": 120,
+"top": [
+[
+32,
+120
+],
+[
+6,
+45
+]
+]
+},
+"total_income": {
+"n": 149,
+"top": [
+[
+49,
+149
+],
+[
+44,
+1
+]
+]
+},
+"total_income_minority": {
+"n": 134,
+"top": [
+[
+50,
+134
+],
+[
+46,
+10
+]
+]
+},
+"total_operating_cost": {
+"n": 149,
+"top": [
+[
+6,
+149
+],
+[
+32,
+45
+]
+]
+},
+"trust_income": {
+"n": 0,
+"top": []
+},
+"unconfirmed_invest_loss": {
+"n": 0,
+"top": []
+}
+},
+"CAPITALSTRUCTURE": {
+"circulating_capital": {
+"n": 344,
+"top": [
+[
+3,
+344
+],
+[
+2,
+28
+]
+]
+},
+"freeFloatCapital": {
+"n": 344,
+"top": [
+[
+5,
+344
+]
+]
+},
+"total_capital": {
+"n": 327,
+"top": [
+[
+2,
+327
+],
+[
+3,
+28
+]
+]
+}
+},
+"PERSHAREINDEX": {
+"actual_tax_rate": {
+"n": 0,
+"top": []
+},
+"adjusted_earnings_per_share": {
+"n": 76,
+"top": [
+[
+8,
+76
+],
+[
+5,
+14
+],
+[
+4,
+12
+]
+]
+},
+"adjusted_net_profit": {
+"n": 0,
+"top": []
+},
+"adjusted_net_profit_rate": {
+"n": 149,
+"top": [
+[
+14,
+149
+]
+]
+},
+"adjusted_profit_to_profit_annual": {
+"n": 0,
+"top": []
+},
+"du_profit": {
+"n": 0,
+"top": []
+},
+"du_profit_rate": {
+"n": 149,
+"top": [
+[
+12,
+149
+],
+[
+13,
+15
+]
+]
+},
+"du_return_on_equity": {
+"n": 149,
+"top": [
+[
+9,
+149
+],
+[
+19,
+1
+]
+]
+},
+"equity_roe": {
+"n": 149,
+"top": [
+[
+18,
+149
+]
+]
+},
+"gear_ratio": {
+"n": 149,
+"top": [
+[
+26,
+149
+]
+]
+},
+"gross_profit": {
+"n": 104,
+"top": [
+[
+10,
+104
+],
+[
+21,
+104
+]
+]
+},
+"inc_gross_profit": {
+"n": 0,
+"top": []
+},
+"inc_net_profit": {
+"n": 0,
+"top": []
+},
+"inc_net_profit_rate": {
+"n": 149,
+"top": [
+[
+13,
+149
+],
+[
+12,
+15
+]
+]
+},
+"inc_net_profit_to_shareholders_annual": {
+"n": 0,
+"top": []
+},
+"inc_profit_before_tax": {
+"n": 0,
+"top": []
+},
+"inc_revenue": {
+"n": 0,
+"top": []
+},
+"inc_revenue_rate": {
+"n": 149,
+"top": [
+[
+11,
+149
+]
+]
+},
+"inc_total_revenue_annual": {
+"n": 0,
+"top": []
+},
+"inventory_turnover": {
+"n": 104,
+"top": [
+[
+27,
+104
+]
+]
+},
+"net_profit": {
+"n": 149,
+"top": [
+[
+22,
+149
+]
+]
+},
+"net_roe": {
+"n": 149,
+"top": [
+[
+19,
+149
+],
+[
+9,
+1
+]
+]
+},
+"pre_pay_operate_income": {
+"n": 44,
+"top": [
+[
+24,
+44
+]
+]
+},
+"s_fa_bps": {
+"n": 149,
+"top": [
+[
+3,
+149
+]
+]
+},
+"s_fa_eps_basic": {
+"n": 149,
+"top": [
+[
+4,
+149
+],
+[
+5,
+116
+],
+[
+8,
+12
+]
+]
+},
+"s_fa_eps_diluted": {
+"n": 149,
+"top": [
+[
+5,
+149
+],
+[
+4,
+116
+],
+[
+8,
+14
+]
+]
+},
+"s_fa_ocfps": {
+"n": 149,
+"top": [
+[
+2,
+149
+]
+]
+},
+"s_fa_surpluscapitalps": {
+"n": 134,
+"top": [
+[
+7,
+134
+]
+]
+},
+"s_fa_undistributedps": {
+"n": 134,
+"top": [
+[
+6,
+134
+]
+]
+},
+"sales_cash_flow": {
+"n": 104,
+"top": [
+[
+25,
+104
+]
+]
+},
+"sales_gross_profit": {
+"n": 104,
+"top": [
+[
+10,
+104
+],
+[
+21,
+104
+]
+]
+},
+"total_roe": {
+"n": 0,
+"top": []
+}
+},
+"SHAREHOLDER": {
+"shareholder": {
+"n": 169,
+"top": [
+[
+2,
+165
+],
+[
+3,
+80
+]
+]
+},
+"shareholderA": {
+"n": 186,
+"top": [
+[
+3,
+182
+],
+[
+2,
+97
+]
+]
+},
+"shareholderB": {
+"n": 0,
+"top": []
+},
+"shareholderFloat": {
+"n": 0,
+"top": []
+},
+"shareholderH": {
+"n": 87,
+"top": [
+[
+5,
+86
+]
+]
+},
+"shareholderOther": {
+"n": 0,
+"top": []
+}
+},
+"TOP10FLOWHOLDER": {
+"name": {
+"n": 0,
+"top": []
+},
+"nature": {
+"n": 0,
+"top": []
+},
+"quantity": {
+"n": 167,
+"top": [
+[
+34,
+164
+]
+]
+},
+"rank": {
+"n": 167,
+"top": []
+},
+"ratio": {
+"n": 150,
+"top": [
+[
+38,
+146
+]
+]
+},
+"reason": {
+"n": 0,
+"top": []
+},
+"type": {
+"n": 0,
+"top": []
+}
+},
+"TOP10HOLDER": {
+"name": {
+"n": 0,
+"top": []
+},
+"nature": {
+"n": 0,
+"top": []
+},
+"quantity": {
+"n": 176,
+"top": [
+[
+34,
+173
+]
+]
+},
+"rank": {
+"n": 176,
+"top": []
+},
+"ratio": {
+"n": 176,
+"top": [
+[
+38,
+172
+]
+]
+},
+"reason": {
+"n": 0,
+"top": []
+},
+"type": {
+"n": 0,
+"top": []
+}
+}
+}

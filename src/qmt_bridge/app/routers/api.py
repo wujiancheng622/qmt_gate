@@ -715,7 +715,12 @@ async def get_dividends(stock_code: str):
 # --- 财务报表（QMT 本地 DAT 文件，只读） ---
 
 _financial_store: Optional[FinancialStore] = None
-_FINANCIAL_SLOTS = asyncio.Semaphore(2)  # a full-market query peaks near 1 GB; further callers wait their turn
+# Two queries run at a time on their own threads (a full-market query peaks near 1 GB) and four more may wait. A place
+# is freed when its thread finishes, not when the caller times out or disconnects, so abandoned queries cannot pile up.
+_FINANCIAL_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="financial")
+_FINANCIAL_PLACES = 6
+_FINANCIAL_ADMISSION = asyncio.Semaphore(_FINANCIAL_PLACES)
+_FINANCIAL_TIMEOUT = 300
 
 
 def _financial() -> FinancialStore:
@@ -725,24 +730,33 @@ def _financial() -> FinancialStore:
     return _financial_store
 
 
-async def _financial_call(fn, *args, **kwargs):
-    """Local file reads: same concurrency guard as QMT calls, but no QMT timeout semantics or transport mapping."""
-    try:
-        await asyncio.wait_for(_FINANCIAL_SLOTS.acquire(), timeout=120)
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=429, detail="financial queries busy; retry shortly")
-    try:
-        async with _limit_concurrency():
-            try:
-                return await asyncio.wait_for(asyncio.to_thread(fn, *args, **kwargs), timeout=300)
-            except FinancialQueryError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            except FinancialUnavailable as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except asyncio.TimeoutError:
-                raise HTTPException(status_code=504, detail="financial query timeout")
-    finally:
-        _FINANCIAL_SLOTS.release()
+async def _financial_call(fn, *args, heavy: bool = True):
+    """Local file reads with their own pool; light calls (status) use the default pool and skip the queue."""
+    async with _limit_concurrency():
+        loop = asyncio.get_running_loop()
+        if heavy:
+            if _FINANCIAL_ADMISSION.locked():
+                logger.warning("financial query refused: %d already running or queued", _FINANCIAL_PLACES)
+                raise HTTPException(status_code=429, detail="financial queries busy; retry shortly")
+            await _FINANCIAL_ADMISSION.acquire()
+            future = loop.run_in_executor(_FINANCIAL_EXECUTOR, functools.partial(fn, *args))
+            future.add_done_callback(lambda _: _FINANCIAL_ADMISSION.release())
+        else:
+            future = loop.run_in_executor(None, functools.partial(fn, *args))
+        try:
+            # shield: a timeout or disconnect must not cancel the future, or its place would be freed too early
+            return await asyncio.wait_for(asyncio.shield(future), timeout=_FINANCIAL_TIMEOUT)
+        except FinancialQueryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FinancialUnavailable as exc:
+            logger.warning("financial data unavailable: %s", exc)
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except asyncio.TimeoutError:
+            logger.warning("financial query exceeded %ss", _FINANCIAL_TIMEOUT)
+            raise HTTPException(status_code=504, detail="financial query timeout")
+        except OSError as exc:
+            logger.exception("financial file read failed")
+            raise HTTPException(status_code=503, detail=f"financial files unreadable: {exc}") from exc
 
 
 @router.get("/financial/tables")
@@ -754,7 +768,7 @@ async def get_financial_tables():
 @router.get("/financial/status")
 async def get_financial_status():
     """File counts and newest/oldest file times per table (how fresh QMT's last download is)."""
-    return await _financial_call(_financial().status)
+    return await _financial_call(_financial().status, heavy=False)
 
 
 class FinancialQueryRequest(BaseModel):
@@ -774,10 +788,18 @@ class FinancialQueryRequest(BaseModel):
 @router.post("/financial/query")
 async def query_financial(request: FinancialQueryRequest):
     def run() -> bytes:
-        return encode_result(_financial().query(
+        started = time.time()
+        result = _financial().query(
             request.codes, request.tables, request.fields,
             request.start_period, request.end_period, request.as_of, request.versions,
-        ))
+        )
+        body = encode_result(result)
+        logger.info("financial query tables=%s codes=%s fields=%s versions=%s as_of=%s rows=%d bytes=%d secs=%.1f warnings=%d",
+                    ",".join(result["tables"]), request.codes if isinstance(request.codes, str) else len(request.codes),
+                    len(request.fields or []), request.versions, request.as_of or "-",
+                    sum(len(t["rows"]) for t in result["tables"].values()), len(body), time.time() - started,
+                    len(result["warnings"]))
+        return body
 
     return Response(await _financial_call(run), media_type="application/json")
 

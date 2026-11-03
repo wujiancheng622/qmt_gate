@@ -1915,6 +1915,16 @@
     126,
     127,
     128
+   ],
+   "fingerprint": [
+    {
+     "slot": 126,
+     "int64": 9223372032559808512
+    },
+    {
+     "slot": 127,
+     "int64": 2147483647
+    }
    ]
   },
   "ASHAREINCOME": {
@@ -2809,6 +2819,16 @@
     65,
     66,
     67
+   ],
+   "fingerprint": [
+    {
+     "slot": 65,
+     "int64": 9223372032559808512
+    },
+    {
+     "slot": 66,
+     "int64": 2147483647
+    }
    ]
   },
   "ASHARECASHFLOW": {
@@ -4146,6 +4166,16 @@
     97,
     98,
     99
+   ],
+   "fingerprint": [
+    {
+     "slot": 97,
+     "int64": 9223372032559808512
+    },
+    {
+     "slot": 98,
+     "int64": 2147483647
+    }
    ]
   },
   "PERSHAREINDEX": {
@@ -4861,5 +4891,11 @@
    ],
    "note": "announce = slot 0 (declare date); period = slot 1 (period end date); one row per holder"
   }
+ },
+ "source_ini": {
+  "cashflow_new_1.ini": "8be4d01756887948c112d7e49258f611d077dba35e43766431988b177aafa158",
+  "pershare_new.ini": "aec6f42da82e97423e843d52608fe8a14a84fe8ee4e3f156f6d303988b04a26f",
+  "sharebalance_new_1.ini": "33f1e82e89098fd20c48d95c3d876909aef8ef7d49a36e43fa31b6f6f53c6640",
+  "shareincome_new_1.ini": "238a266d5ca252cae186544e602343c14a9067965f139882e1eb83679a53bdee"
  }
 }

@@ -83,13 +83,28 @@ check("sectors", lambda: get("/api/v1/sectors"), lambda d: len(d.get("sectors", 
 check("sector_stocks", lambda: get("/api/v1/sector_stocks", sector_name="沪深300"), lambda d: len(d.get("stocks", d if isinstance(d, list) else [])) > 100)
 check("data/download", lambda: post("/api/v1/data/download?stock_code=600036.SH&period=1d&start_time=20260101&end_time=20261019", {}),
       lambda d: True)
-# Financial files are configured on 8002 only; 503 elsewhere just means QMT_FINANCIAL_ROOT is not set there.
-if get("/api/v1/financial/status")[0] != 503:
+# Financial files are configured on 8002 only. Skip them only when this port says "not configured": a broken
+# directory on 8002 is also a 503 and must fail here.
+fin_status = get("/api/v1/financial/status")
+if fin_status[0] == 503 and "not configured" in str(fin_status[1]):
+    print("SKIP financial (not configured on this port)")
+else:
+    def fin_ok(d):
+        t = d["tables"]["ASHAREINCOME"]
+        r = dict(zip(t["columns"], t["rows"][0]))
+        return (r["first_announce"] <= r["announce"] <= 20240630 and r["revenue_inc"] > 0
+                and len(d["tables"]["TOP10HOLDER"]["rows"]) == 10)
+
+    def refused(status, *_):
+        return (200 if status == 422 else status), {}, 0.0
+
     check("financial tables", lambda: get("/api/v1/financial/tables"), lambda d: len(d["tables"]) == 8)
-    check("financial status", lambda: get("/api/v1/financial/status"), lambda d: d["tables"]["ASHAREINCOME"]["files"] > 5000)
+    check("financial status", lambda: fin_status, lambda d: d["tables"]["ASHAREINCOME"]["files"] > 5000)
     check("financial as-of", lambda: post("/api/v1/financial/query", {
-        "codes": ["600519.SH"], "tables": ["ASHAREINCOME", "TOP10HOLDER"], "start_period": "20231231", "end_period": "20231231", "as_of": "20240630"}),
-        lambda d: d["tables"]["ASHAREINCOME"]["rows"] and len(d["tables"]["TOP10HOLDER"]["rows"]) == 10)
+        "codes": ["600519.SH"], "tables": ["ASHAREINCOME", "TOP10HOLDER"], "start_period": "20231231", "end_period": "20231231",
+        "as_of": "20240630"}), fin_ok)
+    check("financial unknown field is 422", lambda: refused(*post("/api/v1/financial/query", {
+        "codes": ["600519.SH"], "tables": ["ASHAREINCOME"], "fields": ["no_such_field"]})), lambda d: True)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

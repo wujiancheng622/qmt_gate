@@ -11,7 +11,7 @@
 - Python 里：`QMTClientConfig(host="127.0.0.1", port=8002)`；WSL 同样 `127.0.0.1:8002`。
 - 同一份代码，不同启动参数：`QMT_ROLE=market`（配置在 `runtime/service/market.env`，不进 git），由计划任务 `QmtMarketSupervisor` 守护，挂了约 45 秒内拉起。手动：`.\run_market.ps1 start|stop|health`。
 - 控制密钥只用来让 QMT 下载历史窗口（`download=true` 或首次查分钟线时自动准备），**不能下单**。
-- 自检：`python scripts/query_smoke.py 127.0.0.1:8002`（26 项，只读）。
+- 自检：`python scripts/query_smoke.py 127.0.0.1:8002`（只读；8002 上含 4 项财务检查，没配财务目录的端口会显示 SKIP）。
 - 用法提示：分钟线任何标的首次查询可能慢几秒（在准备数据）；回测取历史请传 `fill_data=false`；大批量分钟线请错开交易时段并一次一只，因为背后是同一个 QMT 核心，下载会占用它的主线程。
 
 ## 数据完整性与行为（2026-10-19 实测后补充）

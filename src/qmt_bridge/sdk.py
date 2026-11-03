@@ -553,15 +553,29 @@ class QMTClient:
         end_period: str = "",
         as_of: str = "",
         versions: str = "latest",
+        timeout: float = 300,
     ) -> Dict:
-        """财务报表（QMT 本地文件，只读）。as_of 只看当日及之前已公告的版本；versions="all" 返回全部版本。"""
+        """财务报表（QMT 本地文件，只读）。as_of 只看当日及之前已公告的版本；versions="all" 返回全部版本。
+
+        codes/tables 可以是列表、单个字符串或 "all"。服务端忙(429)或文件正在被 QMT 写入(503)时退避重试；
+        超时和 504 不重试：那个查询仍在服务端执行，重发只会再排一个。
+        """
 
         body = {"codes": codes, "tables": tables, "fields": fields, "start_period": start_period,
                 "end_period": end_period, "as_of": as_of, "versions": versions}
-        status, data = await self._request_json_with_retry("POST", "/financial/query", json=body)
-        if status != 200:
-            raise RuntimeError(f"get_financial failed: {data}")
-        return data
+        url = self._to_url("/financial/query")
+        for attempt in range(4):
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+                async with session.post(url, json=body) as resp:
+                    text = await resp.text()
+                    status = resp.status
+            if status == 200:
+                return json.loads(text)
+            if status in (429, 503) and attempt < 3:
+                await asyncio.sleep(2 ** (attempt + 1))
+                continue
+            raise RuntimeError(f"get_financial failed: HTTP {status} {text[:300]}")
+        raise RuntimeError("get_financial failed after retries")
 
     async def download_history_data(self, stock_code: str, period: str = "1d", start_time: str = "", end_time: str = "") -> Dict:
         """显式触发历史数据下载。"""
