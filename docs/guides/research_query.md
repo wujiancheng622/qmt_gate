@@ -3,7 +3,7 @@
 | | 8002（研发行情） | 8001（实盘账户交易） |
 |---|---|---|
 | 用途 | 研发、回测、选股查通用行情数据 | Policy、ETF 实盘：账户、持仓、成交、下单撤单 |
-| 接口 | 只有行情：`market_data`、`market_data/batch`、`tick`、`instrument`、`trading_calendar`、`trading_dates`、`dividends`、`sectors`、`sector_stocks`、`data/download` | 全部，另含账户/委托/策略账户/下单；行情接口也保留（Policy 要用分钟线） |
+| 接口 | 只有行情：`market_data`、`market_data/batch`、`tick`、`instrument`、`trading_calendar`、`trading_dates`、`dividends`、`sectors`、`sector_stocks`、`data/download`、`financial/*`（财务报表，读 QMT 本地文件，见 [financial_data.md](financial_data.md)） | 全部，另含账户/委托/策略账户/下单；行情接口也保留（Policy 要用分钟线） |
 | 令牌 | 不需要 | 策略接口需要策略令牌 |
 | 能否下单 | 不能（没有这些接口，写开关永远关） | 受写开关和账本控制 |
 | 会被交易测试打断吗 | 不会 | 会（重启、开关写） |

@@ -68,6 +68,7 @@ app = FastAPI(title="QMT HTTP Bridge", lifespan=lifespan)
 _MARKET_PATHS = frozenset((
     "/market_data", "/market_data/batch", "/tick", "/sectors", "/sector_stocks",
     "/instrument", "/trading_calendar", "/trading_dates", "/dividends", "/data/download",
+    "/financial/tables", "/financial/status", "/financial/query",
 ))
 if settings.QMT_ROLE == "market":
     market_router = APIRouter()

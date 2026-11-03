@@ -72,6 +72,9 @@ where = ["src"]
 include = ["qmt_bridge*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+qmt_bridge = ["financial_schema.json"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

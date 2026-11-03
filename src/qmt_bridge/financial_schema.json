@@ -1,0 +1,4865 @@
+{
+ "version": 1,
+ "source": "QMT local Finance/<SH|SZ>/86400/<code>_<file>.DAT",
+ "byte_order": "little-endian; 8-byte slots (int64 ms Beijing time or float64); missing = DBL_MAX",
+ "tables": {
+  "ASHAREBALANCESHEET": {
+   "file": "7001",
+   "record_bytes": 1264,
+   "label": "资产负债表",
+   "period_slot": 0,
+   "announce_slot": 1,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "internal_shoule_recv",
+     "label": "内部应收款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_internalShouldRecv"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "fixed_capital_clearance",
+     "label": "固定资产清理",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_fixedCapitalClearance"
+     ],
+     "evidence": [
+      "Tushare fixed_assets_disp == DAT: 6416 points",
+      "Tushare fixed_assets_disp, 2007-2026 version-matched: 07-12 2942/2957, 13-18 2710/2719, 19-26 2197/2198"
+     ],
+     "nonzero_records": 26351,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "should_pay_money",
+     "label": "应付分保账款",
+     "slot": 4,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_shouldPayMony"
+     ],
+     "evidence": [
+      "Tushare payable_to_reinsurer == DAT: 76 points",
+      "Tushare payable_to_reinsurer, 2007-2026 version-matched: 07-12 66/66, 13-18 69/69, 19-26 35/35"
+     ],
+     "nonzero_records": 490,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "settlement_payment",
+     "label": "结算备付金",
+     "slot": 5,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_settlementPayment"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare sett_rsrv, 2007-2026 version-matched: 07-12 283/285, 13-18 355/355, 19-26 314/314"
+     ],
+     "nonzero_records": 3562,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "receivable_premium",
+     "label": "应收保费",
+     "slot": 6,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_receivablePremium"
+     ],
+     "evidence": [
+      "Tushare premium_receiv == DAT: 83 points",
+      "Tushare premium_receiv, 2007-2026 version-matched: 07-12 62/62, 13-18 74/74, 19-26 42/42"
+     ],
+     "nonzero_records": 598,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "accounts_receivable_reinsurance",
+     "label": "应收分保账款",
+     "slot": 7,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_accountsReceivableReinsurance"
+     ],
+     "evidence": [
+      "Tushare reinsur_receiv == DAT: 76 points",
+      "Tushare reinsur_receiv, 2007-2026 version-matched: 07-12 52/52, 13-18 63/63, 19-26 34/34"
+     ],
+     "nonzero_records": 451,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "reinsurance_contract_reserve",
+     "label": "应收分保合同准备金",
+     "slot": 8,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_reinsuranceContractReserve"
+     ],
+     "evidence": [
+      "Tushare reinsur_res_receiv == DAT: 38 points"
+     ],
+     "nonzero_records": 194,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "dividends_payable",
+     "label": "应收股利",
+     "slot": 9,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_dividendsPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 29/29 points",
+      "Tushare div_receiv, 2007-2026 version-matched: 07-12 2977/2995, 13-18 2887/2896, 19-26 2945/2948"
+     ],
+     "nonzero_records": 31972,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tax_rebate_for_export",
+     "label": "应收出口退税",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_taxRebateForExport"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "subsidies_receivable",
+     "label": "应收补贴款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_subsidiesReceivable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "deposit_receivable",
+     "label": "应收保证金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_depositReceivable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "apportioned_cost",
+     "label": "待摊费用",
+     "slot": 13,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_apportionedCost"
+     ],
+     "evidence": [
+      "QMT API == DAT: 90/90 points",
+      "Tushare lt_amor_exp, 2007-2026 version-matched: 07-12 18816/18924, 13-18 23293/23454, 19-26 26208/26242"
+     ],
+     "nonzero_records": 257714,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "profit_and_current_assets_with_deal",
+     "label": "待处理流动资产损益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_profitAndCurrentAssetsWithDeal"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "current_assets_one_year",
+     "label": "一年内到期的非流动资产",
+     "slot": 15,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_currentAssetsOneYear"
+     ],
+     "evidence": [
+      "QMT API == DAT: 69/69 points",
+      "Tushare nca_within_1y, 2007-2026 version-matched: 07-12 1745/1758, 13-18 3690/3714, 19-26 6231/6244"
+     ],
+     "nonzero_records": 51386,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "long_term_receivables",
+     "label": "长期应收款",
+     "slot": 16,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longTermReceivables"
+     ],
+     "evidence": [
+      "QMT API == DAT: 30/30 points",
+      "Tushare lt_rec, 2007-2026 version-matched: 07-12 2030/2044, 13-18 4851/4874, 19-26 6439/6452"
+     ],
+     "nonzero_records": 56648,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_long_term_investments",
+     "label": "其他长期投资",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_otherLongTermInvestments"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "original_value_of_fixed_assets",
+     "label": "固定资产原值",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_originalValueOfFixedAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "net_value_of_fixed_assets",
+     "label": "固定资产净值",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_netValueOfFixedAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "depreciation_reserves_of_fixed_assets",
+     "label": "固定资产减值准备",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_depreciationReservesOfFixedAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "productive_biological_assets",
+     "label": "生产性生物资产",
+     "slot": 21,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_productiveBiologicalAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare produc_bio_assets, 2007-2026 version-matched: 07-12 914/917, 13-18 1068/1072, 19-26 965/965"
+     ],
+     "nonzero_records": 10396,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "public_welfare_biological_assets",
+     "label": "公益性生物资产",
+     "slot": 22,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_publicWelfareBiologicalAssets"
+     ],
+     "nonzero_records": 82,
+     "note": "slot from ini position (+2); every testable field in this table follows it",
+     "evidence": [
+      "Tushare oth_nca, 2007-2026 version-matched: 07-12 1/1"
+     ]
+    },
+    {
+     "name": "oil_and_gas_assets",
+     "label": "油气资产",
+     "slot": 23,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_oilAndGasAssets"
+     ],
+     "evidence": [
+      "Tushare oil_and_gas_assets == DAT: 306 points",
+      "Tushare oil_and_gas_assets, 2007-2026 version-matched: 07-12 62/62, 13-18 102/102, 19-26 135/135"
+     ],
+     "nonzero_records": 1207,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "development_expenditure",
+     "label": "开发支出",
+     "slot": 24,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_developmentExpenditure"
+     ],
+     "evidence": [
+      "QMT API == DAT: 30/30 points",
+      "Tushare r_and_d, 2007-2026 version-matched: 07-12 4149/4171, 13-18 5703/5716, 19-26 5803/5807"
+     ],
+     "nonzero_records": 58786,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "right_of_split_share_distribution",
+     "label": "股权分置流通权",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_rightSplitShareDistribution"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "other_non_mobile_assets",
+     "label": "其他非流动资产",
+     "slot": 26,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherNonMobileEssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 101/101 points",
+      "Tushare oth_nca, 2007-2026 version-matched: 07-12 4152/4183, 13-18 17976/18097, 19-26 25695/25729"
+     ],
+     "nonzero_records": 213743,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "handling_fee_and_commission",
+     "label": "应付手续费及佣金",
+     "slot": 27,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_handlingFeeAndCommission"
+     ],
+     "evidence": [
+      "Tushare comm_payable == DAT: 132 points",
+      "Tushare comm_payable, 2007-2026 version-matched: 07-12 89/89, 13-18 84/84, 19-26 54/54"
+     ],
+     "nonzero_records": 747,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_payables",
+     "label": "其他应交款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_otherPayables"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "margin_payable",
+     "label": "应付保证金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_marginPayable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "internal_accounts_payable",
+     "label": "内部应付款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_internalAccountsPayable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "advance_cost",
+     "label": "预提费用",
+     "slot": 31,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_advanceCost"
+     ],
+     "nonzero_records": 75,
+     "note": "slot from ini position (+2); every testable field in this table follows it",
+     "evidence": [
+      "Tushare acc_exp, 2007-2026 version-matched: 07-12 43/43"
+     ]
+    },
+    {
+     "name": "insurance_contract_reserve",
+     "label": "保险合同准备金",
+     "slot": 32,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_insuranceContractReserve"
+     ],
+     "nonzero_records": 792,
+     "note": "slot from ini position (+2); every testable field in this table follows it",
+     "evidence": [
+      "Tushare rsrv_insur_cont, 2007-2026 version-matched: 07-12 51/51, 13-18 70/70, 19-26 1/1"
+     ]
+    },
+    {
+     "name": "broker_buying_and_selling_securities",
+     "label": "代理买卖证券款",
+     "slot": 33,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_brokerBuyingSellingSecurities"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare acting_trading_sec, 2007-2026 version-matched: 07-12 259/265, 13-18 329/336, 19-26 282/284"
+     ],
+     "nonzero_records": 3254,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "acting_underwriting_securities",
+     "label": "代理承销证券款",
+     "slot": 34,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_actingUnderwritingSecurities"
+     ],
+     "evidence": [
+      "QMT API == DAT: 13/13 points",
+      "Tushare acting_uw_sec, 2007-2026 version-matched: 07-12 41/41, 13-18 59/59, 19-26 83/83"
+     ],
+     "nonzero_records": 712,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "international_ticket_settlement",
+     "label": "国际票证结算",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_internationalTicketSettlement"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "domestic_ticket_settlement",
+     "label": "国内票证结算",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_domesticTicketSettlement"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "deferred_income",
+     "label": "递延收益",
+     "slot": 37,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_deferredIncome"
+     ],
+     "evidence": [
+      "QMT API == DAT: 77/77 points",
+      "Tushare defer_inc_non_cur_liab, 2007-2026 version-matched: 07-12 722/729, 13-18 18533/18694, 19-26 25683/25703"
+     ],
+     "nonzero_records": 211466,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "short_term_bonds_payable",
+     "label": "应付短期债券",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_shortTermBondsPayable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "long_term_deferred_income",
+     "label": "长期递延收益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_longTermDeferredIncome"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "undetermined_investment_losses",
+     "label": "未确定的投资损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_undeterminedInvestmentLosses"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "quasi_distribution_of_cash_dividends",
+     "label": "拟分配现金股利",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_quasiDistributionCashDividends"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "provisions_not",
+     "label": "预计负债",
+     "slot": 42,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_provisionsNot"
+     ],
+     "evidence": [
+      "QMT API == DAT: 90/90 points",
+      "Tushare estimated_liab, 2007-2026 version-matched: 07-12 5072/5110, 13-18 7074/7108, 19-26 11577/11595"
+     ],
+     "nonzero_records": 98473,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "cust_bank_dep",
+     "label": "吸收存款及同业存放",
+     "slot": 43,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_custBankDep"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare depos_oth_bfi, 2007-2026 version-matched: 07-12 275/279, 13-18 254/256, 19-26 246/246"
+     ],
+     "nonzero_records": 2563,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "provisions",
+     "label": "预计流动负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_provisions"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "less_tsy_stk",
+     "label": "减:库存股",
+     "slot": 45,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessTsyStk"
+     ],
+     "evidence": [
+      "QMT API == DAT: 63/63 points",
+      "Tushare treasury_share, 2007-2026 version-matched: 07-12 124/124, 13-18 2962/2962, 19-26 10356/10358"
+     ],
+     "nonzero_records": 70065,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "cash_equivalents",
+     "label": "货币资金",
+     "slot": 46,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashEquivalents"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare money_cap, 2007-2026 version-matched: 07-12 29681/29716, 13-18 29661/29721, 19-26 29698/29728"
+     ],
+     "nonzero_records": 317216,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "loans_to_oth_banks",
+     "label": "拆出资金",
+     "slot": 47,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_loansToOthBanks"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare loanto_oth_bank_fi, 2007-2026 version-matched: 07-12 294/297, 13-18 290/293, 19-26 341/341"
+     ],
+     "nonzero_records": 3267,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tradable_fin_assets",
+     "label": "交易性金融资产",
+     "slot": 48,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_tradableFinAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 130/130 points",
+      "Tushare trad_asset, 2007-2026 version-matched: 07-12 6413/6451, 13-18 5532/5562, 19-26 17494/17510"
+     ],
+     "nonzero_records": 131472,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "derivative_fin_assets",
+     "label": "衍生金融资产",
+     "slot": 49,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_derivativeFinAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 87/87 points",
+      "Tushare deriv_assets, 2007-2026 version-matched: 07-12 300/301, 13-18 854/860, 19-26 2021/2024"
+     ],
+     "nonzero_records": 14834,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "bill_receivable",
+     "label": "应收票据",
+     "slot": 50,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_billReceivable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 82/82 points",
+      "Tushare notes_receiv, 2007-2026 version-matched: 07-12 22166/22194, 13-18 24011/24115, 19-26 20716/20731"
+     ],
+     "nonzero_records": 231971,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "account_receivable",
+     "label": "应收账款",
+     "slot": 51,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_accountReceivable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare accounts_receiv, 2007-2026 version-matched: 07-12 28895/29009, 13-18 29043/29097, 19-26 29368/29385"
+     ],
+     "nonzero_records": 309286,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "advance_payment",
+     "label": "预付账款",
+     "slot": 52,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_advancePayment"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare prepayment, 2007-2026 version-matched: 07-12 28876/29044, 13-18 29044/29252, 19-26 29381/29431"
+     ],
+     "nonzero_records": 310050,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "int_rcv",
+     "label": "应收利息",
+     "slot": 53,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_intRcv"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare int_receiv, 2007-2026 version-matched: 07-12 5246/5285, 13-18 9238/9290, 19-26 2749/2756"
+     ],
+     "nonzero_records": 53421,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_receivable",
+     "label": "其他应收款",
+     "slot": 54,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherReceivable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 50/50 points",
+      "Tushare oth_receiv, 2007-2026 version-matched: 07-12 29153/29307, 13-18 26588/26794, 19-26 15075/15146"
+     ],
+     "nonzero_records": 221294,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "red_monetary_cap_for_sale",
+     "label": "买入返售金融资产",
+     "slot": 55,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_redMonetaryCapForSale"
+     ],
+     "evidence": [
+      "QMT API == DAT: 58/58 points",
+      "Tushare pur_resale_fa, 2007-2026 version-matched: 07-12 491/493, 13-18 714/717, 19-26 662/662"
+     ],
+     "nonzero_records": 6925,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "agency_bus_assets",
+     "label": "以公允价值计量且其变动计入当期损益的金融资产",
+     "slot": 56,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_agencyBusAssets"
+     ],
+     "evidence": [
+      "Tushare fair_value_fin_assets == DAT: 141 points",
+      "Tushare fair_value_fin_assets, 2007-2026 version-matched: 13-18 29/29, 19-26 52/54"
+     ],
+     "nonzero_records": 483,
+     "note": "holds financial assets at fair value through profit or loss (matches Tushare fair_value_fin_assets), despite the name"
+    },
+    {
+     "name": "inventories",
+     "label": "存货",
+     "slot": 57,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_inventories"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare inventories, 2007-2026 version-matched: 07-12 28801/28881, 13-18 28920/28967, 19-26 29135/29150"
+     ],
+     "nonzero_records": 307241,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_current_assets",
+     "label": "其他流动资产",
+     "slot": 58,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCurrentAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare oth_cur_assets, 2007-2026 version-matched: 07-12 8120/8172, 13-18 24718/24886, 19-26 29103/29149"
+     ],
+     "nonzero_records": 261056,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "total_current_assets",
+     "label": "流动资产合计",
+     "slot": 59,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalCurrentAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare total_cur_assets, 2007-2026 version-matched: 07-12 29318/29406, 13-18 29304/29401, 19-26 29466/29482"
+     ],
+     "nonzero_records": 311474,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "loans_and_adv_granted",
+     "label": "发放贷款及垫款",
+     "slot": 60,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_loansAndAdvGranted"
+     ],
+     "evidence": [
+      "QMT API == DAT: 30/30 points",
+      "Tushare decr_in_disbur, 2007-2026 version-matched: 07-12 559/562, 13-18 892/894, 19-26 734/736"
+     ],
+     "nonzero_records": 7779,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "fin_assets_avail_for_sale",
+     "label": "可供出售金融资产",
+     "slot": 61,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_finAssetsAvailForSale"
+     ],
+     "evidence": [
+      "Tushare fa_avail_for_sale == DAT: 791 points",
+      "Tushare fa_avail_for_sale, 2007-2026 version-matched: 07-12 6141/6174, 13-18 15782/15986, 19-26 127/127"
+     ],
+     "nonzero_records": 59592,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "held_to_mty_invest",
+     "label": "持有至到期投资",
+     "slot": 62,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_heldToMtyInvest"
+     ],
+     "evidence": [
+      "Tushare htm_invest == DAT: 45 points",
+      "Tushare htm_invest, 2007-2026 version-matched: 07-12 1930/1938, 13-18 1102/1106"
+     ],
+     "nonzero_records": 6487,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "long_term_eqy_invest",
+     "label": "长期股权投资",
+     "slot": 63,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longTermEqyInvest"
+     ],
+     "evidence": [
+      "QMT API == DAT: 123/123 points",
+      "Tushare lt_eqt_invest, 2007-2026 version-matched: 07-12 21730/21802, 13-18 18900/19440, 19-26 20334/20348"
+     ],
+     "nonzero_records": 214861,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "invest_real_estate",
+     "label": "投资性房地产",
+     "slot": 64,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_investRealEstate"
+     ],
+     "evidence": [
+      "QMT API == DAT: 90/90 points",
+      "Tushare invest_real_estate, 2007-2026 version-matched: 07-12 11034/11086, 13-18 12860/12901, 19-26 14868/14878"
+     ],
+     "nonzero_records": 145892,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "accumulated_depreciation",
+     "label": "累计折旧",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_accumulatedDepreciation"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "fix_assets",
+     "label": "固定资产",
+     "slot": 66,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_fixAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 317040,
+     "note": "fixed assets; from 2018 this is the total including disposals (Tushare fix_assets_total)"
+    },
+    {
+     "name": "constru_in_process",
+     "label": "在建工程",
+     "slot": 67,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_construInProcess"
+     ],
+     "evidence": [
+      "QMT API == DAT: 119/119 points"
+     ],
+     "nonzero_records": 277006,
+     "note": "from 2018 includes construction materials (Tushare cip_total)"
+    },
+    {
+     "name": "construction_materials",
+     "label": "工程物资",
+     "slot": 68,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_constructionMaterials"
+     ],
+     "evidence": [
+      "QMT API == DAT: 6/6 points",
+      "Tushare const_materials, 2007-2026 version-matched: 07-12 6851/6896, 13-18 4919/4960, 19-26 2567/2575"
+     ],
+     "nonzero_records": 42172,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "long_term_liabilities",
+     "label": "长期负债",
+     "slot": 69,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longTermLiabilities"
+     ],
+     "evidence": [
+      "QMT API == DAT: 102/102 points"
+     ],
+     "nonzero_records": 293012,
+     "note": "not total non-current liabilities: equals Tushare total_ncl - lt_borr in 15862/19192 records"
+    },
+    {
+     "name": "intang_assets",
+     "label": "无形资产",
+     "slot": 70,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_intangAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare intan_assets, 2007-2026 version-matched: 07-12 28635/28754, 13-18 29519/29637, 19-26 29813/29839"
+     ],
+     "nonzero_records": 313204,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "goodwill",
+     "label": "商誉",
+     "slot": 71,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_goodwill"
+     ],
+     "evidence": [
+      "QMT API == DAT: 75/75 points",
+      "Tushare goodwill, 2007-2026 version-matched: 07-12 9492/9528, 13-18 14105/14146, 19-26 14696/14701"
+     ],
+     "nonzero_records": 145491,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "long_deferred_expense",
+     "label": "长期待摊费用",
+     "slot": 72,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longDeferredExpense"
+     ],
+     "evidence": [
+      "QMT API == DAT: 90/90 points",
+      "Tushare lt_amor_exp, 2007-2026 version-matched: 07-12 18816/18924, 13-18 23293/23454, 19-26 26208/26242"
+     ],
+     "nonzero_records": 257714,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "deferred_tax_assets",
+     "label": "递延所得税资产",
+     "slot": 73,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_deferredTaxAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare defer_tax_assets, 2007-2026 version-matched: 07-12 27908/28065, 13-18 28864/29057, 19-26 29242/29283"
+     ],
+     "nonzero_records": 306660,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "total_non_current_assets",
+     "label": "非流动资产合计",
+     "slot": 74,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalNonCurrentAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare total_nca, 2007-2026 version-matched: 07-12 29250/29367, 13-18 29289/29394, 19-26 29461/29482"
+     ],
+     "nonzero_records": 311396,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tot_assets",
+     "label": "资产总计",
+     "slot": 75,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_assets, 2007-2026 version-matched: 07-12 30000/30000, 13-18 30000/30000, 19-26 29999/29999"
+     ],
+     "nonzero_records": 317252,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "shortterm_loan",
+     "label": "短期借款",
+     "slot": 76,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_shorttermLoan"
+     ],
+     "evidence": [
+      "QMT API == DAT: 108/108 points",
+      "Tushare st_borr, 2007-2026 version-matched: 07-12 24170/24205, 13-18 22904/22940, 19-26 23157/23176"
+     ],
+     "nonzero_records": 246312,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "borrow_central_bank",
+     "label": "向中央银行借款",
+     "slot": 77,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_borrowCentralBank"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare cb_borr, 2007-2026 version-matched: 07-12 121/121, 13-18 260/264, 19-26 288/289"
+     ],
+     "nonzero_records": 2600,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "loans_oth_banks",
+     "label": "拆入资金",
+     "slot": 78,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_loansOthBanks"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare loan_oth_bank, 2007-2026 version-matched: 07-12 356/375, 13-18 554/574, 19-26 563/577"
+     ],
+     "nonzero_records": 5634,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tradable_fin_liab",
+     "label": "交易性金融负债",
+     "slot": 79,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_tradableFinLiab"
+     ],
+     "evidence": [
+      "QMT API == DAT: 57/57 points",
+      "Tushare trading_fl, 2007-2026 version-matched: 07-12 1325/1374, 13-18 2035/2234, 19-26 2570/2800"
+     ],
+     "nonzero_records": 26618,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "derivative_fin_liab",
+     "label": "衍生金融负债",
+     "slot": 80,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_derivativeFinLiab"
+     ],
+     "evidence": [
+      "QMT API == DAT: 101/101 points",
+      "Tushare deriv_liab, 2007-2026 version-matched: 07-12 285/289, 13-18 820/827, 19-26 1928/1933"
+     ],
+     "nonzero_records": 14599,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "notes_payable",
+     "label": "应付票据",
+     "slot": 81,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_notesPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 42/42 points",
+      "Tushare notes_payable, 2007-2026 version-matched: 07-12 17935/17970, 13-18 18199/18250, 19-26 20024/20040"
+     ],
+     "nonzero_records": 203295,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "accounts_payable",
+     "label": "应付账款",
+     "slot": 82,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_accountsPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare acct_payable, 2007-2026 version-matched: 07-12 29112/29207, 13-18 27577/27627, 19-26 28912/28928"
+     ],
+     "nonzero_records": 302492,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "advance_peceipts",
+     "label": "预收账款",
+     "slot": 83,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_advancePeceipts"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare contract_liab, 2007-2026 version-matched: 13-18 194/194, 19-26 25388/25413"
+     ],
+     "nonzero_records": 153813,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "fund_sales_fin_assets_rp",
+     "label": "卖出回购金融资产款",
+     "slot": 84,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_fundSalesFinAssetsRp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare sold_for_repur_fa, 2007-2026 version-matched: 07-12 564/567, 13-18 736/740, 19-26 640/641"
+     ],
+     "nonzero_records": 6801,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "empl_ben_payable",
+     "label": "应付职工薪酬",
+     "slot": 85,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_emplBenPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare payroll_payable, 2007-2026 version-matched: 07-12 29470/29603, 13-18 29602/29797, 19-26 29896/29926"
+     ],
+     "nonzero_records": 315582,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "taxes_surcharges_payable",
+     "label": "应交税费",
+     "slot": 86,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_taxesSurchargesPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare taxes_payable, 2007-2026 version-matched: 07-12 29830/29964, 13-18 29824/29992, 19-26 29955/29996"
+     ],
+     "nonzero_records": 317142,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "int_payable",
+     "label": "应付利息",
+     "slot": 87,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_intPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 11/11 points",
+      "Tushare int_payable, 2007-2026 version-matched: 07-12 14013/14120, 13-18 17942/18159, 19-26 4464/4478"
+     ],
+     "nonzero_records": 104332,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "dividend_payable",
+     "label": "应付股利",
+     "slot": 88,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_dividendPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 51/51 points",
+      "Tushare div_payable, 2007-2026 version-matched: 07-12 11809/11857, 13-18 10528/10569, 19-26 8643/8661"
+     ],
+     "nonzero_records": 103079,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_payable",
+     "label": "其他应付款",
+     "slot": 89,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 57/57 points",
+      "Tushare oth_payable, 2007-2026 version-matched: 07-12 29100/29339, 13-18 27019/27361, 19-26 15805/15904"
+     ],
+     "nonzero_records": 227511,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "non_current_liability_in_one_year",
+     "label": "一年内到期的非流动负债",
+     "slot": 90,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_nonCurrentLiabilityInOneYear"
+     ],
+     "evidence": [
+      "QMT API == DAT: 99/99 points",
+      "Tushare non_cur_liab_due_1y, 2007-2026 version-matched: 07-12 12491/12623, 13-18 14230/14384, 19-26 24210/24238"
+     ],
+     "nonzero_records": 208764,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_current_liability",
+     "label": "其他流动负债",
+     "slot": 91,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCurrentLiability"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare oth_cur_liab, 2007-2026 version-matched: 07-12 7862/7963, 13-18 8715/8781, 19-26 24641/24667"
+     ],
+     "nonzero_records": 186694,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "total_current_liability",
+     "label": "流动负债合计",
+     "slot": 92,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalCurrentLiability"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare total_cur_liab, 2007-2026 version-matched: 07-12 29200/29406, 13-18 29126/29401, 19-26 29456/29482"
+     ],
+     "nonzero_records": 311475,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "long_term_loans",
+     "label": "长期借款",
+     "slot": 93,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longTermLoans"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare lt_borr, 2007-2026 version-matched: 07-12 16446/16493, 13-18 15479/15505, 19-26 17387/17393"
+     ],
+     "nonzero_records": 177635,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "bonds_payable",
+     "label": "应付债券",
+     "slot": 94,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_bondsPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 80/80 points",
+      "Tushare bond_payable, 2007-2026 version-matched: 07-12 2762/2774, 13-18 5763/5786, 19-26 5211/5212"
+     ],
+     "nonzero_records": 52942,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "longterm_account_payable",
+     "label": "长期应付款",
+     "slot": 95,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_longtermAccountPayable"
+     ],
+     "evidence": [
+      "QMT API == DAT: 7/7 points",
+      "Tushare lt_payable, 2007-2026 version-matched: 07-12 7273/7339, 13-18 7749/7795, 19-26 3818/3849"
+     ],
+     "nonzero_records": 59850,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "grants_received",
+     "label": "专项应付款",
+     "slot": 96,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_grantsReceived"
+     ],
+     "evidence": [
+      "Tushare specific_payables == DAT: 4364 points",
+      "Tushare specific_payables, 2007-2026 version-matched: 07-12 7012/7039, 13-18 4469/4484, 19-26 1541/1554"
+     ],
+     "nonzero_records": 34257,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "deferred_tax_liab",
+     "label": "递延所得税负债",
+     "slot": 97,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_deferredTaxLiab"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare defer_tax_liab, 2007-2026 version-matched: 07-12 11577/11640, 13-18 15254/15325, 19-26 23375/23397"
+     ],
+     "nonzero_records": 204196,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "other_non_current_liabilities",
+     "label": "其他非流动负债",
+     "slot": 98,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherNonCurrentLiabilities"
+     ],
+     "evidence": [
+      "QMT API == DAT: 72/72 points",
+      "Tushare oth_ncl, 2007-2026 version-matched: 07-12 14651/14768, 13-18 7408/7481, 19-26 4435/4446"
+     ],
+     "nonzero_records": 74248,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "non_current_liabilities",
+     "label": "非流动负债合计",
+     "slot": 99,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_nonCurrentLiabilities"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare total_ncl, 2007-2026 version-matched: 07-12 25797/26020, 13-18 27740/28074, 19-26 29218/29258"
+     ],
+     "nonzero_records": 300623,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tot_liab",
+     "label": "负债合计",
+     "slot": 100,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totLiab"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_liab, 2007-2026 version-matched: 07-12 29997/29997, 13-18 30000/30000, 19-26 29999/29999"
+     ],
+     "nonzero_records": 317249,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "cap_stk",
+     "label": "实收资本(或股本)",
+     "slot": 101,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_capStk"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_share, 2007-2026 version-matched: 07-12 29919/29987, 13-18 29672/29999, 19-26 28743/29434"
+     ],
+     "nonzero_records": 317217,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "cap_rsrv",
+     "label": "资本公积金",
+     "slot": 102,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_capRsrv"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare cap_rese, 2007-2026 version-matched: 07-12 29560/29721, 13-18 29439/29816, 19-26 29849/29903"
+     ],
+     "nonzero_records": 315616,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "specific_reserves",
+     "label": "专项储备",
+     "slot": 103,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_specificReserves"
+     ],
+     "evidence": [
+      "QMT API == DAT: 29/29 points",
+      "Tushare special_rese, 2007-2026 version-matched: 07-12 2710/2726, 13-18 6947/6987, 19-26 9103/9114"
+     ],
+     "nonzero_records": 79746,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "surplus_rsrv",
+     "label": "盈余公积金",
+     "slot": 104,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_surplusRsrv"
+     ],
+     "evidence": [
+      "QMT API == DAT: 135/135 points",
+      "Tushare surplus_rese, 2007-2026 version-matched: 07-12 29240/29525, 13-18 29540/29724, 19-26 29512/29572"
+     ],
+     "nonzero_records": 313116,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "prov_nom_risks",
+     "label": "一般风险准备",
+     "slot": 105,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_provNomRisks"
+     ],
+     "evidence": [
+      "QMT API == DAT: 60/60 points"
+     ],
+     "nonzero_records": 11824,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "undistributed_profit",
+     "label": "未分配利润",
+     "slot": 106,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_undistributedProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare undistr_porfit, 2007-2026 version-matched: 07-12 29677/29943, 13-18 29826/29984, 19-26 29901/29982"
+     ],
+     "nonzero_records": 317047,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "cnvd_diff_foreign_curr_stat",
+     "label": "外币报表折算差额",
+     "slot": 107,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cnvdDiffForeignCurrStat"
+     ],
+     "nonzero_records": 16364,
+     "note": "slot from ini position (+2); every testable field in this table follows it",
+     "evidence": [
+      "Tushare forex_differ, 2007-2026 version-matched: 07-12 6313/6370, 13-18 1910/1911"
+     ]
+    },
+    {
+     "name": "tot_shrhldr_eqy_excl_min_int",
+     "label": "归属于母公司股东权益合计",
+     "slot": 108,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totShrhldrEqyExclMinInt"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_hldr_eqy_exc_min_int, 2007-2026 version-matched: 07-12 29996/29996, 13-18 30000/30000, 19-26 30000/30000"
+     ],
+     "nonzero_records": 317247,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "minority_int",
+     "label": "少数股东权益",
+     "slot": 109,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_minorityInt"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare minority_int, 2007-2026 version-matched: 07-12 23332/23400, 13-18 23287/23372, 19-26 23686/23700"
+     ],
+     "nonzero_records": 249448,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "total_equity",
+     "label": "所有者权益合计",
+     "slot": 110,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalEquity"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_hldr_eqy_inc_min_int, 2007-2026 version-matched: 07-12 29992/29996, 13-18 29998/30000, 19-26 29999/30000"
+     ],
+     "nonzero_records": 317247,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "tot_liab_shrhldr_eqy",
+     "label": "负债和股东权益总计",
+     "slot": 111,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totLiabShrhldrEqy"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 317252,
+     "note": "slot from ini position (+2); every testable field in this table follows it"
+    },
+    {
+     "name": "inventory_depreciation_reserve",
+     "label": "存货跌价准备",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_inventoryDepreciationReserve"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "current_ratio",
+     "label": "流动比率",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_currentRatio"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_cashAdepositsCentralBank",
+     "label": "现金及存放中央银行款项：企业持有的现金、存放中央银行款项等总额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_nobleMetal",
+     "label": "贵金属：企业（金融）持有的黄金、白银等贵金属存货的成本",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_depositsOtherFinancialInstitutions",
+     "label": "存放同业和其它金融机构款项：企业（银行）存放于境内、境外银行和非银行金融机构的款项",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_currentInvestment",
+     "label": "短期投资",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_redemptoryMonetaryCapitalSale",
+     "label": "买入返售金融资产",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netAmountSubrogation",
+     "label": "应收代位追偿款净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_refundableDeposits",
+     "label": "存出保证金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netAmountLoanPledged",
+     "label": "保户质押贷款净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_fixedTimeDeposit",
+     "label": "定期存款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netLongtermDebtInvestments",
+     "label": "长期债权投资净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_permanentInvestment",
+     "label": "长期投资",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_depositForcapitalRecognizance",
+     "label": "存出资本保证金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netBalConstructionProgress",
+     "label": "在建工程净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_separateAccountAssets",
+     "label": "独立账户资产",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_capitalInvicariousBussiness",
+     "label": "代理业务资产",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_otherAssets",
+     "label": "其他资产",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_depositsWithBanksOtherFinancialIns",
+     "label": "其中:同业及其他金融机构存放款项",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_indemnityPayable",
+     "label": "应付赔付款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_policyDividendPayable",
+     "label": "应付保单红利",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_guaranteeInvestmentFunds",
+     "label": "保户储金及投资款",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_premiumsReceivedAdvance",
+     "label": "预收保费",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_insuranceLiabilities",
+     "label": "保单负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_liabilitiesIndependentAccounts",
+     "label": "独立账户负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_liabilitiesVicariousBusiness",
+     "label": "代理业务负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_otherLiablities",
+     "label": "其他负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_capitalPremium",
+     "label": "资本溢价",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_petainedProfit",
+     "label": "保留溢利",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_provisionTransactionRisk",
+     "label": "交易风险准备",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_otherReserves",
+     "label": "其他储备",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    }
+   ],
+   "ignore_slots": [
+    126,
+    127,
+    128
+   ]
+  },
+  "ASHAREINCOME": {
+   "file": "7002",
+   "record_bytes": 664,
+   "label": "利润表",
+   "period_slot": 0,
+   "announce_slot": 2,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "revenue_inc",
+     "label": "营业收入",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_revenueInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare revenue, 2007-2026 version-matched: 07-12 29755/29911, 13-18 29882/29990, 19-26 29761/29982"
+     ],
+     "nonzero_records": 375100,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "earned_premium",
+     "label": "已赚保费",
+     "slot": 4,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_earnedPremium"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare prem_earned, 2007-2026 version-matched: 07-12 85/85, 13-18 86/86, 19-26 74/74"
+     ],
+     "nonzero_records": 1027,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "real_estate_sales_income",
+     "label": "房地产销售收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_realEstateSalesIncome"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "total_operating_cost",
+     "label": "营业总成本",
+     "slot": 6,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalOperatingCost"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 375478,
+     "note": "the reported total line; from 2018 Tushare total_cogs differs because it adds impairment items (13349/14874 equal the sum of the six cost lines)"
+    },
+    {
+     "name": "real_estate_sales_cost",
+     "label": "房地产销售成本",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_realEstateSalesCost"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "research_expenses",
+     "label": "研发费用",
+     "slot": 8,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_researchExpenses"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare rd_exp, 2007-2026 version-matched: 13-18 4504/4570, 19-26 27277/27344"
+     ],
+     "nonzero_records": 200916,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "surrender_value",
+     "label": "退保金",
+     "slot": 9,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_surrenderValue"
+     ],
+     "evidence": [
+      "Tushare prem_refund == DAT: 47 points",
+      "Tushare prem_refund, 2007-2026 version-matched: 07-12 53/53, 13-18 32/32"
+     ],
+     "nonzero_records": 399,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "net_payments",
+     "label": "赔付支出净额",
+     "slot": 10,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netPayments"
+     ],
+     "evidence": [
+      "Tushare compens_payout == DAT: 35 points"
+     ],
+     "nonzero_records": 130,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "net_withdrawal_ins_con_res",
+     "label": "提取保险合同准备金净额",
+     "slot": 11,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netWithdrawalInsConRes"
+     ],
+     "evidence": [
+      "Tushare reser_insur_liab == DAT: 157 points",
+      "Tushare reser_insur_liab, 2007-2026 version-matched: 07-12 48/48, 13-18 65/65, 19-26 59/59"
+     ],
+     "nonzero_records": 794,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "policy_dividend_expenses",
+     "label": "保单红利支出",
+     "slot": 12,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_policyDividendExpenses"
+     ],
+     "evidence": [
+      "Tushare div_payt == DAT: 48 points",
+      "Tushare div_payt, 2007-2026 version-matched: 07-12 46/47"
+     ],
+     "nonzero_records": 355,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "reinsurance_cost",
+     "label": "分保费用",
+     "slot": 13,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_reinsuranceCost"
+     ],
+     "evidence": [
+      "Tushare reins_exp == DAT: 56 points",
+      "Tushare reins_exp, 2007-2026 version-matched: 07-12 38/38"
+     ],
+     "nonzero_records": 299,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "change_income_fair_value",
+     "label": "公允价值变动收益",
+     "slot": 14,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_changeIncomeFairvalue"
+     ],
+     "evidence": [
+      "QMT API == DAT: 148/148 points",
+      "Tushare fv_value_chg_gain, 2007-2026 version-matched: 07-12 6452/6509, 13-18 6820/6863, 19-26 16533/16564"
+     ],
+     "nonzero_records": 146996,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "futures_loss",
+     "label": "期货损益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_futuresLoss"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "trust_income",
+     "label": "托管收益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_trustIncome"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "subsidize_revenue",
+     "label": "补贴收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_subsidizeRevenue"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "other_business_profits",
+     "label": "其他业务利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_otherBusinessProfits"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "net_profit_excl_merged_int_inc",
+     "label": "被合并方在合并前实现净利润",
+     "slot": 19,
+     "type": "f8",
+     "status": "order",
+     "alias": [
+      "m_netProfitExclMergedIntInc"
+     ],
+     "nonzero_records": 2395,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "int_inc",
+     "label": "利息收入",
+     "slot": 20,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_intInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points"
+     ],
+     "nonzero_records": 13639,
+     "note": "QMT stores NET interest income here (bank 2023: 655.0bn = interest income 1405.0bn - interest expense 750.0bn), despite the name"
+    },
+    {
+     "name": "handling_chrg_comm_inc",
+     "label": "手续费及佣金收入",
+     "slot": 21,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_handlingChrgCommInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 30/30 points",
+      "Tushare n_commis_income, 2007-2026 version-matched: 07-12 498/525, 13-18 526/543, 19-26 516/540"
+     ],
+     "nonzero_records": 10377,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_handling_chrg_comm_exp",
+     "label": "手续费及佣金支出",
+     "slot": 22,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessHandlingChrgCommExp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare comm_exp, 2007-2026 version-matched: 07-12 218/219, 13-18 355/356, 19-26 332/332"
+     ],
+     "nonzero_records": 3959,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "other_bus_cost",
+     "label": "其他业务成本",
+     "slot": 23,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherBusCost"
+     ],
+     "evidence": [
+      "QMT API == DAT: 30/30 points"
+     ],
+     "nonzero_records": 5874,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "plus_net_gain_fx_trans",
+     "label": "汇兑收益",
+     "slot": 24,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_plusNetGainFxTrans"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare forex_gain, 2007-2026 version-matched: 07-12 725/756, 13-18 741/764, 19-26 779/782"
+     ],
+     "nonzero_records": 9687,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "il_net_loss_disp_noncur_asset",
+     "label": "非流动资产处置收益",
+     "slot": 25,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_ilNetLossDispNoncurAsset"
+     ],
+     "evidence": [
+      "QMT API == DAT: 147/147 points"
+     ],
+     "nonzero_records": 180755,
+     "note": "asset disposal income, despite the name. Tushare asset_disp_income 12657/12881 (2018, 2021, 2023)"
+    },
+    {
+     "name": "inc_tax",
+     "label": "所得税",
+     "slot": 26,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_incTax"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare income_tax, 2007-2026 version-matched: 07-12 28796/28856, 13-18 29383/29491, 19-26 29572/29604"
+     ],
+     "nonzero_records": 368377,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "unconfirmed_invest_loss",
+     "label": "未确认投资损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_unconfirmedInvestLoss"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "net_profit_excl_min_int_inc",
+     "label": "归属净利润",
+     "slot": 28,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netProfitExclMinIntInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_income_attr_p, 2007-2026 version-matched: 07-12 30000/30000, 13-18 29999/29999, 19-26 29999/29999"
+     ],
+     "nonzero_records": 375476,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_int_exp",
+     "label": "利息支出",
+     "slot": 29,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessIntExp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare int_exp, 2007-2026 version-matched: 07-12 187/193, 13-18 350/351, 19-26 347/347"
+     ],
+     "nonzero_records": 3951,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "other_bus_inc",
+     "label": "其他业务收入",
+     "slot": 30,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherBusInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare oth_b_income, 2007-2026 version-matched: 07-12 499/540, 13-18 528/557, 19-26 538/558"
+     ],
+     "nonzero_records": 6866,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "revenue",
+     "label": "营业总收入",
+     "slot": 31,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_revenue"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_revenue, 2007-2026 version-matched: 07-12 29813/29911, 13-18 29907/29990, 19-26 29775/29989"
+     ],
+     "nonzero_records": 375135,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "total_expense",
+     "label": "营业成本",
+     "slot": 32,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalExpense"
+     ],
+     "evidence": [
+      "QMT API == DAT: 120/120 points",
+      "Tushare oper_cost, 2007-2026 version-matched: 07-12 29151/29322, 13-18 29263/29409, 19-26 28310/29369"
+     ],
+     "nonzero_records": 374892,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_taxes_surcharges_ops",
+     "label": "营业税金及附加",
+     "slot": 33,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessTaxesSurchargesOps"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare biz_tax_surchg, 2007-2026 version-matched: 07-12 29427/29549, 13-18 29673/29907, 19-26 29913/29960"
+     ],
+     "nonzero_records": 374138,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "sale_expense",
+     "label": "销售费用",
+     "slot": 34,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_saleExpense"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare sell_exp, 2007-2026 version-matched: 07-12 28277/28364, 13-18 28671/28788, 19-26 28067/28927"
+     ],
+     "nonzero_records": 360699,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_gerl_admin_exp",
+     "label": "管理费用",
+     "slot": 35,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessGerlAdminExp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare admin_exp, 2007-2026 version-matched: 07-12 29277/29431, 13-18 27074/29422, 19-26 29298/29397"
+     ],
+     "nonzero_records": 368464,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "financial_expense",
+     "label": "财务费用",
+     "slot": 36,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_financialExpense"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare fin_exp, 2007-2026 version-matched: 07-12 29273/29416, 13-18 29228/29420, 19-26 29299/29382"
+     ],
+     "nonzero_records": 368358,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_impair_loss_assets",
+     "label": "资产减值损失",
+     "slot": 37,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessImpairLossAssets"
+     ],
+     "evidence": [
+      "QMT API == DAT: 81/81 points"
+     ],
+     "nonzero_records": 317382,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "plus_net_invest_inc",
+     "label": "投资收益",
+     "slot": 38,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_plusNetInvestInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare invest_income, 2007-2026 version-matched: 07-12 20192/20269, 13-18 24396/24553, 19-26 27317/27430"
+     ],
+     "nonzero_records": 316665,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "incl_inc_invest_assoc_jv_entp",
+     "label": "联营企业和合营企业的投资收益",
+     "slot": 39,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_inclIncInvestAssocJvEntp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 121/121 points",
+      "Tushare ass_invest_income, 2007-2026 version-matched: 07-12 10486/10682, 13-18 14106/14255, 19-26 16895/16969"
+     ],
+     "nonzero_records": 192406,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "oper_profit",
+     "label": "营业利润",
+     "slot": 40,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_operProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare operate_profit, 2007-2026 version-matched: 07-12 30000/30000, 13-18 30000/30000, 19-26 29994/29994"
+     ],
+     "nonzero_records": 375478,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "plus_non_oper_rev",
+     "label": "营业外收入",
+     "slot": 41,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_plusNonOperRev"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare non_oper_income, 2007-2026 version-matched: 07-12 29325/29428, 13-18 29455/29604, 19-26 28881/28932"
+     ],
+     "nonzero_records": 365793,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "less_non_oper_exp",
+     "label": "营业外支出",
+     "slot": 42,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_lessNonOperExp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare non_oper_exp, 2007-2026 version-matched: 07-12 28565/28695, 13-18 28758/28936, 19-26 29095/29143"
+     ],
+     "nonzero_records": 363146,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "tot_profit",
+     "label": "利润总额",
+     "slot": 43,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare total_profit, 2007-2026 version-matched: 07-12 30000/30000, 13-18 30000/30000, 19-26 29998/29998"
+     ],
+     "nonzero_records": 375478,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "net_profit_incl_min_int_inc",
+     "label": "净利润",
+     "slot": 44,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netProfitInclMinIntInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_income, 2007-2026 version-matched: 07-12 29991/30000, 13-18 29990/30000, 19-26 29992/29998"
+     ],
+     "nonzero_records": 375478,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "net_profit_incl_min_int_inc_after",
+     "label": "净利润(扣除非经常性损益后)",
+     "slot": 45,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netProfitInclMinIntIncAfter"
+     ],
+     "evidence": [
+      "QMT API == DAT: 131/131 points"
+     ],
+     "nonzero_records": 364126,
+     "note": "net profit excluding non-recurring items. Tushare fina_indicator profit_dedt 4915/5143 (2023 annual)"
+    },
+    {
+     "name": "minority_int_inc",
+     "label": "少数股东损益",
+     "slot": 46,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_minorityIntInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare minority_gain, 2007-2026 version-matched: 07-12 23081/23166, 13-18 23346/23444, 19-26 23433/23467"
+     ],
+     "nonzero_records": 292516,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "s_fa_eps_basic",
+     "label": "基本每股收益",
+     "slot": 47,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaEpsBasic"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare basic_eps, 2007-2026 version-matched: 07-12 29368/29573, 13-18 29373/29518, 19-26 29589/29777"
+     ],
+     "nonzero_records": 370988,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "s_fa_eps_diluted",
+     "label": "稀释每股收益",
+     "slot": 48,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaEpsDiluted"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare basic_eps, 2007-2026 version-matched: 07-12 28243/28448, 13-18 28455/28597, 19-26 28995/29190"
+     ],
+     "nonzero_records": 360947,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "total_income",
+     "label": "综合收益总额",
+     "slot": 49,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalIncome"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare t_compr_income, 2007-2026 version-matched: 07-12 19262/19628, 13-18 29372/29628, 19-26 29783/29914"
+     ],
+     "nonzero_records": 358790,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "total_income_minority",
+     "label": "归属于少数股东的综合收益总额",
+     "slot": 50,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_totalIncomeMinority"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare compr_inc_attr_m_s, 2007-2026 version-matched: 07-12 14104/14252, 13-18 22896/23080, 19-26 23336/23390"
+     ],
+     "nonzero_records": 276873,
+     "note": "slot from ini position (+3); every testable field in this table follows it"
+    },
+    {
+     "name": "other_compreh_inc",
+     "label": "其他收益",
+     "slot": 51,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherComprehInc"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points"
+     ],
+     "nonzero_records": 230021,
+     "note": "other income, not comprehensive income, despite the name. Tushare oth_income 14280/14710 (2018, 2021, 2023)"
+    },
+    {
+     "name": "operating_revenue",
+     "label": "主营业务收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_operatingRevenue"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "cost_of_goods_sold",
+     "label": "主营业务成本",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_costOfGoodsSold"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netinterestIncome",
+     "label": "利息净收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netFeesCommissions",
+     "label": "手续费及佣金净收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_insuranceBusiness",
+     "label": "保险业务收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_separatePremium",
+     "label": "减:分出保费",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_asideReservesUndueLiabilities",
+     "label": "减:提取未到期责任准备金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_paymentsInsuranceClaims",
+     "label": "赔付支出",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_amortizedCompensationExpenses",
+     "label": "减:摊回赔付支出",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netReserveInsuranceLiability",
+     "label": "提取保险责任准备金净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_policyReserve",
+     "label": "提取保险责任准备金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_amortizeInsuranceReserve",
+     "label": "减:摊回保险责任准备金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_nsuranceFeesCommissionExpenses",
+     "label": "保险业务手续费及佣金支出",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_operationAdministrativeExpense",
+     "label": "业务及管理费",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_amortizedReinsuranceExpenditure",
+     "label": "减:摊回分保费用",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netProfitLossdisposalNonassets",
+     "label": "其中:非流动资产处置净损益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_otherItemsAffectingNetProfit",
+     "label": "影响净利润的其他项目",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    }
+   ],
+   "ignore_slots": [
+    65,
+    66,
+    67
+   ]
+  },
+  "ASHARECASHFLOW": {
+   "file": "7003",
+   "record_bytes": 920,
+   "label": "现金流量表",
+   "period_slot": 0,
+   "announce_slot": 2,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "cash_received_ori_ins_contract_pre",
+     "label": "收到原保险合同保费取得的现金",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashReceivedOriInsContractPre"
+     ],
+     "evidence": [
+      "QMT API == DAT: 2/2 points",
+      "Tushare prem_fr_orig_contr, 2007-2026 version-matched: 07-12 66/71, 13-18 78/79, 19-26 64/64"
+     ],
+     "nonzero_records": 670
+    },
+    {
+     "name": "net_cash_received_rei_ope",
+     "label": "收到再保险业务现金净额",
+     "slot": 4,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netCashReceivedReiOpe"
+     ],
+     "evidence": [
+      "QMT API == DAT: 1/1 points"
+     ],
+     "nonzero_records": 143
+    },
+    {
+     "name": "net_increase_insured_funds",
+     "label": "保户储金及投资款净增加额",
+     "slot": 5,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncreaseInsuredFunds"
+     ],
+     "evidence": [
+      "Tushare n_incr_insured_dep == DAT: 39 points",
+      "Tushare n_incr_insured_dep, 2007-2026 version-matched: 13-18 40/40"
+     ],
+     "nonzero_records": 300
+    },
+    {
+     "name": "net_increase_in_disposal",
+     "label": "处置交易性金融资产净增加额",
+     "slot": 6,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncreaseInDisposal"
+     ],
+     "evidence": [
+      "Tushare n_incr_disp_tfa == DAT: 25 points",
+      "Tushare n_incr_disp_tfa, 2007-2026 version-matched: 07-12 145/145, 13-18 153/157, 19-26 18/18"
+     ],
+     "nonzero_records": 1403
+    },
+    {
+     "name": "cash_for_interest",
+     "label": "收取利息、手续费及佣金的现金",
+     "slot": 7,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashForInterest"
+     ],
+     "evidence": [
+      "QMT API == DAT: 60/60 points",
+      "Tushare ifc_cash_incr, 2007-2026 version-matched: 07-12 935/949, 13-18 1472/1477, 19-26 1310/1315"
+     ],
+     "nonzero_records": 13243
+    },
+    {
+     "name": "net_increase_in_repurchase_funds",
+     "label": "回购业务资金净增加额",
+     "slot": 8,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncreaseInRepurchaseFunds"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points",
+      "Tushare n_cap_incr_repur, 2007-2026 version-matched: 07-12 166/167, 13-18 319/321, 19-26 317/318"
+     ],
+     "nonzero_records": 3078
+    },
+    {
+     "name": "cash_for_payment_original_insurance",
+     "label": "支付原保险合同赔付款项的现金",
+     "slot": 9,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashForPaymentOriginalInsurance"
+     ],
+     "evidence": [
+      "QMT API == DAT: 1/1 points",
+      "Tushare c_pay_claims_orig_inco, 2007-2026 version-matched: 07-12 58/63, 13-18 62/62, 19-26 44/44"
+     ],
+     "nonzero_records": 547
+    },
+    {
+     "name": "cash_payment_policy_dividends",
+     "label": "支付保单红利的现金",
+     "slot": 10,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPaymentPolicyDividends"
+     ],
+     "evidence": [
+      "Tushare pay_comm_insur_plcy == DAT: 52 points",
+      "Tushare pay_comm_insur_plcy, 2007-2026 version-matched: 07-12 48/48, 13-18 47/47, 19-26 34/34"
+     ],
+     "nonzero_records": 397
+    },
+    {
+     "name": "disposal_other_business_units",
+     "label": "处置子公司及其他营业单位收到的现金净额",
+     "slot": 11,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_disposalOtherBusinessUnits"
+     ],
+     "evidence": [
+      "QMT API == DAT: 39/39 points",
+      "Tushare n_recp_disp_sobu, 2007-2026 version-matched: 07-12 2738/2768, 13-18 3285/3309, 19-26 3310/3324"
+     ],
+     "nonzero_records": 33849
+    },
+    {
+     "name": "net_cash_deal_subcompany",
+     "label": "处置子公司及其他收到的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_netCashDealSubcompany"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "cash_received_from_pledges",
+     "label": "减少质押和定期存款所收到的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_cashReceivedFromPledges"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "cash_paid_for_investments",
+     "label": "投资所支付的现金",
+     "slot": 13,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPaidForInvestments"
+     ],
+     "evidence": [
+      "QMT API == DAT: 142/142 points",
+      "Tushare c_paid_invest, 2007-2026 version-matched: 07-12 13126/13238, 13-18 17497/17580, 19-26 20246/20288"
+     ],
+     "nonzero_records": 187207
+    },
+    {
+     "name": "net_increase_in_pledged_loans",
+     "label": "质押贷款净增加额",
+     "slot": 14,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncreaseInPledgedLoans"
+     ],
+     "evidence": [
+      "Tushare n_incr_pledge_loan == DAT: 51 points",
+      "Tushare n_incr_pledge_loan, 2007-2026 version-matched: 07-12 62/62, 13-18 54/54, 19-26 30/30"
+     ],
+     "nonzero_records": 589
+    },
+    {
+     "name": "cash_paid_by_subsidiaries",
+     "label": "取得子公司及其他营业单位支付的现金净额",
+     "slot": 15,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPaidBySubsidiaries"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare n_disp_subs_oth_biz, 2007-2026 version-matched: 07-12 3271/3325, 13-18 4942/4992, 19-26 3489/3502"
+     ],
+     "nonzero_records": 40841
+    },
+    {
+     "name": "increase_in_cash_paid",
+     "label": "增加质押和定期存款所支付的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_increaseInCashPaid"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "fix_intan_other_asset_dispo_cash_payment",
+     "label": "处置固定资产、无形资产和其他长期资产支付的现金净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_fixIntanOtherAssetDispoCashPayment"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "cash_from_mino_s_invest_sub",
+     "label": "其中子公司吸收现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_cashFromMinoSInvestSub"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "cass_received_sub_abs",
+     "label": "其中：子公司吸收少数股东投资收到的现金",
+     "slot": 17,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cassReceivedSubAbs"
+     ],
+     "evidence": [
+      "QMT API == DAT: 75/75 points",
+      "Tushare incl_cash_rec_saims, 2007-2026 version-matched: 07-12 4557/4583, 13-18 5982/6004, 19-26 6196/6206"
+     ],
+     "nonzero_records": 62314
+    },
+    {
+     "name": "cass_received_sub_investments",
+     "label": "其中:子公司支付给少数股东的股利、利润",
+     "slot": 18,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cassReceivedSubInvestments"
+     ],
+     "evidence": [
+      "QMT API == DAT: 95/95 points",
+      "Tushare incl_dvd_profit_paid_sc_ms, 2007-2026 version-matched: 07-12 4893/4944, 13-18 5592/5657, 19-26 5590/5623"
+     ],
+     "nonzero_records": 59558
+    },
+    {
+     "name": "minority_shareholder_profit_loss",
+     "label": "少数股东损益",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_minorityShareholderProfitLoss"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "unrecognized_investment_losses",
+     "label": "未确认的投资损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_unrecognizedInvestmentLosses"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "ncrease_deferred_income",
+     "label": "递延收益增加(减:减少)",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_ncreaseDeferredIncome"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "projected_liability",
+     "label": "预计负债",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_projectedLiability"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "increase_operational_payables",
+     "label": "经营性应付项目的增加",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_increaseOperationalPayables"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "reduction_outstanding_amounts_less",
+     "label": "已完工尚未结算款的减少(减:增加)",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_reductionOutstandingAmountsLess"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "reduction_outstanding_amounts_more",
+     "label": "已结算尚未完工款的增加(减:减少)",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_reductionOutstandingAmountsMore"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "goods_sale_and_service_render_cash",
+     "label": "销售商品、提供劳务收到的现金",
+     "slot": 26,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_goodsSaleAndServiceRenderCash"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare c_fr_sale_sg, 2007-2026 version-matched: 07-12 29051/29194, 13-18 29112/29238, 19-26 29202/29299"
+     ],
+     "nonzero_records": 297983
+    },
+    {
+     "name": "net_incr_dep_cob",
+     "label": "客户存款和同业存放款项净增加额",
+     "slot": 27,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncrDepCob"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points"
+     ],
+     "nonzero_records": 5169
+    },
+    {
+     "name": "net_incr_loans_central_bank",
+     "label": "向中央银行借款净增加额(万元",
+     "slot": 28,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncrLoansCentralBank"
+     ],
+     "evidence": [
+      "QMT API == DAT: 14/14 points",
+      "Tushare n_incr_loans_cb, 2007-2026 version-matched: 07-12 102/102, 13-18 225/227, 19-26 224/224"
+     ],
+     "nonzero_records": 2177
+    },
+    {
+     "name": "net_incr_fund_borr_ofi",
+     "label": "向其他金融机构拆入资金净增加额",
+     "slot": 29,
+     "type": "f8",
+     "status": "order",
+     "alias": [
+      "m_netIncrFundBorrOfi"
+     ],
+     "evidence": [
+      "QMT API == DAT: 15/15 points"
+     ],
+     "nonzero_records": 3678,
+     "note": "matches neither Tushare n_inc_borr_oth_fi nor n_incr_loans_oth_bank consistently: do not rely on it"
+    },
+    {
+     "name": "tax_levy_refund",
+     "label": "收到的税费与返还",
+     "slot": 30,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_taxLevyRefund"
+     ],
+     "evidence": [
+      "QMT API == DAT: 66/66 points",
+      "Tushare recp_tax_rends, 2007-2026 version-matched: 07-12 17700/17763, 13-18 19494/19558, 19-26 23253/23285"
+     ],
+     "nonzero_records": 216581
+    },
+    {
+     "name": "cash_paid_invest",
+     "label": "投资支付的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_cashPaidInvest"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "other_cash_pay_ral_inv_act",
+     "label": "支付其他与投资的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_otherCashPayRalInvAct"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "other_cash_recp_ral_oper_act",
+     "label": "收到其他与经营活动有关的现金",
+     "slot": 32,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCashRecpRalOperAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_fr_oth_operate_a, 2007-2026 version-matched: 07-12 29505/29775, 13-18 29715/29940, 19-26 29848/29978"
+     ],
+     "nonzero_records": 304886
+    },
+    {
+     "name": "stot_cash_inflows_oper_act",
+     "label": "经营活动现金流入小计",
+     "slot": 33,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashInflowsOperAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_inf_fr_operate_a, 2007-2026 version-matched: 07-12 29728/29985, 13-18 29816/29994, 19-26 29900/29990"
+     ],
+     "nonzero_records": 305444
+    },
+    {
+     "name": "goods_and_services_cash_paid",
+     "label": "购买商品、接受劳务支付的现金",
+     "slot": 34,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_goodsAndServicesCashPaid"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points",
+      "Tushare c_paid_goods_s, 2007-2026 version-matched: 07-12 28950/29150, 13-18 29052/29243, 19-26 29045/29307"
+     ],
+     "nonzero_records": 297887
+    },
+    {
+     "name": "net_incr_clients_loan_adv",
+     "label": "客户贷款及垫款净增加额",
+     "slot": 35,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncrClientsLoanAdv"
+     ],
+     "evidence": [
+      "QMT API == DAT: 45/45 points",
+      "Tushare n_incr_clt_loan_adv, 2007-2026 version-matched: 07-12 560/566, 13-18 969/974, 19-26 848/854"
+     ],
+     "nonzero_records": 8540
+    },
+    {
+     "name": "net_incr_dep_cbob",
+     "label": "存放中央银行和同业款项净增加额",
+     "slot": 36,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncrDepCbob"
+     ],
+     "evidence": [
+      "QMT API == DAT: 19/19 points",
+      "Tushare n_incr_dep_cbob, 2007-2026 version-matched: 07-12 394/420, 13-18 368/374, 19-26 346/352"
+     ],
+     "nonzero_records": 3985
+    },
+    {
+     "name": "handling_chrg_paid",
+     "label": "支付利息、手续费及佣金的现金",
+     "slot": 37,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_handlingChrgPaid"
+     ],
+     "evidence": [
+      "QMT API == DAT: 60/60 points",
+      "Tushare pay_handling_chrg, 2007-2026 version-matched: 07-12 880/890, 13-18 1186/1190, 19-26 1066/1070"
+     ],
+     "nonzero_records": 10966
+    },
+    {
+     "name": "cash_pay_beh_empl",
+     "label": "支付给职工以及为职工支付的现金",
+     "slot": 38,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPayBehEmpl"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_paid_to_for_empl, 2007-2026 version-matched: 07-12 29856/29985, 13-18 29896/29988, 19-26 29960/29985"
+     ],
+     "nonzero_records": 305413
+    },
+    {
+     "name": "pay_all_typ_tax",
+     "label": "支付的各项税费",
+     "slot": 39,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_payAllTypTax"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare c_paid_for_taxes, 2007-2026 version-matched: 07-12 29855/29919, 13-18 29907/29985, 19-26 29952/29988"
+     ],
+     "nonzero_records": 305314
+    },
+    {
+     "name": "other_cash_pay_ral_oper_act",
+     "label": "支付其他与经营活动有关的现金",
+     "slot": 40,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCashPayRalOperAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare oth_cash_pay_oper_act, 2007-2026 version-matched: 07-12 29640/29959, 13-18 29759/29985, 19-26 29694/29990"
+     ],
+     "nonzero_records": 305379
+    },
+    {
+     "name": "stot_cash_outflows_oper_act",
+     "label": "经营活动现金流出小计",
+     "slot": 41,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashOutflowsOperAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare st_cash_out_act, 2007-2026 version-matched: 07-12 29738/29996, 13-18 29817/29994, 19-26 29901/29990"
+     ],
+     "nonzero_records": 305471
+    },
+    {
+     "name": "net_cash_flows_oper_act",
+     "label": "经营活动产生的现金流量净额",
+     "slot": 42,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netCashFlowsOperAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_cashflow_act, 2007-2026 version-matched: 07-12 29997/29997, 13-18 30000/30000, 19-26 30000/30000"
+     ],
+     "nonzero_records": 305471
+    },
+    {
+     "name": "cash_recp_disp_withdrwl_invest",
+     "label": "收回投资所收到的现金",
+     "slot": 43,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashRecpDispWithdrwlInvest"
+     ],
+     "evidence": [
+      "QMT API == DAT: 143/143 points",
+      "Tushare c_disp_withdrwl_invest, 2007-2026 version-matched: 07-12 10093/10171, 13-18 13750/13812, 19-26 18481/18518"
+     ],
+     "nonzero_records": 161030
+    },
+    {
+     "name": "cash_recp_return_invest",
+     "label": "取得投资收益所收到的现金",
+     "slot": 44,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashRecpReturnInvest"
+     ],
+     "evidence": [
+      "QMT API == DAT: 141/141 points",
+      "Tushare c_recp_return_invest, 2007-2026 version-matched: 07-12 13221/13325, 13-18 17897/18000, 19-26 21321/21384"
+     ],
+     "nonzero_records": 194669
+    },
+    {
+     "name": "net_cash_recp_disp_fiolta",
+     "label": "处置固定资产、无形资产和其他长期投资收到的现金",
+     "slot": 45,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netCashecpDispFiolta"
+     ],
+     "evidence": [
+      "QMT API == DAT: 137/137 points",
+      "Tushare n_recp_disp_fiolta, 2007-2026 version-matched: 07-12 21574/21678, 13-18 22857/23000, 19-26 23601/23654"
+     ],
+     "nonzero_records": 235409
+    },
+    {
+     "name": "other_cash_recp_ral_inv_act",
+     "label": "收到的其他与投资活动有关的现金",
+     "slot": 46,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCashRecpRalInvAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 109/109 points",
+      "Tushare oth_recp_ral_inv_act, 2007-2026 version-matched: 07-12 9374/9440, 13-18 12525/12602, 19-26 11665/11694"
+     ],
+     "nonzero_records": 117872
+    },
+    {
+     "name": "stot_cash_inflows_inv_act",
+     "label": "投资活动现金流入小计",
+     "slot": 47,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashInflowsInvAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 119/119 points",
+      "Tushare stot_inflows_inv_act, 2007-2026 version-matched: 07-12 25403/25562, 13-18 27434/27566, 19-26 28437/28484"
+     ],
+     "nonzero_records": 282000
+    },
+    {
+     "name": "cash_pay_acq_const_fiolta",
+     "label": "购建固定资产、无形资产和其他长期投资支付的现金",
+     "slot": 48,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPayAcqConstFiolta"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_pay_acq_const_fiolta, 2007-2026 version-matched: 07-12 29622/29706, 13-18 29805/29900, 19-26 29829/29876"
+     ],
+     "nonzero_records": 304039
+    },
+    {
+     "name": "stot_cash_outflows_inv_act",
+     "label": "投资活动产生的现金流出小计",
+     "slot": 49,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashOutflowsInvAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare stot_out_inv_act, 2007-2026 version-matched: 07-12 29616/29746, 13-18 29802/29927, 19-26 29873/29926"
+     ],
+     "nonzero_records": 304463
+    },
+    {
+     "name": "net_cash_flows_inv_act",
+     "label": "投资活动产生的现金流量净额",
+     "slot": 50,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netCashFlowsInvAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_cashflow_inv_act, 2007-2026 version-matched: 07-12 29704/29812, 13-18 29861/29955, 19-26 29919/29965"
+     ],
+     "nonzero_records": 304838
+    },
+    {
+     "name": "cash_recp_cap_contrib",
+     "label": "吸收投资收到的现金",
+     "slot": 51,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashRecpCapContrib"
+     ],
+     "evidence": [
+      "QMT API == DAT: 95/95 points",
+      "Tushare c_recp_cap_contrib, 2007-2026 version-matched: 07-12 9918/9981, 13-18 11687/11712, 19-26 11340/11358"
+     ],
+     "nonzero_records": 114331
+    },
+    {
+     "name": "cash_recp_borrow",
+     "label": "取得借款收到的现金",
+     "slot": 52,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashRecpBorrow"
+     ],
+     "evidence": [
+      "QMT API == DAT: 116/116 points",
+      "Tushare c_recp_borrow, 2007-2026 version-matched: 07-12 23683/23751, 13-18 22698/22858, 19-26 22646/22714"
+     ],
+     "nonzero_records": 234053
+    },
+    {
+     "name": "proc_issue_bonds",
+     "label": "发行债券收到的现金",
+     "slot": 53,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_procIssueBonds"
+     ],
+     "evidence": [
+      "QMT API == DAT: 58/58 points",
+      "Tushare proc_issue_bonds, 2007-2026 version-matched: 07-12 1149/1165, 13-18 2212/2238, 19-26 963/984"
+     ],
+     "nonzero_records": 14126
+    },
+    {
+     "name": "other_cash_recp_ral_fnc_act",
+     "label": "收到其他与筹资活动有关的现金",
+     "slot": 54,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCashRecpRalFncAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 62/62 points",
+      "Tushare oth_cash_recp_ral_fnc_act, 2007-2026 version-matched: 07-12 9127/9182, 13-18 11622/11672, 19-26 12157/12186"
+     ],
+     "nonzero_records": 117087
+    },
+    {
+     "name": "stot_cash_inflows_fnc_act",
+     "label": "筹资活动现金流入小计",
+     "slot": 55,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashInflowsFncAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 132/132 points",
+      "Tushare stot_cash_in_fnc_act, 2007-2026 version-matched: 07-12 26105/26189, 13-18 26079/26139, 19-26 25867/25895"
+     ],
+     "nonzero_records": 264867
+    },
+    {
+     "name": "cash_prepay_amt_borr",
+     "label": "偿还债务支付现金",
+     "slot": 56,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPrepayAmtBorr"
+     ],
+     "evidence": [
+      "QMT API == DAT: 130/130 points",
+      "Tushare c_prepay_amt_borr, 2007-2026 version-matched: 07-12 24928/24990, 13-18 23955/24023, 19-26 23420/23611"
+     ],
+     "nonzero_records": 244645
+    },
+    {
+     "name": "cash_pay_dist_dpcp_int_exp",
+     "label": "分配股利、利润或偿付利息支付的现金",
+     "slot": 57,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashPayDistDpcpIntExp"
+     ],
+     "evidence": [
+      "QMT API == DAT: 142/142 points",
+      "Tushare c_pay_dist_dpcp_int_exp, 2007-2026 version-matched: 07-12 27950/28101, 13-18 28050/28186, 19-26 27651/27766"
+     ],
+     "nonzero_records": 284371
+    },
+    {
+     "name": "other_cash_pay_ral_fnc_act",
+     "label": "支付其他与筹资的现金",
+     "slot": 58,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_otherCashPayRalFncAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 143/143 points",
+      "Tushare oth_cashpay_ral_fnc_act, 2007-2026 version-matched: 07-12 14015/14077, 13-18 16973/17059, 19-26 24320/24377"
+     ],
+     "nonzero_records": 208464
+    },
+    {
+     "name": "stot_cash_outflows_fnc_act",
+     "label": "筹资活动现金流出小计",
+     "slot": 59,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_stotCashOutflowsFncAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points",
+      "Tushare stot_cashout_fnc_act, 2007-2026 version-matched: 07-12 28543/28650, 13-18 28652/28736, 19-26 29224/29262"
+     ],
+     "nonzero_records": 295113
+    },
+    {
+     "name": "net_cash_flows_fnc_act",
+     "label": "筹资活动产生的现金流量净额",
+     "slot": 60,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netCashFlowsFncAct"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_cash_flows_fnc_act, 2007-2026 version-matched: 07-12 28783/28900, 13-18 28977/29066, 19-26 29376/29421"
+     ],
+     "nonzero_records": 297304
+    },
+    {
+     "name": "eff_fx_flu_cash",
+     "label": "汇率变动对现金的影响",
+     "slot": 61,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_effFxFluCash"
+     ],
+     "evidence": [
+      "QMT API == DAT: 133/133 points",
+      "Tushare eff_fx_flu_cash, 2007-2026 version-matched: 07-12 15823/15926, 13-18 20452/20561, 19-26 23276/23323"
+     ],
+     "nonzero_records": 217026
+    },
+    {
+     "name": "net_incr_cash_cash_equ",
+     "label": "现金及现金等价物净增加额",
+     "slot": 62,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netIncrCashCashEqu"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare n_incr_cash_cash_equ, 2007-2026 version-matched: 07-12 29999/29999, 13-18 29996/29996, 19-26 29992/29992"
+     ],
+     "nonzero_records": 305470
+    },
+    {
+     "name": "cash_cash_equ_beg_period",
+     "label": "期初现金及现金等价物余额",
+     "slot": 63,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashCashEquBegPeriod"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_cash_equ_beg_period, 2007-2026 version-matched: 07-12 29179/29334, 13-18 29826/29950, 19-26 29922/29990"
+     ],
+     "nonzero_records": 304453
+    },
+    {
+     "name": "cash_cash_equ_end_period",
+     "label": "期末现金及现金等价物余额",
+     "slot": 64,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_cashCashEquEndPeriod"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points",
+      "Tushare c_cash_equ_end_period, 2007-2026 version-matched: 07-12 29300/29667, 13-18 29846/29971, 19-26 29922/29990"
+     ],
+     "nonzero_records": 305384
+    },
+    {
+     "name": "net_profit",
+     "label": "净利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_netProfit"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "plus_prov_depr_assets",
+     "label": "资产减值准备",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_plusProvDeprAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "depr_fa_coga_dpba",
+     "label": "固定资产折旧、油气资产折耗、生产性物资折旧",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_deprFaCogaDpba"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "amort_intang_assets",
+     "label": "无形资产摊销",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_amortIntangAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "amort_lt_deferred_exp",
+     "label": "长期待摊费用摊销",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_amortLtDeferredExp"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "decr_deferred_exp",
+     "label": "待摊费用的减少",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_decrDeferredExp"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "incr_acc_exp",
+     "label": "预提费用的增加",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incrAccExp"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "loss_disp_fiolta",
+     "label": "处置固定资产、无形资产和其他长期资产的损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_lossDispFiolta"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "loss_scr_fa",
+     "label": "固定资产报废损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_lossScrFa"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "loss_fv_chg",
+     "label": "公允价值变动损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_lossFvChg"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "fin_exp",
+     "label": "财务费用",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_finExp"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "invest_loss",
+     "label": "投资损失",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_investLoss"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "decr_deferred_inc_tax_assets",
+     "label": "递延所得税资产减少",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_decrDeferredIncTaxAssets"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "incr_deferred_inc_tax_liab",
+     "label": "递延所得税负债增加",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incrDeferredIncTaxLiab"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "decr_inventories",
+     "label": "存货的减少",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_decrInventories"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "decr_oper_payable",
+     "label": "经营性应收项目的减少",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_decrOperPayable"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "others",
+     "label": "其他",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_others"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "im_net_cash_flows_oper_act",
+     "label": "经营活动产生现金流量净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_imNetCashFlowsOperAct"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "conv_debt_into_cap",
+     "label": "债务转为资本",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_convDebtIntoCap"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "conv_corp_bonds_due_within_1y",
+     "label": "一年内到期的可转换公司债券",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_convCorpBondsDueWithin1y"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "fa_fnc_leases",
+     "label": "融资租入固定资产",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_faFncLeases"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "end_bal_cash",
+     "label": "现金的期末余额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_endBalCash"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "less_beg_bal_cash",
+     "label": "现金的期初余额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_lessBegBalCash"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "plus_end_bal_cash_equ",
+     "label": "现金等价物的期末余额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_plusEndBalCashEqu"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "less_beg_bal_cash_equ",
+     "label": "现金等价物的期初余额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_lessBegBalCashEqu"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "im_net_incr_cash_cash_equ",
+     "label": "现金及现金等价物的净增加额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_imNetIncrCashCashEqu"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netDecreaseUnwindingFunds",
+     "label": "拆出资金净减少额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netReductionPurchaseRebates",
+     "label": "买入返售款项净减少额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netIncreaseDepositsBanks",
+     "label": "存放中央银行和同业款项净增加额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netCashReinsuranceBusiness",
+     "label": "支付再保业务现金净额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netReductionDeposInveFunds",
+     "label": "保户储金及投资款净减少额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netIncreaseUnwindingFunds",
+     "label": "拆出资金净增加额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netReductionAmountBorrowedFunds",
+     "label": "拆入资金净减少额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_netReductionSaleRepurchaseProceeds",
+     "label": "卖出回购款项净减少额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_paymentOtherCashRelated",
+     "label": "支付其他与投资活动有关的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_cashOutFlowsInvesactivities",
+     "label": "投资活动产生的现金流出小计",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_absorbCashEquityInv",
+     "label": "吸收权益性投资收到的现金",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_otherImpactsOnCash",
+     "label": "其他对现金的影响",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "m_addOperatingReceivableItems",
+     "label": "经营性应收项目的增加",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    }
+   ],
+   "ignore_slots": [
+    97,
+    98,
+    99
+   ]
+  },
+  "PERSHAREINDEX": {
+   "file": "7008",
+   "record_bytes": 344,
+   "label": "主要财务指标",
+   "period_slot": 0,
+   "announce_slot": 1,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "s_fa_ocfps",
+     "label": "每股经营活动现金流量",
+     "slot": 2,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaOcfps"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 294261
+    },
+    {
+     "name": "s_fa_bps",
+     "label": "每股净资产",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaBps"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 307037
+    },
+    {
+     "name": "s_fa_eps_basic",
+     "label": "基本每股收益",
+     "slot": 4,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaEpsBasic"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 307874
+    },
+    {
+     "name": "s_fa_eps_diluted",
+     "label": "稀释每股收益",
+     "slot": 5,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaEpsDiluted"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 298850
+    },
+    {
+     "name": "s_fa_undistributedps",
+     "label": "每股未分配利润",
+     "slot": 6,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaUndistributedps"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points"
+     ],
+     "nonzero_records": 294283
+    },
+    {
+     "name": "s_fa_surpluscapitalps",
+     "label": "每股资本公积金",
+     "slot": 7,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_sFaSurpluscapitalps"
+     ],
+     "evidence": [
+      "QMT API == DAT: 134/134 points"
+     ],
+     "nonzero_records": 293012
+    },
+    {
+     "name": "adjusted_earnings_per_share",
+     "label": "扣非每股收益",
+     "slot": 8,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_adjustedEarningsPerShare"
+     ],
+     "evidence": [
+      "QMT API == DAT: 76/76 points"
+     ],
+     "nonzero_records": 117707
+    },
+    {
+     "name": "du_return_on_equity",
+     "label": "净资产收益率",
+     "slot": 9,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_duReturnOnEquity"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 305253
+    },
+    {
+     "name": "sales_gross_profit",
+     "label": "销售毛利率",
+     "slot": 10,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_salesGrossProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points"
+     ],
+     "nonzero_records": 305977
+    },
+    {
+     "name": "inc_revenue_rate",
+     "label": "主营收入同比增长",
+     "slot": 11,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_incRevenueRate"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 303608
+    },
+    {
+     "name": "du_profit_rate",
+     "label": "净利润同比增长",
+     "slot": 12,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_duProfitRate"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 303913
+    },
+    {
+     "name": "inc_net_profit_rate",
+     "label": "归属于母公司所有者的净利润同比增长",
+     "slot": 13,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_incNetProfitRate"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 303911
+    },
+    {
+     "name": "adjusted_net_profit_rate",
+     "label": "扣非净利润同比增长",
+     "slot": 14,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_adjustedNetProfitRate"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 291745
+    },
+    {
+     "name": "inc_total_revenue_annual",
+     "label": "营业总收入滚动环比增长",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incTotalRevenueAnnual"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "inc_net_profit_to_shareholders_annual",
+     "label": "归属净利润滚动环比增长",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incNetProfitToShareholdersAnnual"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "adjusted_profit_to_profit_annual",
+     "label": "扣非净利润滚动环比增长",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_adjustedProfitToProfitAnnual"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "equity_roe",
+     "label": "加权净资产收益率",
+     "slot": 18,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_equityRoe"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 295467
+    },
+    {
+     "name": "net_roe",
+     "label": "摊薄净资产收益率",
+     "slot": 19,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netRoe"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 309853
+    },
+    {
+     "name": "total_roe",
+     "label": "摊薄总资产收益率",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_totalRoe"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "gross_profit",
+     "label": "毛利率",
+     "slot": 21,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_grossProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points"
+     ],
+     "nonzero_records": 305977
+    },
+    {
+     "name": "net_profit",
+     "label": "净利率",
+     "slot": 22,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_netProfit"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 311880
+    },
+    {
+     "name": "actual_tax_rate",
+     "label": "实际税率",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_actualTaxRate"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "pre_pay_operate_income",
+     "label": "预收款/营业收入",
+     "slot": 24,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_prePayOperateIncome"
+     ],
+     "evidence": [
+      "QMT API == DAT: 44/44 points"
+     ],
+     "nonzero_records": 200212
+    },
+    {
+     "name": "sales_cash_flow",
+     "label": "销售现金流/营业收入",
+     "slot": 25,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_salesCashFlow"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points"
+     ],
+     "nonzero_records": 305733
+    },
+    {
+     "name": "gear_ratio",
+     "label": "资产负债比率",
+     "slot": 26,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_gearRatio"
+     ],
+     "evidence": [
+      "QMT API == DAT: 149/149 points"
+     ],
+     "nonzero_records": 312318
+    },
+    {
+     "name": "inventory_turnover",
+     "label": "存货周转率",
+     "slot": 27,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "m_inventoryTurnover"
+     ],
+     "evidence": [
+      "QMT API == DAT: 104/104 points"
+     ],
+     "nonzero_records": 297171
+    },
+    {
+     "name": "inc_revenue",
+     "label": "主营收入",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incRevenue"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "inc_gross_profit",
+     "label": "毛利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incGrossProfit"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "inc_profit_before_tax",
+     "label": "利润总额",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incProfitBeforeTax"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "du_profit",
+     "label": "净利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_duProfit"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "inc_net_profit",
+     "label": "归属于母公司所有者的净利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_incNetProfit"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "adjusted_net_profit",
+     "label": "扣非净利润",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "alias": [
+      "m_adjustedNetProfit"
+     ],
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    }
+   ]
+  },
+  "CAPITALSTRUCTURE": {
+   "file": "7004",
+   "record_bytes": 56,
+   "label": "股本结构",
+   "period_slot": 0,
+   "announce_slot": 1,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "total_capital",
+     "label": "总股本",
+     "slot": 2,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "totalCapital"
+     ],
+     "evidence": [
+      "QMT API == DAT: 327/327 points"
+     ],
+     "nonzero_records": 384231
+    },
+    {
+     "name": "circulating_capital",
+     "label": "已上市流通A股",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "floatCapitalA"
+     ],
+     "evidence": [
+      "QMT API == DAT: 344/344 points"
+     ],
+     "nonzero_records": 379029
+    },
+    {
+     "name": "restrict_circulating_capital",
+     "label": "限售流通股份",
+     "slot": 4,
+     "type": "f8",
+     "status": "order",
+     "alias": [
+      "otherCapital",
+      "restricted_circulation_shares"
+     ],
+     "nonzero_records": 198,
+     "note": "slot by ini order; not testable through the API (value 0 for the 10 probe stocks)"
+    },
+    {
+     "name": "free_float_capital",
+     "label": "自由流通股份",
+     "slot": 5,
+     "type": "f8",
+     "status": "verified",
+     "alias": [
+      "freeFloatCapital"
+     ],
+     "nonzero_records": 378835,
+     "evidence": [
+      "QMT API == DAT: 344/344 points"
+     ],
+     "note": "vendor definition: only 78-87 percent equal Tushare free_share"
+    }
+   ],
+   "note": "period = share-change date (slot 0); announce = declare date (slot 1); slot 6 is an integer flag, not a field",
+   "ignore_slots": [
+    6
+   ]
+  },
+  "SHAREHOLDER": {
+   "file": "7005",
+   "record_bytes": 64,
+   "label": "股东户数",
+   "period_slot": 1,
+   "announce_slot": 0,
+   "kind": "report",
+   "fields": [
+    {
+     "name": "shareholder",
+     "label": "股东总数",
+     "slot": 2,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 165/169 points"
+     ],
+     "nonzero_records": 425863
+    },
+    {
+     "name": "shareholderA",
+     "label": "A股东户数",
+     "slot": 3,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 182/186 points"
+     ],
+     "nonzero_records": 427964
+    },
+    {
+     "name": "shareholderB",
+     "label": "B股东户数",
+     "slot": 4,
+     "type": "f8",
+     "status": "order",
+     "nonzero_records": 6691
+    },
+    {
+     "name": "shareholderH",
+     "label": "H股东户数",
+     "slot": 5,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 86/87 points"
+     ],
+     "nonzero_records": 5186
+    },
+    {
+     "name": "shareholderFloat",
+     "label": "已流通股东户数",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    },
+    {
+     "name": "shareholderOther",
+     "label": "未流通股东户数",
+     "slot": null,
+     "type": "f8",
+     "status": "no_data",
+     "note": "no record from 2007 to 2026 holds a value for this field"
+    }
+   ],
+   "note": "announce = slot 0 (declare date); period = slot 1 (period end date)"
+  },
+  "TOP10HOLDER": {
+   "file": "7006",
+   "record_bytes": 416,
+   "label": "十大股东",
+   "period_slot": 1,
+   "announce_slot": 0,
+   "kind": "holders",
+   "rank_slot": 51,
+   "fields": [
+    {
+     "name": "name",
+     "label": "股东名称",
+     "offset": 16,
+     "size": 256,
+     "type": "text",
+     "status": "order",
+     "note": "checked on 600519: top holder = Kweichow Moutai Group, 54.5 percent"
+    },
+    {
+     "name": "quantity",
+     "label": "持股数量",
+     "offset": 272,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 173/176 points (top10), 164/167 (flow)"
+     ],
+     "note": "before 2016 QMT keeps about 6 significant digits (521471000 for 521470862); exact from 2017"
+    },
+    {
+     "name": "reason",
+     "label": "变动原因",
+     "offset": 280,
+     "size": 16,
+     "type": "text",
+     "status": "constant",
+     "note": "always the text 不变 in every stored row: not a real change reason"
+    },
+    {
+     "name": "ratio",
+     "label": "持股比例",
+     "offset": 304,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 172/176 points (top10), 146/150 (flow)"
+     ]
+    },
+    {
+     "name": "nature",
+     "label": "股份性质",
+     "offset": 312,
+     "size": 96,
+     "type": "text",
+     "status": "order"
+    },
+    {
+     "name": "rank",
+     "label": "持股排名",
+     "offset": 412,
+     "type": "i4",
+     "status": "order",
+     "note": "int32 in the high half of slot 51; prospectus-style lists rank beyond 10"
+    },
+    {
+     "name": "type",
+     "label": "股东类型",
+     "offset": null,
+     "type": "text",
+     "status": "no_data",
+     "note": "QMT stores no holder type (the bytes are uninitialised memory)"
+    }
+   ],
+   "note": "announce = slot 0 (declare date); period = slot 1 (period end date); one row per holder"
+  },
+  "TOP10FLOWHOLDER": {
+   "file": "7007",
+   "record_bytes": 416,
+   "label": "十大流通股东",
+   "period_slot": 1,
+   "announce_slot": 0,
+   "kind": "holders",
+   "rank_slot": 51,
+   "fields": [
+    {
+     "name": "name",
+     "label": "股东名称",
+     "offset": 16,
+     "size": 256,
+     "type": "text",
+     "status": "order",
+     "note": "checked on 600519: top holder = Kweichow Moutai Group, 54.5 percent"
+    },
+    {
+     "name": "quantity",
+     "label": "持股数量",
+     "offset": 272,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 173/176 points (top10), 164/167 (flow)"
+     ],
+     "note": "before 2016 QMT keeps about 6 significant digits (521471000 for 521470862); exact from 2017"
+    },
+    {
+     "name": "reason",
+     "label": "变动原因",
+     "offset": 280,
+     "size": 16,
+     "type": "text",
+     "status": "constant",
+     "note": "always the text 不变 in every stored row: not a real change reason"
+    },
+    {
+     "name": "ratio",
+     "label": "持股比例",
+     "offset": 304,
+     "type": "f8",
+     "status": "verified",
+     "evidence": [
+      "QMT API == DAT: 172/176 points (top10), 146/150 (flow)"
+     ]
+    },
+    {
+     "name": "nature",
+     "label": "股份性质",
+     "offset": 312,
+     "size": 96,
+     "type": "text",
+     "status": "order"
+    },
+    {
+     "name": "rank",
+     "label": "持股排名",
+     "offset": 412,
+     "type": "i4",
+     "status": "order",
+     "note": "int32 in the high half of slot 51; prospectus-style lists rank beyond 10"
+    },
+    {
+     "name": "type",
+     "label": "股东类型",
+     "offset": null,
+     "type": "text",
+     "status": "no_data",
+     "note": "QMT stores no holder type (the bytes are uninitialised memory)"
+    }
+   ],
+   "note": "announce = slot 0 (declare date); period = slot 1 (period end date); one row per holder"
+  }
+ }
+}

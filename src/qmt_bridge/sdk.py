@@ -544,6 +544,25 @@ class QMTClient:
             raise RuntimeError(f"get_dividends failed: {data}")
         return data
 
+    async def get_financial(
+        self,
+        codes,
+        tables,
+        fields: Optional[List[str]] = None,
+        start_period: str = "",
+        end_period: str = "",
+        as_of: str = "",
+        versions: str = "latest",
+    ) -> Dict:
+        """财务报表（QMT 本地文件，只读）。as_of 只看当日及之前已公告的版本；versions="all" 返回全部版本。"""
+
+        body = {"codes": codes, "tables": tables, "fields": fields, "start_period": start_period,
+                "end_period": end_period, "as_of": as_of, "versions": versions}
+        status, data = await self._request_json_with_retry("POST", "/financial/query", json=body)
+        if status != 200:
+            raise RuntimeError(f"get_financial failed: {data}")
+        return data
+
     async def download_history_data(self, stock_code: str, period: str = "1d", start_time: str = "", end_time: str = "") -> Dict:
         """显式触发历史数据下载。"""
 

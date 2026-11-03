@@ -83,6 +83,13 @@ check("sectors", lambda: get("/api/v1/sectors"), lambda d: len(d.get("sectors", 
 check("sector_stocks", lambda: get("/api/v1/sector_stocks", sector_name="沪深300"), lambda d: len(d.get("stocks", d if isinstance(d, list) else [])) > 100)
 check("data/download", lambda: post("/api/v1/data/download?stock_code=600036.SH&period=1d&start_time=20260101&end_time=20261019", {}),
       lambda d: True)
+# Financial files are configured on 8002 only; 503 elsewhere just means QMT_FINANCIAL_ROOT is not set there.
+if get("/api/v1/financial/status")[0] != 503:
+    check("financial tables", lambda: get("/api/v1/financial/tables"), lambda d: len(d["tables"]) == 8)
+    check("financial status", lambda: get("/api/v1/financial/status"), lambda d: d["tables"]["ASHAREINCOME"]["files"] > 5000)
+    check("financial as-of", lambda: post("/api/v1/financial/query", {
+        "codes": ["600519.SH"], "tables": ["ASHAREINCOME", "TOP10HOLDER"], "start_period": "20231231", "end_period": "20231231", "as_of": "20240630"}),
+        lambda d: d["tables"]["ASHAREINCOME"]["rows"] and len(d["tables"]["TOP10HOLDER"]["rows"]) == 10)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

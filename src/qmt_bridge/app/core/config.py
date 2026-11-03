@@ -177,6 +177,10 @@ class Settings:
         # False: the account-wide /ws/events (every strategy's orders, no token) is refused in enforced shared mode;
         # strategies use /strategy-accounts/{id}/ws instead.
         self.WS_GLOBAL_EVENTS_ENABLED = os.getenv("WS_GLOBAL_EVENTS_ENABLED", "True").strip().lower() == "true"
+        # QMT datadir/Finance directory: when set, /financial/* serves the financial statements QMT stored there
+        # (read-only; docs/guides/financial_data.md). Empty => those routes answer 503.
+        self.QMT_FINANCIAL_ROOT = os.getenv("QMT_FINANCIAL_ROOT", "").strip()
+        self.QMT_FINANCIAL_CACHE_MB = int(os.getenv("QMT_FINANCIAL_CACHE_MB", "512"))
         # QMT userdata/log directory; set => orders are refused while QMT is logged out of the broker counter.
         self.QMT_CLIENT_LOG_DIR = os.getenv("QMT_CLIENT_LOG_DIR", "").strip()
         self.SHARED_ACCOUNT_FEE_RULE = os.getenv("SHARED_ACCOUNT_FEE_RULE", "True").strip().lower() == "true"

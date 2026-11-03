@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 try:
@@ -39,6 +39,7 @@ except ModuleNotFoundError:
 
 from ..core.config import settings
 from ...bar_queries import BarQueryError
+from ...financial_dat import FinancialQueryError, FinancialStore, FinancialUnavailable, encode_result
 from ..schemas.models import OrderRequest, OrderResponse
 from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
 from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
@@ -709,6 +710,76 @@ async def get_dividends(stock_code: str):
     _check_market_args([stock_code])
 
     return await _call_api(qmt_service.get_divid_factors, stock_code)
+
+
+# --- 财务报表（QMT 本地 DAT 文件，只读） ---
+
+_financial_store: Optional[FinancialStore] = None
+_FINANCIAL_SLOTS = asyncio.Semaphore(2)  # a full-market query peaks near 1 GB; further callers wait their turn
+
+
+def _financial() -> FinancialStore:
+    global _financial_store
+    if _financial_store is None:
+        _financial_store = FinancialStore(settings.QMT_FINANCIAL_ROOT, settings.QMT_FINANCIAL_CACHE_MB)
+    return _financial_store
+
+
+async def _financial_call(fn, *args, **kwargs):
+    """Local file reads: same concurrency guard as QMT calls, but no QMT timeout semantics or transport mapping."""
+    try:
+        await asyncio.wait_for(_FINANCIAL_SLOTS.acquire(), timeout=120)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=429, detail="financial queries busy; retry shortly")
+    try:
+        async with _limit_concurrency():
+            try:
+                return await asyncio.wait_for(asyncio.to_thread(fn, *args, **kwargs), timeout=300)
+            except FinancialQueryError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except FinancialUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            except asyncio.TimeoutError:
+                raise HTTPException(status_code=504, detail="financial query timeout")
+    finally:
+        _FINANCIAL_SLOTS.release()
+
+
+@router.get("/financial/tables")
+async def get_financial_tables():
+    """Every financial table and field the gateway can serve, with how each field's position was verified."""
+    return _financial().describe()
+
+
+@router.get("/financial/status")
+async def get_financial_status():
+    """File counts and newest/oldest file times per table (how fresh QMT's last download is)."""
+    return await _financial_call(_financial().status)
+
+
+class FinancialQueryRequest(BaseModel):
+    """tables/codes accept a list or the string "all". fields: names (optionally TABLE.field); omitted => every field."""
+
+    codes: list[str] | str
+    tables: list[str] | str
+    fields: Optional[list[str]] = None
+    start_period: str = ""
+    end_period: str = ""
+    # Only versions announced on or before this day are visible (point-in-time view). Empty => everything stored.
+    as_of: str = ""
+    # "latest": one row per report period (the newest visible version). "all": every announced version.
+    versions: str = "latest"
+
+
+@router.post("/financial/query")
+async def query_financial(request: FinancialQueryRequest):
+    def run() -> bytes:
+        return encode_result(_financial().query(
+            request.codes, request.tables, request.fields,
+            request.start_period, request.end_period, request.as_of, request.versions,
+        ))
+
+    return Response(await _financial_call(run), media_type="application/json")
 
 
 class BatchMarketDataRequest(BaseModel):
