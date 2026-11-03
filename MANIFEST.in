@@ -4,6 +4,10 @@ include LICENSE
 include VERSION
 include pyproject.toml
 
+# Field layout the financial reader loads at runtime. Listed here, not in pyproject.toml: changing pyproject makes
+# `uv run` reinstall the package, which fails while another gateway process holds qmt-bridge.exe.
+include src/qmt_bridge/financial_schema.json
+
 # Include examples
 recursive-include examples *.py
 
