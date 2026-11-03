@@ -50,7 +50,7 @@ c. 模拟盘小额：R5 在 etf_probe/新策略身份下走一轮"生成计划�
 **已完成**
 - `.env` 加 `etf_r5` 令牌（备份 `data/step3_20261021/env.backup`，不进 git，令牌未打印）；`add_strategy("etf_r5","ETF",1000000元)`；8001 重启加载，写开关仍关；策略视图：现金 100 万、未冻结、Policy 预留 1380 元原样。脚本 `data/step3_20261021/create_etf_r5.py`，账本备份 `shared_account_before_etf_r5.sqlite3`。
 - 31 只中 **25 只已登记给 etf_r5**。**6 只仍在测试策略名下**（`register_security` 按设计拒绝）：sim_rot 的 159915（持 100）、510050（200）、588000（100）、512880（0）；etf_probe 的 510300（200）、510500（0）。B 段前要处理：测试持仓卖到 0，再加一个最小的账本函数把零持仓、无在途单的证券改归 etf_r5（审计记录）。A 段只读不受影响。
-- ETF 仓库分支 `feat/r5-gate-strategy-reader-20261021`（worktree `/home/wjc/.devspace/worktrees/etf-r5-gate-reader-20261021`，本地提交 d45a6641，未推送）：新驱动 `GATE_STRATEGY_EOD_V1` / `GateStrategyAccountReader`，按上表实现；`BIG_QMT_EOD_V1` 行为不变（公司行为检查和成交查询抽成可覆盖的方法）。离线测试 18 项新增，signal 相关 229 项全部通过。
+- ETF 仓库分支 `feat/r5-gate-strategy-reader-20261021`（原 worktree `/home/wjc/.devspace/worktrees/etf-r5-gate-reader-20261021`，本地提交 d45a6641；**2026-11-03 已随执行器合并进 ETF 主仓分支，worktree 已删**）：新驱动 `GATE_STRATEGY_EOD_V1` / `GateStrategyAccountReader`，按上表实现；`BIG_QMT_EOD_V1` 行为不变（公司行为检查和成交查询抽成可覆盖的方法）。离线测试 18 项新增，signal 相关 229 项全部通过。
 - 只读实测（8001，Policy 14 只股票同在账户里）：etf_r5（空）、sim_rot（3 只池内 ETF）、etf_probe（510300）三个视图都读通，现金、数量、可卖、市值与网关一致。
 
 **新发现（影响 B 段）**
