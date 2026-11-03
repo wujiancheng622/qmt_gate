@@ -4650,7 +4650,7 @@
       "restricted_circulation_shares"
      ],
      "nonzero_records": 198,
-     "note": "slot by ini order; not testable through the API (value 0 for the 10 probe stocks)"
+     "note": "do not use: position by ini order only and almost always 0 (non-zero in 0.05 percent of records; total = float + this holds for 19 percent). For restricted shares use total_capital - circulating_capital"
     },
     {
      "name": "free_float_capital",
@@ -4756,8 +4756,11 @@
      "offset": 16,
      "size": 256,
      "type": "text",
-     "status": "order",
-     "note": "checked on 600519: top holder = Kweichow Moutai Group, 54.5 percent"
+     "status": "verified",
+     "evidence": [
+      "Tushare holder names on version-matched lists: 99.5 percent or more of names from 2017 (2026-11-03)"
+     ],
+     "note": "a name longer than 256 bytes is cut; a character cut in half is dropped"
     },
     {
      "name": "quantity",
@@ -4795,14 +4798,20 @@
      "offset": 312,
      "size": 96,
      "type": "text",
-     "status": "order"
+     "status": "verified",
+     "evidence": [
+      "every 2020 quarter-end row decodes to a share class such as 流通A股 / 流通受限股份 (2026-11-03)"
+     ]
     },
     {
      "name": "rank",
      "label": "持股排名",
      "offset": 412,
      "type": "i4",
-     "status": "order",
+     "status": "verified",
+     "evidence": [
+      "2020 quarter-end lists: ranks run 1..n and quantity never rises with rank, 100 percent (2026-11-03)"
+     ],
      "note": "int32 in the high half of slot 51; prospectus-style lists rank beyond 10"
     },
     {
@@ -4831,8 +4840,11 @@
      "offset": 16,
      "size": 256,
      "type": "text",
-     "status": "order",
-     "note": "checked on 600519: top holder = Kweichow Moutai Group, 54.5 percent"
+     "status": "verified",
+     "evidence": [
+      "Tushare holder names on version-matched lists: 99.5 percent or more of names from 2017 (2026-11-03)"
+     ],
+     "note": "a name longer than 256 bytes is cut; a character cut in half is dropped"
     },
     {
      "name": "quantity",
@@ -4870,14 +4882,20 @@
      "offset": 312,
      "size": 96,
      "type": "text",
-     "status": "order"
+     "status": "verified",
+     "evidence": [
+      "every 2020 quarter-end row decodes to a share class such as 流通A股 / 流通受限股份 (2026-11-03)"
+     ]
     },
     {
      "name": "rank",
      "label": "持股排名",
      "offset": 412,
      "type": "i4",
-     "status": "order",
+     "status": "verified",
+     "evidence": [
+      "2020 quarter-end lists: ranks run 1..n and quantity never rises with rank, 100 percent (2026-11-03)"
+     ],
      "note": "int32 in the high half of slot 51; prospectus-style lists rank beyond 10"
     },
     {

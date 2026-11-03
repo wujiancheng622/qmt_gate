@@ -158,7 +158,8 @@ for n, cn, camel, s, api in cap:
         f['status'] = 'verified'
         f['evidence'] = ['QMT API == DAT: %d/%d points' % (hit, v['n'])]
     else:
-        f['note'] = 'slot by ini order; not testable through the API (value 0 for the 10 probe stocks)'
+        f['note'] = ('do not use: position by ini order only and almost always 0 (non-zero in 0.05 percent of records; '
+                     'total = float + this holds for 19 percent). For restricted shares use total_capital - circulating_capital')
     fields.append(f)
 tables['CAPITALSTRUCTURE'] = {'file': '7004', 'record_bytes': 56, 'label': '股本结构', 'period_slot': 0,
                               'announce_slot': 1, 'kind': 'report', 'fields': fields,
@@ -181,16 +182,19 @@ tables['SHAREHOLDER'] = {'file': '7005', 'record_bytes': 64, 'label': '股东户
 
 # top10 holder tables: several rows (rank) per (period end, announce); strings are UTF-8, NUL terminated
 top = [
-    {'name': 'name', 'label': '股东名称', 'offset': 16, 'size': 256, 'type': 'text', 'status': 'order',
-     'note': 'checked on 600519: top holder = Kweichow Moutai Group, 54.5 percent'},
+    {'name': 'name', 'label': '股东名称', 'offset': 16, 'size': 256, 'type': 'text', 'status': 'verified',
+     'evidence': ['Tushare holder names on version-matched lists: 99.5 percent or more of names from 2017 (2026-11-03)'],
+     'note': 'a name longer than 256 bytes is cut; a character cut in half is dropped'},
     {'name': 'quantity', 'label': '持股数量', 'offset': 272, 'type': 'f8', 'status': 'verified',
      'evidence': ['QMT API == DAT: 173/176 points (top10), 164/167 (flow)']},
     {'name': 'reason', 'label': '变动原因', 'offset': 280, 'size': 16, 'type': 'text', 'status': 'constant',
      'note': 'always the text 不变 in every stored row: not a real change reason'},
     {'name': 'ratio', 'label': '持股比例', 'offset': 304, 'type': 'f8', 'status': 'verified',
      'evidence': ['QMT API == DAT: 172/176 points (top10), 146/150 (flow)']},
-    {'name': 'nature', 'label': '股份性质', 'offset': 312, 'size': 96, 'type': 'text', 'status': 'order'},
-    {'name': 'rank', 'label': '持股排名', 'offset': 412, 'type': 'i4', 'status': 'order',
+    {'name': 'nature', 'label': '股份性质', 'offset': 312, 'size': 96, 'type': 'text', 'status': 'verified',
+     'evidence': ['every 2020 quarter-end row decodes to a share class such as 流通A股 / 流通受限股份 (2026-11-03)']},
+    {'name': 'rank', 'label': '持股排名', 'offset': 412, 'type': 'i4', 'status': 'verified',
+     'evidence': ['2020 quarter-end lists: ranks run 1..n and quantity never rises with rank, 100 percent (2026-11-03)'],
      'note': 'int32 in the high half of slot 51; prospectus-style lists rank beyond 10'},
     {'name': 'type', 'label': '股东类型', 'offset': None, 'type': 'text', 'status': 'no_data',
      'note': 'QMT stores no holder type (the bytes are uninitialised memory)'},
