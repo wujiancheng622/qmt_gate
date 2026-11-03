@@ -88,6 +88,8 @@ check("data/download", lambda: post("/api/v1/data/download?stock_code=600036.SH&
 fin_status = get("/api/v1/financial/status")
 if fin_status[0] == 503 and "not configured" in str(fin_status[1]):
     print("SKIP financial (not configured on this port)")
+elif fin_status[0] == 404:
+    print("SKIP financial (this gateway runs code from before the financial routes)")
 else:
     def fin_ok(d):
         t = d["tables"]["ASHAREINCOME"]

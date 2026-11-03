@@ -84,8 +84,8 @@ for name, q in cases:
 # 5. financial reports (8002 only; skipped where this port says "not configured"): big full-market queries in
 # parallel must leave quotes and /health responsive, queue overflow must be a clean 429, oversize a fast 422
 s, d, _ = call("GET", "/api/v1/financial/status")
-if s == 503 and "not configured" in str(d):
-    print("SKIP financial (not configured on this port)")
+if (s == 503 and "not configured" in str(d)) or s == 404:
+    print("SKIP financial (not configured or not deployed on this port)")
 else:
     big = {"codes": "all", "tables": ["ASHAREBALANCESHEET"], "start_period": "20250101", "end_period": "20251231"}
     lat = {"tick": [], "health": []}
