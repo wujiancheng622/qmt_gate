@@ -1,11 +1,12 @@
-"""Batch burst: etf_r5 sends N far BUYs on N different ETFs at once, then cancels them all at once (the R5 executor's shape).
+"""Batch burst: a strategy account sends N far BUYs on N different ETFs at once, then cancels them all at once (the shape of a batch rebalance).
+python step3_burst.py [workers=10] [n_codes=10] [strategy_id=etf_r5]   (the account must exist, hold cash and be allowed these ETFs)
 Checks every order reaches the counter, every cancel finishes, reserve returns to 0 and the write path stays armed. Simulated only."""
 import concurrent.futures as cf, datetime, json, os, sys, time, urllib.error, urllib.request, uuid
 from decimal import Decimal
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT / "src")); os.environ.setdefault("LOG_TO_FILE", "False")
 from qmt_bridge.app.core.config import settings
-B, WHO = "http://127.0.0.1:8001", "etf_r5"; TOK = settings.SHARED_ACCOUNT_TOKENS[WHO]
+B, WHO = "http://127.0.0.1:8001", (sys.argv[3] if len(sys.argv) > 3 else "etf_r5"); TOK = settings.SHARED_ACCOUNT_TOKENS[WHO]
 ALL = ["510300.SH", "510500.SH", "510050.SH", "512880.SH", "588000.SH", "159819.SZ", "159859.SZ", "159883.SZ", "159928.SZ", "159992.SZ",
        "512010.SH", "512100.SH", "512200.SH", "512400.SH", "512480.SH", "512660.SH", "512690.SH", "512800.SH", "512980.SH", "515030.SH",
        "515180.SH", "515210.SH", "515220.SH", "515650.SH", "515790.SH", "516160.SH", "516520.SH", "588200.SH", "159995.SZ", "159998.SZ"]
