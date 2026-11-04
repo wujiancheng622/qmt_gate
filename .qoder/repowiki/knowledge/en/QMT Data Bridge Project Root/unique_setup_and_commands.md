@@ -1,1 +1,0 @@
-`uv sync` to install dependencies, then `.un.ps1 start|stop|restart|health|install|install-dev|logs|status` to manage the Windows service lifecycle; `pytest` discovers tests under `tests/`; the `qmt-bridge` console script is installed via `pip install -e .[server]`.

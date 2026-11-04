@@ -1,5 +1,0 @@
-- Tests are isolated from the real QMT broker by mocking external dependencies (`QMTService.trader`, `aiohttp.ClientSession`, `xtdata`) rather than starting a real server or session.
-- Parametrized tests use `@pytest.mark.parametrize` to drive multiple input/output pairs for price-type mapping, query methods, and invalid calendar parameters.
-- Integration tests wrap each endpoint call in try/except blocks that log timing and status via a shared `log_result` helper and convert failures to `self.fail(...)` messages.
-- Live trading actions in the integration suite are opt-in through an environment variable guard (`QMT_LIVE_ORDER_TEST=1`) combined with `@unittest.skipUnless`.
-- Test fixtures construct minimal service instances using `object.__new__` and inject fake collaborators instead of invoking full constructors.

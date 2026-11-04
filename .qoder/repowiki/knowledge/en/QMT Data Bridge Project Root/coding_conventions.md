@@ -1,3 +1,0 @@
-- Optional server-side dependencies are isolated under the `[project.optional-dependencies]` `server` group in `pyproject.toml` rather than added to core runtime deps.
-- Windows service lifecycle (start/stop/restart/health) is exposed through the single `run.ps1` entrypoint which delegates to the `qmt-bridge` console script.
-- Configuration is loaded from `.env` via `python-dotenv` and validated through Pydantic models before the server starts.

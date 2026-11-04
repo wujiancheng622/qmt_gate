@@ -1,1 +1,0 @@
-Top-level Python package root that defines the qmt-data-bridge distribution, exposes the FastAPI server entry point, and wires Windows service lifecycle scripts with the SDK and test suites.

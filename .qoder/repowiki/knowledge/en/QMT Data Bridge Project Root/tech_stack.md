@@ -1,1 +1,0 @@
-Python ≥3.11 with setuptools build backend, uv for environment management, FastAPI+uvicorn for the optional server, aiohttp+pydantic for the shared SDK, pytest+ruff+mypy for dev tooling, and PowerShell for Windows service orchestration.

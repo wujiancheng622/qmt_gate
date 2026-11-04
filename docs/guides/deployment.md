@@ -137,13 +137,3 @@ curl http://127.0.0.1:8001/api/v1/assets
 1. **长时间运行**：保持 WebSocket 连接 24 小时，记录断连次数
 2. **QMT 重启**：手动重启 miniQMT 终端，验证服务能否自动恢复
 3. **网络中断**：模拟断网 1 分钟，验证恢复后能否自动重连
-
-### 3.5 测试脚本
-
-```bash
-# 全接口覆盖测试
-python examples/full_coverage_test.py
-
-# SDK 用法演示
-python examples/client_usage.py
-```

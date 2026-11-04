@@ -1,5 +1,0 @@
-- Each script declares its configuration as top-level variables (paths, service names, URLs) so they can be edited in one place rather than scattered through the code.
-- Error handling uses `$ErrorActionPreference = "Stop"` combined with explicit `Write-Error`/`exit 1` on failure paths instead of relying on implicit termination.
-- Operational side effects are guarded by existence/status checks (e.g., `Test-Path` before symlink creation, `Get-Service` status before stop/start) to make scripts idempotent across repeated runs.
-- Health verification against the running bridge is performed via HTTP GET to `http://localhost:8001/health` after any service start or version switch.
-- Logging is written by appending timestamped lines to `C:\QMT-bridge\logs\*.log` using `Out-File -Append` rather than emitting to stdout.
