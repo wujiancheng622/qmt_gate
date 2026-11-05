@@ -736,7 +736,7 @@ cd D:\src\qmt_gate
 | N1 | 卖单结束时，扣红利税和"回款变为可用"放进同一个事务 | `shared_account.py` `close_sell_execution`；`_book_dividend_tax` 改为返回本次扣了多少 | `test_an_order_slipping_in_right_after_a_sale_closes_cannot_spend_its_dividend_tax` |
 | P1-1 | 在同一个事务里，把"成交额 − 费用上限 − 红利税"加回全账户额度。下一次读柜台现金时，仍会被压回柜台实际可用数 | 同上 | `test_sale_proceeds_refill_headroom_while_another_strategy_has_a_resting_order` |
 | P1-2 | 账本空闲时，遇到格式正常的外部挂单，只做保守观察（不抬高额度），不再拒单。委托查询失败或格式异常时仍然拒绝（复审 R4） | `shared_execution.py` `_observe_broker_cash` | `test_shared_execution_offline.py` 两个用例；`test_shared_sale_fee_reserve.py` 一个旧断言改为新行为 |
-| P0-1 | 登记日之后有手动持仓被领养进来的证券，分红事件改为 MANUAL，不自动入账，由用户决定 | `shared_account.py` `record_corporate_action` | `test_shares_adopted_after_the_record_date_send_the_dividend_to_a_human`；对照 `test_shares_adopted_before_the_record_date_keep_the_automatic_dividend` |
+| P0-1 | 登记日当天或之后有手动持仓被领养进来的证券，分红事件改为 MANUAL，不自动入账，由用户决定。"当天"这条边界是 `d151e76` 补上的 | `shared_account.py` `record_corporate_action` | `test_shares_adopted_after_the_record_date_send_the_dividend_to_a_human`、`test_shares_adopted_on_the_record_date_itself_also_go_to_a_human`；对照 `test_shares_adopted_before_the_record_date_keep_the_automatic_dividend` |
 | N2 | 倒推登记日持股、计算红利税时，排除已被 `void_lost_orders` 冲销的成交 | `record_corporate_action`、`corporate_actions.dividend_tax_cents` | `test_a_voided_sale_does_not_count_when_working_back_the_record_date_holding` |
 | P1-4 | 只有 `SHARED_ACCOUNT_ADOPTERS` 里的策略能领养手动持仓，默认只有 `policy`，现有部署不用改配置；其他策略的令牌会被拒 | `config.py`、`shared_execution.py` `adopt_holding` | `test_only_listed_strategies_may_adopt_hand_bought_holdings` |
 | P1-6 | 持仓列表为空时，只要服务自报的账户就是本账本的账户，就当作纯现金账户处理。服务的账户由 core 部署核对过，持仓行上的账户号本来也只是 SDK 回填的这个账户。对账时如果账本还持有股份，空列表会被拒绝（可重试），但不锁账 | `shared_execution.py` `_check_broker_identity_and_positions` | 4 个空账户用例，含"别的账户仍拒绝"的对照 |
@@ -758,7 +758,7 @@ cd D:\src\qmt_gate
 
 ### 10.3 验证
 
-- 全量离线测试 998 项全部通过，退出码 0。这 998 项 = 原有的 983 项 + 新增的 12 项 + 外部挂单的 3 个参数化用例；其中原有的 3 条断言按新行为改写了。
+- 全量离线测试 998 项全部通过，退出码 0。这 998 项 = 原有的 983 项 + 新增的 12 项 + 外部挂单的 3 个参数化用例；其中原有的 3 条断言按新行为改写了。`d151e76` 补上登记日当天的边界、新增第 13 个测试后，全量 999 项通过。
 - 把新增的 12 个回归测试放到修复前的代码（`4ed6bc7`）上跑：10 个失败，2 个通过。通过的 2 个是保护性对照，修复前后都应该通过：别的账户返回空持仓仍然拒绝；登记日前领养的持仓，分红照常自动入账。
 - 复现脚本在修复后的代码上：A、C、I、J1、J2、K 不再复现；B 是对照；D、E、F、G、H 按 10.2 保持不变。
 - 没有任何现场验证。8001 和 8003 要重启网关才会加载这些改动，不需要改配置文件。改动已在本地提交，没有推送；修复说明见 `docs/analysis/multi-strategy-gateway-fixes-20261105.md`。
