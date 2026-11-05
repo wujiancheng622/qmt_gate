@@ -219,6 +219,16 @@ def test_shares_adopted_after_the_record_date_send_the_dividend_to_a_human(gatew
     assert ledger.view("policy")["accounting_cash"] == before
 
 
+def test_shares_adopted_on_the_record_date_itself_also_go_to_a_human(gateway):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [("600000.SH", "policy", 100, 100)],
+                                  {"600000.SH": 100, "600036.SH": 1000}, 1_000_000)
+    gw.adopt_holding("policy", "600036.SH", 1000)                   # handed over on the record date, maybe after the close
+    tomorrow = (datetime.now(SH) + timedelta(days=1)).strftime("%Y%m%d")
+    event = ledger.record_corporate_action("600036.SH", tomorrow, TODAY, Decimal("1"), Decimal(0), Decimal(0),
+                                           source="QMT_FACTOR", evidence=EVIDENCE, cash_mode="credit")
+    assert event["state"] == "MANUAL" and "领养" in event["note"]
+
+
 def test_shares_adopted_before_the_record_date_keep_the_automatic_dividend(gateway):
     ledger, counter, gw = gateway({"policy": 1_000_000}, [("600000.SH", "policy", 100, 100)],
                                   {"600000.SH": 100, "600036.SH": 1000}, 1_000_000)

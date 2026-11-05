@@ -1578,11 +1578,12 @@ class SharedAccountLedger:
                 if any(r["strategy_id"] != owner for r in later):
                     reasons.append("登记日之后有其他策略的成交，归属不明")
                 # Adopted shares are not fills, so the count above would treat shares handed over after the record
-                # date as held on it: whether that entitlement is the strategy's or the user's is for the user.
-                if any(datetime.fromtimestamp(r[0], ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") > record_date
+                # date as held on it: whether that entitlement is the strategy's or the user's is for the user. A
+                # handover on the record date itself counts too, since nothing says whether it came before the close.
+                if any(datetime.fromtimestamp(r[0], ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") >= record_date
                        for r in db.execute("SELECT created_at FROM transfers WHERE transfer_id LIKE ?",
                                            (f"adopt:{security}:%",))):
-                    reasons.append("登记日之后有手动持仓被领养进来，登记日的权益归谁需要人工确认")
+                    reasons.append("登记日当天或之后有手动持仓被领养进来，登记日的权益归谁需要人工确认")
                 if db.execute("SELECT 1 FROM intents WHERE security=? AND day<=? AND state NOT IN "
                               "('DONE','SELL_SETTLEMENT_PENDING')", (security, record_date)).fetchone():
                     reasons.append("登记日或更早还有没结清的委托，登记日持股不确定")
