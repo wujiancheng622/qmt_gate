@@ -553,6 +553,8 @@ class SharedAccountLedger:
                 raise AccountBlocked("only an empty, unblocked security can change owner")
             if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone():
                 raise AccountBlocked("security has orders in flight")
+            if self._bonus_shares_due(db, security):
+                raise AccountBlocked("bonus shares are still due to the current owner")
             db.execute("UPDATE instruments SET owner=? WHERE security=?", (owner, security))
             db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
                        ("reassign:%s:%s" % (security, time.time_ns()), row["owner"], owner, 0, reason, time.time()))
@@ -589,6 +591,13 @@ class SharedAccountLedger:
                        ("adopt:%s:%s" % (security, time.time_ns()), "UNASSIGNED", owner, 0, reason, time.time()))
             return True
 
+    @staticmethod
+    def _bonus_shares_due(db: sqlite3.Connection, security: str) -> bool:
+        """A recorded bonus/transfer of shares has not arrived yet: they belong to the owner on the record date."""
+        return any(Decimal(e["shares_expected"]) > 0 for e in db.execute(
+            "SELECT shares_expected FROM corporate_actions WHERE security=? AND shares_booked IS NULL "
+            "AND state IN ('OPEN','MANUAL')", (security,)))
+
     def _claim_on_first_buy(self, db: sqlite3.Connection, strategy: str, security: str,
                             position: sqlite3.Row | None, broker_held: int | None) -> sqlite3.Row | None:
         """The first buyer owns an empty security (user's decision, 2026-11-02); selling out releases it.
@@ -605,9 +614,7 @@ class SharedAccountLedger:
         else:
             if (position["quantity"] or position["blocked"]
                     or db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone()
-                    or any(Decimal(e["shares_expected"]) > 0 for e in db.execute(
-                        "SELECT shares_expected FROM corporate_actions WHERE security=? AND shares_booked IS NULL "
-                        "AND state IN ('OPEN','MANUAL')", (security,)))):
+                    or self._bonus_shares_due(db, security)):
                 return position
             db.execute("UPDATE instruments SET owner=? WHERE security=?", (strategy, security))
         db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
@@ -1170,6 +1177,15 @@ class SharedAccountLedger:
             db.execute("UPDATE instruments SET sellable=sellable+? WHERE security=?",
                        (intent["quantity"] - intent["filled"], intent["security"]))
             db.execute("UPDATE intents SET state='SELL_SETTLEMENT_PENDING' WHERE intent_id=?", (intent_id,))
+            # The proceeds become spendable in this transaction, so the dividend tax this sale owes is booked here
+            # too: an order admitted between two transactions could otherwise spend it (cross review N1). The
+            # proceeds less the fee budget and that tax also return to the account-wide headroom, which otherwise
+            # only a completely idle account rebuilds.
+            tax = self._book_dividend_tax(db, intent)
+            gross = db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?",
+                               (intent_id,)).fetchone()[0]
+            db.execute("UPDATE control SET headroom=headroom+? WHERE id=1",
+                       (max(0, gross - intent["fee_cap_cents"] - tax),))
             return True
 
     def settle(self, intent_id: str, fee_cents: int) -> bool:
@@ -1277,26 +1293,28 @@ class SharedAccountLedger:
         return True
 
     @staticmethod
-    def _book_dividend_tax(db: sqlite3.Connection, intent: sqlite3.Row) -> None:
+    def _book_dividend_tax(db: sqlite3.Connection, intent: sqlite3.Row) -> int:
         """A stock sold after collecting dividends: the broker withholds the differentiated dividend tax from cash.
 
         Booked once, when the sell closes, from the strategy's cash (audited as `div-tax:<intent>`); the next
-        morning's cash-drift report shows whether the broker withheld the same. ETF distributions are tax-free."""
+        morning's cash-drift report shows whether the broker withheld the same. ETF distributions are tax-free.
+        Returns the cents booked by this call (0 when nothing is due or it was booked before)."""
         if intent["side"] != "SELL" or not intent["filled"]:
-            return
+            return 0
         kind = db.execute("SELECT asset_type FROM instruments WHERE security=?", (intent["security"],)).fetchone()
         if kind is None or kind[0] != "STOCK":
-            return
+            return 0
         transfer_id = "div-tax:" + intent["intent_id"]
         if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", (transfer_id,)).fetchone():
-            return
+            return 0
         cents, why = ca.dividend_tax_cents(db, intent)
         if cents <= 0:
-            return
+            return 0
         db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?", (cents, intent["strategy_id"]))
         db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
                    (transfer_id, intent["strategy_id"], "DIVIDEND_TAX", cents,
                     f"{intent['security']} 卖出补扣红利税（估算）：{why}", time.time()))
+        return cents
 
     def record_legacy_booked_fee(self, intent_id: str, fee_cents: int, *, evidence_id: str) -> bool:
         """Operator migration of a known prior debit; never changes cash/fills."""
@@ -1469,10 +1487,11 @@ class SharedAccountLedger:
             if not events:
                 unexplained.append(security)
                 continue
-            held = db.execute("SELECT quantity FROM instruments WHERE security=?", (security,)).fetchone()[0]
+            held, owner = db.execute("SELECT quantity,owner FROM instruments WHERE security=?", (security,)).fetchone()
             delta = actual.get(security, (0, 0))[0] - held
             low, high = ca.share_range(sum(Decimal(e["shares_expected"]) for e in events))
-            if len(events) == 1 and low <= delta <= high:
+            # Bonus shares belong to the record-date owner: if the security changed hands since, a human decides.
+            if len(events) == 1 and low <= delta <= high and events[0]["owner"] == owner:
                 e = events[0]
                 db.execute("UPDATE instruments SET quantity=quantity+?,blocked=0 WHERE security=?", (delta, security))
                 db.execute("UPDATE corporate_actions SET shares_booked=?,state=?,updated_at=?,"
@@ -1482,7 +1501,9 @@ class SharedAccountLedger:
                 continue
             held_back.append(security)
             db.execute("UPDATE instruments SET blocked=1 WHERE security=?", (security,))
-            note = f"[柜台比账本多 {delta} 股，应得送转 {low}-{high} 股，对不上，已单独锁定，需人工核对]"
+            note = (f"[柜台比账本多 {delta} 股，应得送转 {low}-{high} 股，对不上，已单独锁定，需人工核对]"
+                    if not (low <= delta <= high) or len(events) != 1 else
+                    f"[送转股应归登记日持有者 {events[0]['owner']}，现在归 {owner}，未自动入账，已单独锁定，需人工核对]")
             for e in events:
                 if note not in e["note"]:
                     db.execute("UPDATE corporate_actions SET note=note||?,updated_at=? WHERE event_id=?",
@@ -1544,8 +1565,10 @@ class SharedAccountLedger:
                 return None
             owner, reasons = inst["owner"], []
             if entitled_qty is None:
+                # Fills of a voided order (void_lost_orders) stay as history but never happened economically.
                 later = db.execute("SELECT i.side,i.strategy_id,f.quantity FROM fills f JOIN intents i "
-                                   "ON i.intent_id=f.intent_id WHERE i.security=? AND f.trade_day>?",
+                                   "ON i.intent_id=f.intent_id WHERE i.security=? AND f.trade_day>? AND NOT EXISTS "
+                                   "(SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||i.intent_id)",
                                    (security, record_date)).fetchall()
                 booked_later = db.execute("SELECT COALESCE(SUM(shares_booked),0) FROM corporate_actions WHERE "
                                           "security=? AND ex_date>? AND event_id!=? AND state!='REVERSED'",
@@ -1554,6 +1577,12 @@ class SharedAccountLedger:
                             - sum(r["quantity"] if r["side"] == "BUY" else -r["quantity"] for r in later))
                 if any(r["strategy_id"] != owner for r in later):
                     reasons.append("登记日之后有其他策略的成交，归属不明")
+                # Adopted shares are not fills, so the count above would treat shares handed over after the record
+                # date as held on it: whether that entitlement is the strategy's or the user's is for the user.
+                if any(datetime.fromtimestamp(r[0], ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") > record_date
+                       for r in db.execute("SELECT created_at FROM transfers WHERE transfer_id LIKE ?",
+                                           (f"adopt:{security}:%",))):
+                    reasons.append("登记日之后有手动持仓被领养进来，登记日的权益归谁需要人工确认")
                 if db.execute("SELECT 1 FROM intents WHERE security=? AND day<=? AND state NOT IN "
                               "('DONE','SELL_SETTLEMENT_PENDING')", (security, record_date)).fetchone():
                     reasons.append("登记日或更早还有没结清的委托，登记日持股不确定")

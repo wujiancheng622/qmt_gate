@@ -195,6 +195,10 @@ class Settings:
         self.SHARED_ACCOUNT_CA_CASH = os.getenv("SHARED_ACCOUNT_CA_CASH", "receivable").strip().lower()
         if self.SHARED_ACCOUNT_CA_CASH not in ("credit", "receivable"):
             raise ValueError("SHARED_ACCOUNT_CA_CASH must be credit/receivable")
+        # Strategies allowed to take over hand-bought holdings (POST /strategy-accounts/{id}/holdings, used by
+        # Policy's page when the user adds a symbol). Comma separated; empty string = nobody.
+        self.SHARED_ACCOUNT_ADOPTERS = frozenset(
+            s.strip() for s in os.getenv("SHARED_ACCOUNT_ADOPTERS", "policy").split(",") if s.strip())
         self.SHARED_ACCOUNT_TOKENS = {}
         if self.SHARED_ACCOUNT_MODE != "off":
             raw_tokens = os.getenv("SHARED_ACCOUNT_TOKENS_JSON", "")

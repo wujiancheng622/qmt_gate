@@ -321,16 +321,17 @@ def test_sell_close_books_tax_once_and_etf_is_exempt(setup):
     ledger, broker, coordinator = setup()
     record(ledger, cash="1")
     intent = sell_today(ledger, broker, coordinator, 100)
+    # Booked when the sale closes, in the transaction that makes its proceeds spendable (cross review N1).
+    # Opening shares count as acquired on the ledger's first trading day (today): within a month, 20%.
+    with _db(ledger) as db:
+        assert db.execute("SELECT destination,amount_cents FROM transfers WHERE transfer_id=?",
+                          ("div-tax:" + intent,)).fetchone() == ("DIVIDEND_TAX", 2000)   # 100 shares x 1 yuan x 20%
     before = cash(ledger)
     booked = ledger.intent_view(intent)["booked_fee_cents"]
     ledger.settle(intent, 500)
-    # Opening shares count as acquired on the ledger's first trading day (today): within a month, 20%.
-    assert cash(ledger) == before - D(500 - booked) / 100 - 20     # 100 shares x 1 yuan x 20%
+    assert cash(ledger) == before - D(500 - booked) / 100           # settlement books the fee, not the tax again
     ledger.settle(intent, 500)                                       # a repeated close books nothing more
-    assert cash(ledger) == before - D(500 - booked) / 100 - 20
-    with _db(ledger) as db:
-        assert db.execute("SELECT destination,amount_cents FROM transfers WHERE transfer_id=?",
-                          ("div-tax:" + intent,)).fetchone() == ("DIVIDEND_TAX", 2000)
+    assert cash(ledger) == before - D(500 - booked) / 100
     with _db(ledger) as db:
         db.execute("UPDATE instruments SET quantity=1000 WHERE security='510300.SH'")
     record(ledger, "510300.SH", cash="0.1")

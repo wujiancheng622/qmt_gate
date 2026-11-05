@@ -125,8 +125,10 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
                         (security,)).fetchall()
     if not any(Decimal(e["cash_per_share"]) or Decimal(e["bonus_per_share"]) for e in events):
         return 0, ""
+    # A voided order's fills (void_lost_orders) stay as history but never happened economically.
     fills = db.execute("SELECT f.trade_day,f.quantity,i.side,i.intent_id FROM fills f "
-                       "JOIN intents i ON i.intent_id=f.intent_id WHERE i.security=? "
+                       "JOIN intents i ON i.intent_id=f.intent_id WHERE i.security=? AND NOT EXISTS "
+                       "(SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||i.intent_id) "
                        "ORDER BY f.trade_day,i.created_at,f.rowid", (security,)).fetchall()
     first_day = db.execute("SELECT MIN(day) FROM intents").fetchone()[0]
     held = db.execute("SELECT quantity FROM instruments WHERE security=?", (security,)).fetchone()[0]

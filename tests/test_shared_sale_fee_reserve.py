@@ -107,9 +107,12 @@ def test_fee_only_pending_can_refresh_global_cash_but_external_working_order_can
     sender._observe_broker_cash()
     with closing(sqlite3.connect(ledger.path)) as db:
         assert db.execute('SELECT headroom FROM control').fetchone()[0] > 100
+        db.execute('UPDATE control SET headroom=100')
+        db.commit()
     broker.orders.append({'order_status': 50})
-    with pytest.raises(AccountBlocked, match='external order'):
-        sender._observe_broker_cash()
+    sender._observe_broker_cash()                 # an outside working order: observed, never rebased
+    with closing(sqlite3.connect(ledger.path)) as db:
+        assert db.execute('SELECT headroom FROM control').fetchone()[0] == 100
     assert Decimal(ledger.view('policy')['available_cash']) == Decimal('4170')
 
 

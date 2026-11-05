@@ -238,11 +238,23 @@ def test_broker_identity_missing_refuses_before_order_submission(make_coordinato
     assert not broker.calls
 
 
-def test_unexplained_external_working_broker_order_blocks_cash_rebase(make_coordinator):
+def test_external_working_order_keeps_cash_observation_conservative_but_does_not_block(make_coordinator):
     ledger, broker, sender = make_coordinator()
+    ledger.broker_observation(100_000, observed_at=time.time())     # headroom lowered to 1,000 yuan
+    time.sleep(.015)
     broker.orders = [{"order_id":"outside-1", "order_status":50,
                       "order_remark":"manual-direct"}]
-    with pytest.raises(AccountBlocked, match="external order"):
+    assert sender.submit("etf_probe", buy())["status"] == "UNKNOWN"
+    assert len(broker.calls) == 1
+    with ledger._transaction() as db:                                # not rebased to the broker's 9.1 million
+        assert db.execute("SELECT headroom FROM control").fetchone()[0] <= 100_000
+
+
+@pytest.mark.parametrize("book", [None, [{"order_id": "outside-1"}], ["not a row"]])
+def test_unreadable_or_malformed_order_book_still_refuses_at_an_idle_boundary(make_coordinator, book):
+    ledger, broker, sender = make_coordinator()
+    broker.query_orders = lambda cancelable_only=False: book
+    with pytest.raises(AccountBlocked, match="order book"):
         sender.submit("etf_probe", buy())
     assert not broker.calls
 

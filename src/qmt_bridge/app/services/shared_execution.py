@@ -49,10 +49,12 @@ class SharedOrderCoordinator:
     def __init__(self, ledger: SharedAccountLedger, *, broker,
                  require_market_session: bool = True,
                  market_clock: Callable[[], datetime] | None = None,
-                 fee_rule: bool | None = None, ca_cash_mode: str | None = None):
+                 fee_rule: bool | None = None, ca_cash_mode: str | None = None,
+                 adopters: frozenset[str] | None = None):
         self.ledger, self.broker = ledger, broker
         self._fee_rule = fee_rule
         self._ca_cash_mode = ca_cash_mode
+        self._adopters = adopters
         self.require_market_session = require_market_session
         self.market_clock = market_clock or (lambda: datetime.now(ZoneInfo("Asia/Shanghai")))
 
@@ -70,6 +72,14 @@ class SharedOrderCoordinator:
             return self._ca_cash_mode
         from ..core.config import settings
         return getattr(settings, "SHARED_ACCOUNT_CA_CASH", "receivable")
+
+    @property
+    def adopters(self) -> frozenset[str]:
+        """Strategies that may take over hand-bought holdings (Policy's page does it for the user)."""
+        if self._adopters is not None:
+            return self._adopters
+        from ..core.config import settings
+        return getattr(settings, "SHARED_ACCOUNT_ADOPTERS", frozenset({"policy"}))
 
     def scan_corporate_actions(self, *, only: list[str] | None = None, force: bool = False) -> list[dict]:
         """Record new dividends/bonus shares from QMT's ex-rights factors (see corporate_actions.scan)."""
@@ -102,17 +112,22 @@ class SharedOrderCoordinator:
     def _check_broker_identity_and_positions(self, *, reconcile: bool = True) -> list[dict]:
         """Never mistake the gateway's configured account for broker evidence.
 
-        The current adapter returns an account ID on each position row. A
-        completely empty account cannot prove identity through this contract;
-        it needs a separate verified account-info read before opening trading.
+        The current adapter returns an account ID on each position row. An empty list is a cash-only account when
+        the service's own (core-verified) account is this ledger's; while the ledger still holds shares an empty
+        answer is suspect, so reconciling refuses it (retryable) instead of locking the ledger over it.
         """
         if reconcile:
             self.scan_corporate_actions()
         for attempt in range(2):
             token = self.ledger.observation_token() if reconcile else None
             rows = self.broker.get_positions()
-            if not isinstance(rows, list) or not rows:
+            if not isinstance(rows, list):
                 raise AccountBlocked("broker account identity unavailable from positions")
+            if not rows:
+                if str(getattr(self.broker, "account_id", "")) != self.ledger.broker_account:
+                    raise AccountBlocked("broker account identity unavailable from positions")
+                if reconcile and self.ledger.share_differences(rows):
+                    raise AccountBlocked("broker reports no positions while the ledger holds shares; retry query")
             for row in rows:
                 if (not isinstance(row, dict) or not row.get("account_id")
                         or str(row["account_id"]) != self.ledger.broker_account):
@@ -143,8 +158,10 @@ class SharedOrderCoordinator:
         """Refill buying power only at a fresh, completely idle broker boundary.
 
         With any local unresolved intent, incoming cash is conservative-only.
-        At an idle boundary the QMT order book also must have no working or
-        unknown order, including manual/external orders, before cash can rise.
+        At an idle boundary the QMT order book also must have no working order,
+        including manual/external ones, before cash can rise; an outside order
+        still working only keeps the observation conservative. An unreadable or
+        malformed order book refuses.
         """
         token = self.ledger.observation_token()
         available = self._broker_cash_floor(getattr(self.broker.get_assets(), "cash", None))
@@ -153,10 +170,12 @@ class SharedOrderCoordinator:
             return
         observed_orders = self.broker.query_orders(False)
         if not isinstance(observed_orders, list) or any(
-            not isinstance(x, dict) or x.get("order_status") not in (53, 54, 56, 57)
-            for x in observed_orders
+            not isinstance(x, dict) or type(x.get("order_status")) is not int for x in observed_orders
         ):
-            raise AccountBlocked("broker has unknown/working external order; cash cannot be rebased")
+            raise AccountBlocked("broker order book unavailable or malformed; cash cannot be rebased")
+        if any(x["order_status"] not in (53, 54, 56, 57) for x in observed_orders):
+            self.ledger.broker_observation(available, observed_at=time.time(), expected_token=token)
+            return
         self.ledger.broker_observation(available, observed_at=time.time(),
                                       reconciled=True, expected_token=token)
 
@@ -423,6 +442,9 @@ class SharedOrderCoordinator:
 
     def adopt_holding(self, strategy: str, security: str, quantity: int) -> bool:
         """Move a hand-bought holding to `strategy`, checked against the broker (Policy's page does this on add)."""
+        if strategy not in self.adopters:
+            # A strategy token proves which strategy is calling, not that the user handed it these shares.
+            raise AccountBlocked("this strategy may not take over hand-bought holdings (SHARED_ACCOUNT_ADOPTERS)")
         positions = self._retry_observation(self._check_broker_identity_and_positions)
         held = next((p for p in positions if p["stock_code"] == security), {})
         return self.ledger.adopt_holding(security, strategy, quantity, held.get("volume", 0),
