@@ -17,6 +17,7 @@ import math
 import sqlite3
 import threading
 import time
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +126,10 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
                         (security,)).fetchall()
     if not any(Decimal(e["cash_per_share"]) or Decimal(e["bonus_per_share"]) for e in events):
         return 0, ""
+    # Adopted shares (adopt_holding) are not fills, so they sit in the opening lot as if held since the first day,
+    # but the user held them until then: an event recorded on or before that day was not the strategy's.
+    adopted = max((datetime.fromtimestamp(r[0], ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") for r in db.execute(
+        "SELECT created_at FROM transfers WHERE transfer_id LIKE ?", (f"adopt:{security}:%",))), default="")
     # A voided order's fills (void_lost_orders) stay as history but never happened economically.
     fills = db.execute("SELECT f.trade_day,f.quantity,i.side,i.intent_id FROM fills f "
                        "JOIN intents i ON i.intent_id=f.intent_id WHERE i.security=? AND NOT EXISTS "
@@ -146,7 +151,11 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
         if kind == 2:
             lots.append([day, item["quantity"], Decimal(0)])
         elif kind == 3:
-            income = Decimal(item["cash_per_share"]) + Decimal(item["bonus_per_share"])
+            # Taxable only if a strategy got it: not the user's (NOT_OWNED), not declared unpaid, and not from
+            # before an adoption unless a human restated the entitlement (source MANUAL).
+            got = item["cash_state"] not in ("NOT_OWNED", "NOT_PAID") and (
+                item["source"] == "MANUAL" or item["record_date"] > adopted)
+            income = Decimal(item["cash_per_share"]) + Decimal(item["bonus_per_share"]) if got else Decimal(0)
             alive = sum(lot[1] for lot in lots)
             extra = item["shares_booked"] or 0
             given = 0

@@ -685,8 +685,13 @@ class SharedAccountLedger:
                 uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
                 sale_fees = self._sale_fee_reserve(db, strategy)
                 buy_fees = self._buy_fee_reserve(db, strategy)
+                # A buy the counter never acknowledged (not sent yet, or its send failed or timed out) froze no cash
+                # but may still execute: the broker cash just observed still includes its money.
+                unacked = db.execute(
+                    "SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE side='BUY' AND (state IN "
+                    "('PREPARED','DISPATCHING') OR (state='UNKNOWN' AND provisional_ack IS NULL))").fetchone()[0]
                 if reserve > min(acct["cash_cents"] - pending - uncleared_sales - sale_fees - buy_fees,
-                                 ctrl["headroom"], ctrl["broker_available"]):
+                                 ctrl["headroom"], ctrl["broker_available"] - unacked):
                     raise AccountBlocked("strategy or global broker cash insufficient")
                 db.execute("UPDATE control SET headroom=headroom-? WHERE id=1", (reserve,))
             else:

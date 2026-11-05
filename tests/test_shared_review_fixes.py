@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from qmt_bridge.app.services.fees import fee_cents
 from qmt_bridge.app.services.shared_account import AccountBlocked, OpeningHolding, SharedAccountLedger
 from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator, StrategyOrder
 
@@ -277,3 +278,156 @@ def test_bonus_shares_are_not_booked_to_an_owner_who_was_not_entitled(gateway):
     gw.account_snapshot("policy")
     assert sql(ledger, "SELECT quantity,blocked FROM instruments WHERE security='600036.SH'") == [(0, 1)]
     assert ledger.view("policy")["blocked"] is False                                   # locked alone
+
+
+# --- second review of these fixes: dividend tax only on what a strategy got
+
+def sell_next_day(ledger, counter, gw, monkeypatch, quantity):
+    """Sell 600036.SH at 4 yuan on the next day (T+1); returns the dividend tax booked on the sale, in cents."""
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 86400)
+    gw.market_clock = lambda: datetime.fromtimestamp(time.time(), SH)
+    sold = gw.submit("policy", order("sell-next-day", "600036.SH", quantity, 24, "4"))["intent_id"]
+    counter.fill(fee_cents("600036.SH", "SELL", quantity * 400))
+    assert gw.refresh("policy", sold)["state"] == "DONE"
+    return sql(ledger, "SELECT COALESCE(SUM(amount_cents),0) FROM transfers WHERE transfer_id=?",
+               ("div-tax:" + sold,))[0][0]
+
+
+def test_shares_bought_by_hand_on_the_ex_date_owe_no_dividend_tax(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [], {"600036.SH": 1000}, 1_000_000,
+                                  adopters=frozenset({"policy"}))
+    gw.adopt_holding("policy", "600036.SH", 1000)
+    assert record(ledger, cash="1")["state"] == "MANUAL"            # sold before anyone looked at it
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 0
+
+
+def test_a_dividend_closed_as_the_users_owes_no_tax(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [], {"600036.SH": 1000}, 1_000_000,
+                                  adopters=frozenset({"policy"}))
+    gw.adopt_holding("policy", "600036.SH", 1000)
+    event = record(ledger, cash="1")
+    ledger.close_corporate_action(event["event_id"], "领养的股份登记日不属于策略，红利归用户，不入策略账",
+                                  cash_not_paid=True)
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 0
+
+
+def test_a_dividend_the_user_got_before_handing_the_shares_over_owes_no_tax(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [("600036.SH", "UNASSIGNED", 1000, 1000)],
+                                  {"600036.SH": 1000}, 1_000_000, adopters=frozenset({"policy"}))
+    assert record(ledger, cash="1")["cash_state"] == "NOT_OWNED"
+    gw.adopt_holding("policy", "600036.SH", 1000)
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 0
+
+
+def test_a_receivable_the_broker_never_paid_owes_no_tax(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [("600036.SH", "policy", 1000, 1000)],
+                                  {"600036.SH": 1000}, 1_000_000)
+    event = record(ledger, cash="1", mode="receivable")
+    ledger.close_corporate_action(event["event_id"], "柜台登记日之后一直没有发放这笔红利，确认未发放",
+                                  cash_not_paid=True)
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 0
+
+
+def test_a_manual_dividend_restated_as_the_strategys_is_still_taxed(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [], {"600036.SH": 1000}, 1_000_000,
+                                  adopters=frozenset({"policy"}))
+    gw.adopt_holding("policy", "600036.SH", 1000)
+    record(ledger, cash="1")
+    restated = ledger.record_corporate_action("600036.SH", TODAY, YESTERDAY, Decimal(1), Decimal(0), Decimal(0),
+                                              source="MANUAL", evidence="用户确认领养的股份登记日收盘时已在手，红利归策略",
+                                              cash_mode="credit", entitled_qty=1000)
+    assert restated["cash_state"] == "CREDITED"
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 20000    # 1,000 x 1 yuan x 20%
+
+
+def test_a_dividend_sent_to_a_human_for_another_reason_is_still_taxed_if_sold_first(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [("600036.SH", "policy", 1000, 1000)],
+                                  {"600036.SH": 1000}, 1_000_000)
+    grid = gw.submit("policy", order("grid-buy", "600036.SH", 100, 23, "3.80"))["intent_id"]   # open on the record date
+    tomorrow = (datetime.now(SH) + timedelta(days=1)).strftime("%Y%m%d")
+    event = ledger.record_corporate_action("600036.SH", tomorrow, TODAY, Decimal(1), Decimal(0), Decimal(0),
+                                           source="QMT_FACTOR", evidence=EVIDENCE, cash_mode="credit")
+    assert event["state"] == "MANUAL" and "没结清" in event["note"]
+    counter.orders[-1]["order_status"] = 54                         # the grid order expires unfilled
+    counter.cash += 38000
+    gw.refresh("policy", grid)
+    assert sell_next_day(ledger, counter, gw, monkeypatch, 1000) == 20000    # held all along: the broker withholds it
+
+
+# --- second review of these fixes: a buy the counter never answered keeps its cash out of the next admission
+
+def lose_the_reply(counter, monkeypatch, code, *, reached):
+    """The send to `code` times out; with `reached` the counter took the order (and froze its cash) all the same."""
+    send = counter.submit_order
+
+    def timed_out(req):
+        if req.stock_code != code:
+            return send(req)
+        if reached:
+            send(req)
+        else:
+            counter.calls.append(req)
+        raise TimeoutError("broker call outcome unknown; may execute later")
+    monkeypatch.setattr(counter, "submit_order", timed_out)
+
+
+def drained_by_a_hand_order(counter, cents):
+    """The user's own working order elsewhere freezes broker cash the ledger does not see."""
+    counter.cash -= cents
+    counter.orders.append({"order_id": "manual-1", "stock_code": "159919.SZ", "order_remark": "manual-1",
+                           "side": "BUY", "order_type": 23, "order_volume": cents // 300, "traded_volume": 0,
+                           "order_status": 50, "order_time": int(time.time()), "price": 3.0})
+
+
+def test_a_sale_closing_after_an_unanswered_buy_does_not_free_that_buys_cash(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 500_000, "etf_b": 500_000},
+                                  [("510300.SH", "policy", 2500, 2500, "ETF"),
+                                   ("513300.SH", "UNASSIGNED", 100, 100, "ETF")],
+                                  {"510300.SH": 2500, "513300.SH": 100}, 1_000_000)
+    resting = gw.submit("etf_b", order("resting", "510500.SH", 1000, 23, "4"))["intent_id"]
+    gw.refresh("etf_b", resting)                                    # 4,000 frozen at the counter
+    sold = gw.submit("policy", order("sale", "510300.SH", 2500, 24, "4"))["intent_id"]
+    counter.fill(500)                                               # 10,000 back at the counter, not refreshed yet
+    drained_by_a_hand_order(counter, 1_500_000)
+    assert counter.cash == 99_500                                   # 995 free
+    lose_the_reply(counter, monkeypatch, "510800.SH", reached=False)
+    assert gw.submit("policy", order("unanswered", "510800.SH", 200, 23, "4"))["status"] == "UNKNOWN"
+    gw.refresh("policy", sold)                                      # the sale closes and refills the headroom
+    with pytest.raises(AccountBlocked, match="insufficient"):       # 800 of the 995 may still go to the first buy
+        gw.submit("etf_b", order("second-buy", "510900.SH", 200, 23, "4"))
+
+
+def test_a_cancel_seen_after_an_unanswered_buy_does_not_free_that_buys_cash(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 500_000, "etf_b": 500_000}, [("513300.SH", "UNASSIGNED", 100, 100, "ETF")],
+                                  {"513300.SH": 100}, 1_000_000)
+    resting = gw.submit("etf_b", order("resting", "510500.SH", 1000, 23, "4"))["intent_id"]
+    gw.refresh("etf_b", resting)
+    counter.orders[-1]["order_status"] = 54                         # cancelled at the counter, not refreshed yet
+    counter.cash += 400_000
+    drained_by_a_hand_order(counter, 900_500)
+    assert counter.cash == 99_500
+    lose_the_reply(counter, monkeypatch, "510800.SH", reached=False)
+    assert gw.submit("policy", order("unanswered", "510800.SH", 200, 23, "4"))["status"] == "UNKNOWN"
+    gw.refresh("etf_b", resting)                                    # the cancel releases 4,030 into the headroom
+    with pytest.raises(AccountBlocked, match="insufficient"):
+        gw.submit("etf_b", order("second-buy", "510900.SH", 200, 23, "4"))
+
+
+def test_answered_buys_in_a_row_are_counted_once(gateway):
+    ledger, counter, gw = gateway({"policy": 1_000_000}, [], {}, 1_000_000)
+    for i, code in enumerate(("600036.SH", "600000.SH", "601318.SH")):
+        assert gw.submit("policy", order(f"buy-{i}", code, 700, 23, "4"))["status"] == "UNKNOWN"
+    assert counter.cash == 160_000                                  # the third fitted: 8,400 frozen once
+
+
+def test_a_buy_whose_answer_was_lost_counts_twice_only_until_a_refresh_finds_it(gateway, monkeypatch):
+    ledger, counter, gw = gateway({"policy": 500_000, "etf_b": 500_000}, [("513300.SH", "UNASSIGNED", 100, 100, "ETF")],
+                                  {"513300.SH": 100}, 1_000_000)
+    lose_the_reply(counter, monkeypatch, "510800.SH", reached=True)
+    first = gw.submit("policy", order("lost-answer", "510800.SH", 1000, 23, "4"))["intent_id"]
+    assert counter.cash == 600_000                                  # the counter froze 4,000 all the same
+    with pytest.raises(AccountBlocked, match="insufficient"):       # conservative: 6,000 - 4,030 < 4,030
+        gw.submit("etf_b", order("before-refresh", "510500.SH", 1000, 23, "4"))
+    assert gw.refresh("policy", first)["state"] == "ACTIVE"         # found by its remark
+    assert gw.submit("etf_b", order("after-refresh", "510500.SH", 1000, 23, "4"))["status"] == "UNKNOWN"
