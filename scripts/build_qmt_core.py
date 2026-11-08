@@ -135,7 +135,7 @@ def _core_validate(self, envelope_account, method, params, consume=False, reques
         import datetime
         if set(params) != {'stock_code','period','start_time','end_time'}:
             raise ValueError('explicit single-security history preparation required')
-        if not isinstance(params['stock_code'], str) or not re.match(r'^[0-9]{6}\\.(SH|SZ)$', params['stock_code']):
+        if not isinstance(params['stock_code'], str) or not re.fullmatch(r'(?:[0-9]{6}\\.(?:SH|SZ)|[0-9]{5}\\.HK)', params['stock_code']):
             raise ValueError('invalid history security')
         if params['period'] not in ('1d','1m'):
             raise ValueError('unsupported preparation period')
@@ -149,7 +149,7 @@ def _core_validate(self, envelope_account, method, params, consume=False, reques
     if method in ('get_ticks','subscribe_whole_quote'):
         codes = params.get('codes')
         if (not isinstance(codes,list) or not 1 <= len(codes) <= 100
-            or any(not isinstance(c,str) or not re.match(r'^[0-9]{6}\\.(SH|SZ)$',c) for c in codes)):
+            or any(not isinstance(c,str) or not re.fullmatch(r'(?:[0-9]{6}\\.(?:SH|SZ)|[0-9]{5}\\.HK)',c) for c in codes)):
             raise ValueError('bounded explicit securities required')
     if method in ('get_market_data_ex','get_market_data'):
         codes = params.get('stock_list') or params.get('codes')
@@ -225,6 +225,7 @@ def _patch_rpc(source, key):
                  and isinstance(n.value.func,ast.Attribute) and n.value.func.attr == 'update'
                  and 'demo_phase' in ast.unparse(n))]
     info.body[-1:-1] = ast.parse("info.update(bridge_family=" + repr(FAMILY) + ", core_protocol=1, source_commit='07642cd67612c81f5e4501085a66bb362066a6ea', native_sdk_enabled=False, business_in_qmt=False)\ninfo['execution_authorization'] = self._core_gate().metadata()").body
+    info.body[-1:-1] = ast.parse("info['pipe_transport_version'] = '0.3.78'").body
     service = next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name == 'RedisPubSubRpcService')
     process = next(n for n in service.body if isinstance(n,ast.FunctionDef) and n.name == 'process_request')
     claim = next(i for i,n in enumerate(process.body) if isinstance(n,ast.Assign)
@@ -254,6 +255,9 @@ def build(base_source, account_id, pipe_name, control_key, tools_dir, prune=True
         raise ValueError('use a private controller key of at least32 ASCII characters')
     tree = ast.parse(base_source)
     sources = _module_sources(tree)
+    # Adopt only the reviewed pipe fixes; all other embedded SDK modules stay .71.
+    sources['bigqmt_signal_trader/transports/pipe_transport.py'] = (
+        Path(__file__).resolve().parents[1] / 'src/qmt_bridge/pipe_transport.py').read_bytes()
     rpc = 'bigqmt_signal_trader/redis_rpc.py'
     sources[rpc] = _patch_rpc(sources[rpc].decode(), control_key)
     sources['bigqmt_signal_trader/adapter_factory.py'] = CORE_ADAPTERS.encode()
@@ -323,6 +327,7 @@ def build(base_source, account_id, pipe_name, control_key, tools_dir, prune=True
                   module_count=len(sources)+1,removed_modules=sorted(before-set(sources)),
                   writes_require_signed_control=control_key is not None,native_sdk_enabled=False,
                   signal_loop_enabled=False,auto_reload_enabled=False,core_protocol=1,
+                  pipe_transport_version='0.3.78',
                   fixed_test_manifests_in_qmt=False,live_validation='NOT_RUN')
     return output, report
 

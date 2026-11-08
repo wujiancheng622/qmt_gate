@@ -31,6 +31,9 @@ output, build_report = builder.build(base, account, 'offline_core_no_pipe', key,
 ast.parse(output, feature_version=(3,6))
 tree = ast.parse(output)
 sources = builder._module_sources(tree)
+embedded_pipe = sources['bigqmt_signal_trader/transports/pipe_transport.py'].decode()
+assert ast.dump(ast.parse(embedded_pipe)) == ast.dump(ast.parse(
+    (root / 'src/qmt_bridge/pipe_transport.py').read_text(encoding='utf-8')))
 rpc_source = sources['bigqmt_signal_trader/redis_rpc.py'].decode()
 rpc_tree = ast.parse(rpc_source)
 assert not any(isinstance(n,(ast.FunctionDef,ast.ClassDef)) and n.name in
@@ -83,6 +86,7 @@ with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
     assert not history_calls
     active = started[-1]
     assert active.handlers.market_data.native_xtdata_enabled is False
+    assert active.handlers.handle('get_deployment_info', {})['pipe_transport_version'] == '0.3.78'
     app=load('bigqmt_signal_trader.runner').get_app()
     assert app is not None and type(app).__name__=='NativeBridgeAdapters'
     assert app.market_data.native_xtdata_enabled is False
@@ -295,6 +299,27 @@ with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         except PipeControlError: pass
         else: raise AssertionError('invalid signed history preparation accepted')
     assert len(history_calls)==1 and len(controller_submits)==len(controller_cancels)==1
+    # HK metadata uses the same explicit identity in ticks and signed history.
+    # Exercise the generated handler, preserving its cash-order exclusion.
+    hk_tick_calls=[]
+    c_handlers.market_data.get_ticks=lambda codes: hk_tick_calls.append(codes) or {code:{'lastPrice':1} for code in codes}
+    assert set(control.call('get_ticks',{'codes':['03968.HK','00939.HK']}))=={'03968.HK','00939.HK'}
+    assert hk_tick_calls==[['03968.HK','00939.HK']]
+    for index,code in enumerate(('03968.HK','00939.HK')):
+        for period in ('1d','1m'):
+            prepared=control.call('prepare_history',dict(history,stock_code=code,period=period),request_id='hk-history-'+str(index)+period)
+            assert prepared['history_complete'] is False
+            assert history_calls[-1]==(code,period,today,today)
+        bad_order=signed('submit_order',dict(params,stock_code=code),'hk-order-nonce-000'+str(index),'hk-order-'+str(index))
+        assert c_service.process_request(request('hk-order-'+str(index),data=bad_order))['ok'] is False
+    for index,code in enumerate(('3968.HK','003968.HK','03968.HGT','03968.SGT','03968.HK\n','SH','０３９６８.HK')):
+        response=c_service.process_request(request('bad-hk-tick-'+str(index),method='get_ticks',data={'codes':[code]}))
+        assert response['ok'] is False
+        try:control.call('prepare_history',dict(history,stock_code=code),request_id='bad-hk-history-'+str(index))
+        except PipeControlError:pass
+        else:raise AssertionError('invalid HK identity reached native history')
+    assert len(hk_tick_calls)==1 and len(history_calls)==5
+    assert len(controller_submits)==len(controller_cancels)==1
 print('CORE_TEST_RESULT='+json.dumps({'passed':True,'build_report':build_report,
     'init_constructed_service':True,'native_false_actual_rpc_provider':True,
     'signed_probe_native_calls':0,'signed_submit_fake_calls':len(native_calls),
@@ -306,6 +331,7 @@ print('CORE_TEST_RESULT='+json.dumps({'passed':True,'build_report':build_report,
     'actual_pipe_control_adapter_end_to_end':True,'controller_async_submit_fake_calls':len(controller_submits),
     'signed_boolean_economics_denied':True,'signed_envelope_id_tamper_preclaim_denied':True,
     'bounded_signed_history_preparation_fake_calls':len(history_calls),
+    'hk_market_identity_and_cash_order_exclusion':True,
     'history_unsigned_and_invalid_ranges_denied':True}))
 '''
 
@@ -359,5 +385,6 @@ def test_actual_pipe_control_and_embedded_service_end_to_end(built_core_result):
 
 
 def test_actual_signed_bounded_history_preparation_is_data_only(built_core_result):
-    assert built_core_result["bounded_signed_history_preparation_fake_calls"] == 1
+    assert built_core_result["bounded_signed_history_preparation_fake_calls"] == 5
     assert built_core_result["history_unsigned_and_invalid_ranges_denied"]
+    assert built_core_result["hk_market_identity_and_cash_order_exclusion"]

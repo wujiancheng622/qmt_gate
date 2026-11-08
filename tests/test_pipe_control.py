@@ -231,6 +231,25 @@ def test_secret_is_not_in_representation_and_nonces_differ():
     assert KEY.decode('ascii') not in repr(c)
 
 
+@pytest.mark.parametrize('reply', [{'request_id': 'another-call'}, {}, []])
+def test_one_shot_sender_drops_crossed_reply_without_resending(reply):
+    class Raw:
+        def __init__(self):
+            self.writes, self.drops = 0, 0
+        def _client_handle(self):
+            return 77
+        def _write(self, handle, payload):
+            self.writes += 1
+        def _read_with_watchdog(self, handle, timeout):
+            return json.dumps(reply).encode('utf-8')
+        def _drop_client_handle(self):
+            self.drops += 1
+    raw = Raw()
+    with pytest.raises(PipeControlError, match='identity mismatch'):
+        single_call_sender(raw)({'request_id': 'our-call', 'method': 'submit_order'}, 4)
+    assert (raw.writes, raw.drops) == (1, 1)
+
+
 def test_financial_calls_use_the_longer_reply_deadline_reads_keep_the_short_one():
     seen = []
     base = Server()
