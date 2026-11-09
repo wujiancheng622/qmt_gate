@@ -7,6 +7,8 @@ A gateway is "not writable" when /health is unreachable, connected=false or writ
 ledger is blocked. A core disarms writes after any failed financial call and only re-arms on reconnect (midnight or
 a QMT restart), so without this check Policy's orders are refused for the rest of the day with nobody noticing.
 Checked only on weekdays 09:25-11:31 and 12:58-15:10 (past the close, so a lock-out near 15:00 still mails); an incident must last 3 minutes before it mails.
+During continuous trading it also mails when the terminal's whole-market snapshot goes stale (2026-11-09: the real
+terminal's SH/SZ whole push stopped for ~20 minutes while its charts kept ticking; peer-price orders were refused).
 The same run also mails new dividend/bonus-share events that need a look (receivables awaiting approval, manual cases).
 The SMTP settings are read at run time from Policy's .env (SMTP_SENDER / SMTP_PASSWORD / SMTP_RECEIVER) and are
 never printed or logged.
@@ -34,6 +36,8 @@ GATEWAYS = {
     "8003": ("实盘 8003", ROOT / "data" / "real_rw" / "shared_account.sqlite3"),
 }
 PERSIST_SECONDS = 180
+QUOTE_PROBE = "510300.SH"          # trades every few seconds all session
+STALE_QUOTE_SECONDS = 120          # the age at which the gateway refuses peer-price orders
 
 
 def log(message: str) -> None:
@@ -60,7 +64,26 @@ def in_watch_window(now: datetime) -> bool:
     return now.weekday() < 5 and (925 <= hm <= 1131 or 1258 <= hm <= 1510)
 
 
-def check(port: str, ledger: Path) -> str | None:
+def in_continuous_session(now: datetime) -> bool:
+    hm = now.hour * 100 + now.minute
+    return now.weekday() < 5 and (931 <= hm <= 1128 or 1301 <= hm <= 1455)
+
+
+def stale_quote(port: str, now: datetime) -> str | None:
+    """A reason when today's snapshot of QUOTE_PROBE stopped moving; a holiday's old snapshot is not one."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/tick?stock_code={QUOTE_PROBE}", timeout=10) as r:
+            tick = json.load(r)
+        stamp = tick["time"] / 1000 if tick["time"] > 10**11 else tick["time"]
+    except Exception as exc:
+        return f"quote snapshot unreadable: {type(exc).__name__}"
+    when = datetime.fromtimestamp(stamp)
+    if when.date() != now.date() or (now - when).total_seconds() <= STALE_QUOTE_SECONDS:
+        return None
+    return f"quote snapshot stale: {QUOTE_PROBE} last {when:%H:%M:%S}, {(now - when).total_seconds():.0f}s old"
+
+
+def check(port: str, ledger: Path, now: datetime | None = None) -> str | None:
     """None when writable, else a short reason."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=8) as r:
@@ -81,6 +104,8 @@ def check(port: str, ledger: Path) -> str | None:
             return "shared ledger is BLOCKED (broker and ledger disagree; manual reconciliation needed)"
         if not trading:
             return "shared ledger trading_enabled=0"
+    if now is not None and in_continuous_session(now):
+        return stale_quote(port, now)
     return None
 
 
@@ -153,11 +178,12 @@ def main() -> None:
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
     for port in [p.strip() for p in args.ports.split(",") if p.strip()]:
         label, ledger = GATEWAYS[port]
-        reason = check(port, ledger)
+        reason = check(port, ledger, now)
         s = state.get(port, {})
         if reason is None:
             if s.get("alerted"):
-                send_mail(f"[qmt_gate] 已恢复：{label} 可以下单", f"{now:%H:%M:%S} {label} 恢复正常（connected、write_ready、账本均正常）。")
+                send_mail(f"[qmt_gate] 已恢复：{label} 可以下单",
+                          f"{now:%H:%M:%S} {label} 恢复正常（connected、write_ready、账本、行情快照均正常）。")
                 log(f"{port} recovered; mail sent")
             state[port] = {}
             continue
@@ -177,7 +203,11 @@ def main() -> None:
                          "若是“停止”，需要完整退出并重开 QMT（不用删策略），仍不行再点一次运行。"
                          "若弹出“防外接”提示，说明券商域名被 Clash 解析成了 198.18.x.x 假地址，"
                          "请检查 Clash 的 fake-ip-filter 里是否有 +.gjzq.com.cn。"
-                         if reason.startswith("not connected") else ""))
+                         if reason.startswith("not connected") else "")
+                      + ("\n\n原因是 quote snapshot 时，是 QMT 的沪深全推行情停了（终端看图可能仍在跳）：网关会拒绝按最新价"
+                         "下单，其他照常。请在 QMT 的“行情源”窗口点“测速”；仍不恢复就在当前“已连接”的行情主站那一行"
+                         "勾上“不优选”，让它换主站。"
+                         if reason.startswith("quote snapshot") else ""))
             s["alerted"] = True
             log(f"{port} alert mail sent: {reason}")
         state[port] = s
