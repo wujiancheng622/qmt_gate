@@ -1307,7 +1307,25 @@ class QMTService(XtQuantTraderCallback):
             raise RuntimeError("QMT asset query unavailable")
         return assets
 
-    def get_positions(self) -> List[Dict]:
+    def get_hk_positions(self) -> List[Dict]:
+        """港股通持仓（只读）：同一账号按 HUGANGTONG/SHENGANGTONG 类型查。
+
+        旧核心拒绝非 STOCK 类型，会抛错。交易侧的港股代码带通道后缀（00981.HGT 沪港通、
+        .SGT 深港通），统一成 .HK。查回来只要有一行是别的后缀（.SH/.SZ 等），就说明核心
+        把它当股票账户答了，按错误处理，绝不把 A 股当港股显示。"""
+        accounts = getattr(getattr(self, "_core_provider", None), "hk_accounts", None)
+        if not self._uses_core_readonly() or not accounts:
+            raise RuntimeError("HK Connect positions need the core backend")
+        result = []
+        for kind, account in accounts:
+            for row in self.get_positions(account):
+                head, _, suffix = row["stock_code"].rpartition(".")
+                if suffix not in ("HK", "HGT", "SGT") or not head:
+                    raise RuntimeError(f"{kind} query answered with a .{suffix} code; not an HK Connect holding")
+                result.append({**row, "stock_code": head + ".HK", "account_type": kind})
+        return result
+
+    def get_positions(self, account=None) -> List[Dict]:
         """获取持仓列表，并统一整理成字典列表。"""
 
         if not self.connected:
@@ -1316,7 +1334,7 @@ class QMTService(XtQuantTraderCallback):
         # 注意：query_stock_position(account, code) 只返回单只股票持仓，
         # query_stock_positions(account) 才返回全部持仓列表。
         try:
-            positions = self.trader.query_stock_positions(self.account)
+            positions = self.trader.query_stock_positions(account or self.account)
         except ValueError as exc:
             # 0.3.40+ deliberately raises when a required POSITION field is
             # missing.  That is a server-data integrity failure, not a client

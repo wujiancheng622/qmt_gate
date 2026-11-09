@@ -117,7 +117,7 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  return `${pi.error?`<div class="err">柜台持仓查不到：${esc(pi.error)}。账本部分照常显示，市值和权益显示"—"。</div>`:""}
  <div class="cards">
  <div class="card"><div class="k">柜台总资产 <span class="tag">柜台</span></div><div class="v">${as?money(as.total_asset):"—"}</div><div class="note">${as?`现金 ${money(as.cash)} · 查询于 ${ts(a.assets_at)}`:esc(a.assets_error||"")}</div></div>
- <div class="card"><div class="k">沪深持仓市值 / 其他资产 <span class="tag">柜台</span></div><div class="v">${as?money(as.market_value):"—"}</div><div class="note">其他资产（如港股通）${money(a.other_assets)}</div></div>
+ <div class="card"><div class="k">沪深市值 <span class="tag">柜台</span></div><div class="v">${as?money(as.market_value):"—"}</div><div class="note">${Number(a.repo_value)?`含逆回购本金 ${money(a.repo_value)}<br>`:""}港股通等其他资产 ${money(a.other_assets)}（总资产 − 现金 − 沪深市值）</div></div>
  <div class="card"><div class="k">策略现金合计 <span class="tag">账本</span></div><div class="v">${money(a.strategy_cash)}</div><div class="note">${o.strategies.length} 个已登记策略</div></div>
  <div class="card"><div class="k">全账户买入上限 <span class="tag">账本</span></div><div class="v">${money(ctl.headroom)}</div><div class="note">${ago(ctl.observed_at)}核对柜台时记下，之后网关的买单从里面扣；所有策略合起来最多再买这么多</div>${as&&as.cash<Number(ctl.headroom)?`<div class="note warn">柜台现金现在只有 ${money(as.cash)}（网关外有动用），下一笔买单会按柜台重算</div>`:""}</div>
  <div class="card"><div class="k">不归策略管的持仓</div><div class="v">${a.unowned_count} 只</div><div class="note">柜台市值 ${money(a.unowned_value)}${Number(a.repo_value)?`<br>另有逆回购借出 ${money(a.repo_value)}（按面值）`:""}</div></div>
@@ -132,7 +132,11 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  <div class="box"><h2>待处理</h2>${imp.length?imp.slice(0,3).map(itemHtml).join("")+(imp.length>3?`<a href="#/pending">查看全部 ${imp.length} 条</a>`:""):'<div class="ok">无待处理事项</div>'}</div>
  ${o.unowned.length?`<div class="box"><h2>不归策略管的持仓</h2><table><thead><tr><th>证券</th><th class="n">柜台数量</th><th class="n">柜台市值</th><th>账本登记</th></tr></thead><tbody>
  ${o.unowned.map(u=>`<tr><td>${sec(u.security)}</td><td class="n">${qty(u.quantity)}</td><td class="n">${money(u.market_value)}</td><td class="sub">${u.repo?"逆回购：借出的现金，按每张 100 元面值算，到期自动回到现金":u.registered?"有登记，写明不归任何策略":"没有登记"}</td></tr>`).join("")}
- </tbody></table><div class="note">网关不卖这些持仓；策略也买不进同一只证券。想交给某个策略管，要人工领养。逆回购的配套记录（新标准券）不算持仓，不在表里。</div></div>`:""}`}
+ </tbody></table><div class="note">网关不卖这些持仓；策略也买不进同一只证券。想交给某个策略管，要人工领养。逆回购的配套记录（新标准券）不算持仓，不在表里。</div></div>`:""}
+ ${o.hk.positions.length?`<div class="box"><h2>港股通持仓 <span class="tag">柜台</span></h2><table><thead><tr><th>证券</th><th>通道</th><th class="n">柜台数量 / 可卖</th><th class="n">柜台市值（港币）</th></tr></thead><tbody>
+ ${o.hk.positions.map(h=>`<tr><td>${sec(h.security)}</td><td>${h.channel==="HUGANGTONG"?"沪港通":"深港通"}</td><td class="n">${qty(h.quantity)} / ${qty(h.sellable)}</td><td class="n">${money(h.market_value)}</td></tr>`).join("")}
+ </tbody></table><div class="note">你手动持有，不进账本，网关不碰。市值是柜台给的港币原值，折成人民币已含在"港股通等其他资产"里。查询于 ${ts(o.hk.at)}。</div></div>`
+ :o.hk.error?`<div class="box"><h2>港股通持仓</h2><div class="note">查不到港股明细（${esc(o.hk.error)}）。QMT 里的核心升级到支持港股通查询的版本后才能看到；金额已含在"港股通等其他资产"里。</div></div>`:""}`}
 
 function itemHtml(p){return `<div class="item ${p.level}">${chip(lvl[p.level],"c-"+p.level)} ${esc(p.text)}${p.strategy?` · <a href="#/strategy/${encodeURIComponent(p.strategy)}">${esc(p.strategy)}</a>`:""}<div class="h">${esc(p.hint)}</div></div>`}
 

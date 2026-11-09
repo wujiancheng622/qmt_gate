@@ -239,6 +239,8 @@ class CoreProvider:
         self.trader = sdk.BigQmtXtTrader(account_id=account_id, redis_config=config)
         self.trader.client = _CoreClient(self)
         self.account = sdk.StockAccount(account_id, "STOCK")
+        # Same account id, HK Connect sub-accounts: position reads only (the core refuses them for anything else).
+        self.hk_accounts = tuple((kind, sdk.StockAccount(account_id, kind)) for kind in ("HUGANGTONG", "SHENGANGTONG"))
         self.xtdata = _CoreMarketData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)), self)
 
     @property

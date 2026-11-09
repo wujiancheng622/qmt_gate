@@ -223,3 +223,26 @@ def test_retired_strategy_leaves_overview_but_stays_in_journal(page):
     items = page.client.get("/api/v1/ops/journal?kind=retire").json()["items"]
     assert [(i["source"], i["destination"], i["amount"], i["kind_label"]) for i in items] == [
         ("etf_r5", "UNALLOCATED", "50000", "策略清退，现金退回未分配")]
+
+
+def test_hk_positions_refuse_a_stock_answer_and_show_on_overview(page, monkeypatch):
+    from qmt_bridge.app.services.qmt_handler import QMTService
+    rows = {"HUGANGTONG": [{"stock_code": "00981.HK", "volume": 1500, "can_use_volume": 1500,
+                            "open_price": 40.0, "market_value": 58000.0}], "SHENGANGTONG": []}
+    fake = SimpleNamespace(_uses_core_readonly=lambda: True,
+                           _core_provider=SimpleNamespace(hk_accounts=(("HUGANGTONG", "h"), ("SHENGANGTONG", "s"))),
+                           get_positions=lambda acct: rows["HUGANGTONG" if acct == "h" else "SHENGANGTONG"])
+    assert [p["account_type"] for p in QMTService.get_hk_positions(fake)] == ["HUGANGTONG"]
+    rows["SHENGANGTONG"] = [{"stock_code": "00700.SGT", "volume": 100, "can_use_volume": 100,
+                             "open_price": 1.0, "market_value": 1.0}]  # trade side names the channel
+    assert [p["stock_code"] for p in QMTService.get_hk_positions(fake)] == ["00981.HK", "00700.HK"]
+    rows["SHENGANGTONG"] = [{"stock_code": "600036.SH", "volume": 1, "can_use_volume": 1,
+                             "open_price": 1.0, "market_value": 1.0}]  # an old core answering as STOCK
+    with pytest.raises(RuntimeError, match=r"\.SH code"):
+        QMTService.get_hk_positions(fake)
+
+    monkeypatch.setattr(qmt_service, "get_hk_positions", lambda: [{**rows["HUGANGTONG"][0], "account_type": "HUGANGTONG"}],
+                        raising=False)
+    hk = page.client.get("/api/v1/ops/overview").json()["hk"]
+    assert hk["error"] is None and hk["positions"] == [
+        {"security": "00981.HK", "quantity": 1500, "sellable": 1500, "market_value": "58000.0", "channel": "HUGANGTONG"}]

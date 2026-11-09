@@ -106,7 +106,8 @@ def _core_validate(self, envelope_account, method, params, consume=False, reques
                 raise PermissionError('core account object mismatch')
         elif str(account) != str(self.account_id):
             raise PermissionError('core account mismatch')
-    if params.get('account_type', 'STOCK') != 'STOCK':
+    account_type = params.get('account_type', 'STOCK')
+    if account_type != 'STOCK' and not (method == 'get_positions' and account_type in ('HUGANGTONG', 'SHENGANGTONG')):
         raise PermissionError('core supports this configured cash-stock account only')
     if method == 'submit_order':
         allowed = {'account_id','account_type','stock_code','order_type','order_volume',
@@ -226,6 +227,7 @@ def _patch_rpc(source, key):
                  and 'demo_phase' in ast.unparse(n))]
     info.body[-1:-1] = ast.parse("info.update(bridge_family=" + repr(FAMILY) + ", core_protocol=1, source_commit='07642cd67612c81f5e4501085a66bb362066a6ea', native_sdk_enabled=False, business_in_qmt=False)\ninfo['execution_authorization'] = self._core_gate().metadata()").body
     info.body[-1:-1] = ast.parse("info['pipe_transport_version'] = '0.3.78'").body
+    info.body[-1:-1] = ast.parse("info['hk_connect_positions'] = True").body
     service = next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name == 'RedisPubSubRpcService')
     process = next(n for n in service.body if isinstance(n,ast.FunctionDef) and n.name == 'process_request')
     claim = next(i for i,n in enumerate(process.body) if isinstance(n,ast.Assign)
@@ -294,6 +296,12 @@ def build(base_source, account_id, pipe_name, control_key, tools_dir, prune=True
                        and any(isinstance(t,ast.Name) and t.id == 'BIGQMT_ACCOUNT_ID' for t in n.targets))
     config = [copy.deepcopy(n) for n in tree.body[:first] if isinstance(n,ast.Assign)
               and any(isinstance(t,ast.Name) and t.id.startswith('BIGQMT_') for t in n.targets)]
+    # STOCK stays the default for everything; the HK Connect types only let get_positions name them (_core_validate).
+    for n in config:
+        if any(isinstance(t,ast.Name) and t.id == 'BIGQMT_ACCOUNT_TYPE' for t in n.targets):
+            if ast.literal_eval(n.value) != 'STOCK':
+                raise ValueError('base account type must be STOCK')
+            n.value = ast.parse(repr(['STOCK', 'HUGANGTONG', 'SHENGANGTONG']), mode='eval').body
     config.extend(ast.parse("_SHELL_CONFIG = {'BIGQMT_ACCOUNT_ID': BIGQMT_ACCOUNT_ID, 'BIGQMT_ACCOUNT_TYPE': BIGQMT_ACCOUNT_TYPE, 'BIGQMT_REDIS_CONFIG': BIGQMT_REDIS_CONFIG}").body)
     config_dict = next(n.value for n in config if any(isinstance(t,ast.Name) and t.id == 'BIGQMT_REDIS_CONFIG' for t in n.targets))
     for i,k in enumerate(config_dict.keys):
@@ -327,7 +335,7 @@ def build(base_source, account_id, pipe_name, control_key, tools_dir, prune=True
                   module_count=len(sources)+1,removed_modules=sorted(before-set(sources)),
                   writes_require_signed_control=control_key is not None,native_sdk_enabled=False,
                   signal_loop_enabled=False,auto_reload_enabled=False,core_protocol=1,
-                  pipe_transport_version='0.3.78',
+                  pipe_transport_version='0.3.78', hk_connect_positions=True,
                   fixed_test_manifests_in_qmt=False,live_validation='NOT_RUN')
     return output, report
 

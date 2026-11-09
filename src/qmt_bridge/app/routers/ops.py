@@ -194,10 +194,12 @@ async def overview():
     pending = ops_view.pending_items(ctrl=snap["control"], trading=trading, strategy_rows=snap["strategies"],
                                      configured=configured, recon=recon, ca=snap["corporate_actions"], unowned=unowned)
     a = assets[1] if isinstance(assets[1], dict) else None
-    stock_value = sum(float(p["market_value"]) for p in broker_positions) if broker_positions is not None else None
+    hk = await _cache.get("hk_positions", qmt_service.get_hk_positions, 60)
     account = {
         "assets": a, "assets_at": assets[0], "assets_error": assets[2],
-        "other_assets": round(a["total_asset"] - a["cash"] - stock_value, 2) if a and stock_value is not None else None,
+        # The terminal's own market value already counts reverse repo at face and leaves out HK Connect
+        # (11-09 real: 320,903.40 A-shares + 275,000 repo = 595,903.40), so the rest is HK Connect and the like.
+        "other_assets": round(a["total_asset"] - a["cash"] - a["market_value"], 2) if a else None,
         "strategy_cash": str(sum(Decimal(s["accounting_cash"]) for s in snap["strategies"])),
         "control": snap["control"],
         "unowned_count": sum(1 for u in unowned if not u["repo"]),
@@ -206,10 +208,14 @@ async def overview():
         "repo_value": str(sum((Decimal(u["market_value"]) for u in unowned
                                if u["repo"] and u["market_value"] is not None), Decimal(0))),
     }
-    codes = [p["security"] for s in snap["strategies"] for p in s["positions"]] + [u["security"] for u in unowned]
+    hk_rows = [{"security": p["stock_code"], "quantity": p["volume"], "sellable": p["can_use_volume"],
+                "market_value": str(p["market_value"]), "channel": p["account_type"]} for p in hk[1] or []]
+    codes = ([p["security"] for s in snap["strategies"] for p in s["positions"]] + [u["security"] for u in unowned]
+             + [p["security"] for p in hk_rows])
     return ops_view.sanitize({
         "meta": _meta(), "trading": trading, "account": account, "positions_info": positions_info,
         "strategies": snap["strategies"], "pending": pending, "unowned": unowned, "names": _names_for(codes),
+        "hk": {"positions": hk_rows, "error": hk[2], "at": hk[0]},
     })
 
 

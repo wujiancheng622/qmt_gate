@@ -94,9 +94,11 @@ class CoreRpcClient:
         for field in ("account_id", "accountID", "acct_id"):
             if field in p and p[field] != self.account_id:
                 raise PipeControlError("SDK parameter account mismatch")
-        if "account_type" in p and p["account_type"] != "STOCK":
-            raise PipeControlError("only the configured cash-stock account is supported")
         canonical = _ALIASES.get(method, method)
+        # Same rule as the core: HK Connect sub-accounts may only be named on a position read.
+        if "account_type" in p and p["account_type"] != "STOCK" and not (
+                canonical == "get_positions" and p["account_type"] in ("HUGANGTONG", "SHENGANGTONG")):
+            raise PipeControlError("only the configured cash-stock account is supported")
         if canonical not in READ_METHODS | {"submit_order", "cancel_order"}:
             raise PipeControlError("method outside coordinator SDK facade")
         identity = None

@@ -212,3 +212,17 @@ print('ACTUAL_065_OK')
         capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert completed.returncode == 0, completed.stdout[-4000:] + completed.stderr[-6000:]
     assert "ACTUAL_065_OK" in completed.stdout
+
+
+def test_hk_connect_account_types_only_on_position_reads():
+    control = Control()
+    client = CoreRpcClient(control, ACCOUNT, DAY)
+    for kind in ("HUGANGTONG", "SHENGANGTONG"):
+        client.call("query_stock_positions", {"account_id": ACCOUNT, "account_type": kind})
+        assert control.calls[-1][:2] == ("get_positions", {"account_id": ACCOUNT, "account_type": kind})
+        for method, params in (("query_stock_asset", {}), ("query_stock_orders", {}),
+                               ("order_stock", dict(ORDER))):
+            with pytest.raises(PipeControlError, match="cash-stock"):
+                client.call(method, dict(params, account_id=ACCOUNT, account_type=kind))
+    with pytest.raises(PipeControlError, match="cash-stock"):
+        client.call("query_stock_positions", {"account_id": ACCOUNT, "account_type": "CREDIT"})

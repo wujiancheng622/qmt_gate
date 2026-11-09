@@ -117,6 +117,28 @@ with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
     assert 'demo_phase' not in info
     assert info['execution_authorization']['auth_enabled'] is True
     assert key not in json.dumps(info)
+    # HK Connect: same account id, other sub-account types, position reads only; STOCK stays the default.
+    assert info['hk_connect_positions'] is True and build_report['hk_connect_positions'] is True
+    hk_handlers = active.handlers
+    detail_calls = []
+    hk_handlers.position_provider.get_trade_detail_data = lambda acc, kind, what, *rest: detail_calls.append((kind, what)) or []
+    for kind in ('HUGANGTONG', 'SHENGANGTONG'):
+        hk_handlers._core_validate(account, 'get_positions', {'account_id': account, 'account_type': kind})
+        hk_handlers._core_validate(account, 'query_stock_positions', {'account_id': account, 'account_type': kind})
+        for method in ('get_asset', 'query_orders', 'query_trades'):
+            try:
+                hk_handlers._core_validate(account, method, {'account_id': account, 'account_type': kind})
+                raise AssertionError(method + ' accepted ' + kind)
+            except PermissionError:
+                pass
+        assert hk_handlers.handle('get_positions', {'account_id': account, 'account_type': kind}) == {}
+    assert hk_handlers.handle('get_positions', {'account_id': account}) == {}
+    assert detail_calls == [('HUGANGTONG', 'POSITION'), ('SHENGANGTONG', 'POSITION'), ('STOCK', 'POSITION')], detail_calls
+    try:
+        hk_handlers._core_validate(account, 'get_positions', {'account_id': account, 'account_type': 'CREDIT'})
+        raise AssertionError('CREDIT accepted')
+    except PermissionError:
+        pass
     capture = ns['_capture_qmt_api']() if '_capture_qmt_api' in ns else ns['_runtime'].capture_qmt_injected_funcs(ns)
     assert capture['down_history_data'] is history_native
     assert capture['download_history_data'] is history_native
@@ -332,6 +354,7 @@ print('CORE_TEST_RESULT='+json.dumps({'passed':True,'build_report':build_report,
     'signed_boolean_economics_denied':True,'signed_envelope_id_tamper_preclaim_denied':True,
     'bounded_signed_history_preparation_fake_calls':len(history_calls),
     'hk_market_identity_and_cash_order_exclusion':True,
+    'hk_connect_position_reads_only':True,
     'history_unsigned_and_invalid_ranges_denied':True}))
 '''
 
@@ -388,3 +411,8 @@ def test_actual_signed_bounded_history_preparation_is_data_only(built_core_resul
     assert built_core_result["bounded_signed_history_preparation_fake_calls"] == 5
     assert built_core_result["history_unsigned_and_invalid_ranges_denied"]
     assert built_core_result["hk_market_identity_and_cash_order_exclusion"]
+
+
+def test_actual_hk_connect_types_only_reach_position_reads(built_core_result):
+    assert built_core_result["hk_connect_position_reads_only"]
+    assert built_core_result["build_report"]["hk_connect_positions"] is True
