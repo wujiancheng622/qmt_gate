@@ -18,8 +18,9 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from . import corporate_actions
-from .fees import fee_cents
-from .shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger, rounded_broker_fee_cents, to_cents
+from .fees import fee_cents, is_bond
+from .shared_account import (OPERATOR, AdmissionRejected, AccountBlocked, SharedAccountLedger,
+                             rounded_broker_fee_cents, to_cents)
 from ...cancel_dispatch import CancelNotDispatched
 
 
@@ -364,6 +365,7 @@ class SharedOrderCoordinator:
             raise AccountBlocked("multi-child broker submission is not supported yet")
         if not strategy or not request.request_id or not request.stock_code:
             raise ValueError("stable strategy, request and stock identifiers required")
+        self.ledger.release_operator()
         short_key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
         remark = request.order_remark or f"SA:{short_key}"
         if len(remark) > 128:
@@ -375,7 +377,10 @@ class SharedOrderCoordinator:
         if request.direction == 23:
             # Exchange lot rule for buys: whole 100-share lots; STAR-board (688/689) at least 200, any whole share above.
             star = request.stock_code.startswith(("688", "689"))
-            if (star and request.volume < 200) or (not star and request.volume % 100):
+            if is_bond(request.stock_code):
+                if request.volume % 10:
+                    raise AccountBlocked("convertible bond buy volume must be a whole 10-bond lot")
+            elif (star and request.volume < 200) or (not star and request.volume % 100):
                 raise AccountBlocked("buy volume must be a whole 100-share lot (STAR board at least 200)")
         block = getattr(self.broker, "submit_block_reason", None)
         reason = block() if block is not None else None
@@ -417,8 +422,15 @@ class SharedOrderCoordinator:
         # nothing is reserved or sent yet, so simply observe again.
         positions = self._retry_observation(self._check_broker_identity_and_positions)
         held = next((p["volume"] for p in positions if p["stock_code"] == request.stock_code), 0)
-        if side == "SELL":
-            native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
+        native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
+        broker_sellable = None
+        if strategy == OPERATOR:
+            # Orders of no strategy (user, 2026-11-09) trade what belongs to no strategy, by the broker's numbers;
+            # reserve() refuses a security a strategy holds.
+            broker_sellable = native.get('can_use_volume') if native else 0
+            if type(broker_sellable) is not int or (side == "SELL" and broker_sellable < request.volume):
+                raise AccountBlocked("broker position/sellable evidence is not ready for sell")
+        elif side == "SELL":
             owned = next((p for p in self.ledger.view(strategy)['positions']
                           if p['security'] == request.stock_code), None)
             if (native is None or owned is None or native['volume'] != owned['quantity']
@@ -434,7 +446,7 @@ class SharedOrderCoordinator:
         intent = self.ledger.reserve(
             strategy, request.request_id, request.stock_code, side, request.volume,
             limit, fees, intent_id=proposed_id, trade_day=day,
-            order_remark=remark, submission=submission, broker_held=held,
+            order_remark=remark, submission=submission, broker_held=held, broker_sellable=broker_sellable,
         )
         if intent != proposed_id:
             return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
@@ -490,6 +502,11 @@ class SharedOrderCoordinator:
             raise AccountBlocked("broker event has no trusted trading day") from exc
 
     def refresh(self, strategy: str, intent_id: str) -> dict:
+        result = self._refresh(strategy, intent_id)
+        self.ledger.release_operator()   # orders of no strategy, once settled, hand back what they borrowed
+        return result
+
+    def _refresh(self, strategy: str, intent_id: str) -> dict:
         """Reconcile by unique remark and *all* orders and fills from QMT.
 
         This may be invoked after 504/restart. It never submits a second order,

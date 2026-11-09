@@ -25,7 +25,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import corporate_actions as ca
-from .fees import is_fund
+from .fees import is_bond, is_fund
+
+
+OPERATOR = "operator"
+"""Orders that belong to no strategy (user's decision, 2026-11-09): tests and hand-style trades sent through the
+gateway. They use cash and holdings that belong to no strategy; see reserve() and release_operator()."""
 
 
 class AccountBlocked(RuntimeError):
@@ -349,6 +354,8 @@ class SharedAccountLedger:
         No synthetic broker order, execution, tax or fill is generated here.
         """
         with self._transaction() as db:
+            if strategy == OPERATOR:      # its first order may be the refused one
+                self._operator_row(db)
             existing = db.execute("SELECT * FROM intents WHERE strategy_id=? AND request_id=?",
                                   (strategy, request_id)).fetchone()
             if existing:
@@ -484,11 +491,14 @@ class SharedAccountLedger:
 
     @staticmethod
     def _asset_type(security: str) -> str | None:
-        """STOCK or ETF of a Shanghai/Shenzhen code seen for the first time; None for anything else, which stays refused."""
+        """STOCK or ETF of a Shanghai/Shenzhen code seen for the first time; None for anything else, which stays refused.
+
+        Convertible bonds count as ETF: the ledger table only allows STOCK/ETF, and like an ETF a bond has three-decimal
+        prices and no stamp tax, so a stock strategy (Policy) or an ETF strategy may own it."""
         code, _, market = security.partition(".")
         if market not in ("SH", "SZ"):
             return None
-        if is_fund(code):
+        if is_fund(code) or is_bond(security):
             return "ETF"
         return "STOCK" if code.startswith(("60", "68") if market == "SH" else ("00", "30")) else None
 
@@ -598,6 +608,60 @@ class SharedAccountLedger:
                        ("adopt:%s:%s" % (security, time.time_ns()), "UNASSIGNED", owner, 0, reason, time.time()))
             return True
 
+    def _lend_unowned_holding(self, db: sqlite3.Connection, security: str, position: sqlite3.Row | None,
+                              broker_held: int | None, broker_sellable: int | None) -> sqlite3.Row | None:
+        """Lend a security that belongs to no strategy (absent or UNASSIGNED) to OPERATOR for one order.
+
+        The whole broker holding moves with it, possibly none; release_operator() hands it back once the operator has
+        nothing open. Returns the row now owned by OPERATOR, or None when it cannot be lent (a blocked holding, an
+        order in flight, an unsupported code, no broker evidence): the caller refuses. The quantity recorded on an
+        unowned row is only a note (reconcile and the ops pages go by the broker's), so the broker's quantity is lent."""
+        if (type(broker_held) is not int or type(broker_sellable) is not int
+                or not 0 <= broker_sellable <= broker_held):
+            return None
+        if position is None:
+            asset_type = self._asset_type(security)
+            if asset_type is None:
+                return None
+        else:
+            if position["blocked"]:
+                return None
+            asset_type = position["asset_type"]
+        if db.execute("SELECT 1 FROM intents WHERE security=? AND state!='DONE'", (security,)).fetchone():
+            return None
+        db.execute("INSERT INTO instruments VALUES(?,?,?,?,?,0) ON CONFLICT(security) DO UPDATE SET "
+                   "owner=excluded.owner,quantity=excluded.quantity,sellable=excluded.sellable",
+                   (security, asset_type, OPERATOR, broker_held, broker_sellable))
+        return db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
+
+    @staticmethod
+    def _operator_row(db: sqlite3.Connection) -> None:
+        """OPERATOR is an account with no cash of its own: created on first use, empty between orders."""
+        db.execute("INSERT OR IGNORE INTO strategies(strategy_id,cash_cents,asset_type) VALUES(?,0,'STOCK')",
+                   (OPERATOR,))
+
+    def release_operator(self) -> int:
+        """Hand back what the orders of no strategy (OPERATOR) borrowed, once none is open or awaiting its final fee.
+
+        Its holdings go back to UNASSIGNED, and its cash (what is left of the advances, or sale proceeds) goes back to
+        the cash that belongs to no strategy, audited as `op-ret:`. Idempotent. Returns the cents handed back."""
+        with self._transaction() as db:
+            self._control(db)
+            if not db.execute("SELECT 1 FROM strategies WHERE strategy_id=?", (OPERATOR,)).fetchone():
+                return 0
+            if db.execute("SELECT 1 FROM intents i LEFT JOIN fee_accounting f ON f.intent_id=i.intent_id "
+                          "WHERE i.strategy_id=? AND (i.state!='DONE' OR (i.filled>0 AND f.final_cents IS NULL))",
+                          (OPERATOR,)).fetchone():
+                return 0
+            db.execute("UPDATE instruments SET owner='UNASSIGNED' WHERE owner=?", (OPERATOR,))
+            cash = db.execute("SELECT cash_cents FROM strategies WHERE strategy_id=?", (OPERATOR,)).fetchone()[0]
+            if cash:
+                db.execute("UPDATE strategies SET cash_cents=0 WHERE strategy_id=?", (OPERATOR,))
+                db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                           ("op-ret:%s" % time.time_ns(), OPERATOR, "ACCOUNT", cash,
+                            "策略外买卖了结，余款或回款归入不属于任何策略的现金", time.time()))
+            return cash
+
     @staticmethod
     def _bonus_shares_due(db: sqlite3.Connection, security: str) -> bool:
         """A recorded bonus/transfer of shares has not arrived yet: they belong to the owner on the record date."""
@@ -636,10 +700,13 @@ class SharedAccountLedger:
         order_remark: str = "",
         submission: str | None = None,
         broker_held: int | None = None,
+        broker_sellable: int | None = None,
     ) -> str:
         """Atomic admission and reservation; repeated request never resubmits.
 
-        `broker_held` is the broker's quantity of this security; without it a buy cannot claim an empty security."""
+        `broker_held` is the broker's quantity of this security; without it a buy cannot claim an empty security.
+        OPERATOR orders (no strategy) also need `broker_sellable`: they trade only securities that belong to no
+        strategy, borrowed for the order, and buy only with cash that belongs to no strategy."""
         if (not strategy or not request_id or not intent_id or not security
                 or side not in ("BUY", "SELL") or len(trade_day) != 8
                 or not trade_day.isdigit()
@@ -669,12 +736,18 @@ class SharedAccountLedger:
             if (not ctrl["trading_enabled"] or ctrl["blocked"]
                     or time.time() - ctrl["observed_at"] > freshness_seconds):
                 raise AccountBlocked("account not ready for new orders")
+            operator = strategy == OPERATOR
+            if operator:
+                self._operator_row(db)
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
             position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
-            if side == "BUY":
+            if operator and (position is None or position["owner"] == "UNASSIGNED"):
+                position = self._lend_unowned_holding(db, security, position, broker_held, broker_sellable)
+            elif side == "BUY":
                 position = self._claim_on_first_buy(db, strategy, security, position, broker_held)
             if (not acct or not position or position["owner"] != strategy
-                    or not self._can_own(acct["asset_type"], position["asset_type"]) or position["blocked"]):
+                    or not (operator or self._can_own(acct["asset_type"], position["asset_type"]))
+                    or position["blocked"]):
                 raise AccountBlocked("instrument is unowned or belongs to another strategy")
             # Different strategies and securities may trade concurrently while
             # each intent's own cash/shares remain reserved. UNKNOWN is not a
@@ -697,6 +770,19 @@ class SharedAccountLedger:
                 unacked = db.execute(
                     "SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE side='BUY' AND (state IN "
                     "('PREPARED','DISPATCHING') OR (state='UNKNOWN' AND provisional_ack IS NULL))").fetchone()[0]
+                need = (reserve + pending + uncleared_sales + sale_fees + buy_fees - acct["cash_cents"]) if operator else 0
+                if need > 0:
+                    # Advance only cash that belongs to no strategy: broker cash less every strategy's accounting cash
+                    # (the operator's own covers its other open orders). release_operator() returns what is left.
+                    free = (ctrl["broker_available"] - unacked
+                            - db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies").fetchone()[0])
+                    if need > free:
+                        raise AccountBlocked("cash that belongs to no strategy is insufficient")
+                    db.execute("UPDATE strategies SET cash_cents=cash_cents+? WHERE strategy_id=?", (need, OPERATOR))
+                    db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                               ("op-fund:" + intent_id, "ACCOUNT", OPERATOR, need,
+                                f"{security} 策略外买入，从不属于任何策略的现金预支", time.time()))
+                    acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
                 if reserve > min(acct["cash_cents"] - pending - uncleared_sales - sale_fees - buy_fees,
                                  ctrl["headroom"], ctrl["broker_available"] - unacked):
                     raise AccountBlocked("strategy or global broker cash insufficient")
@@ -1465,6 +1551,20 @@ class SharedAccountLedger:
                 pending_by_code[r['security']] = any(
                     not (matched and row['strategy_id'] == r['owner']
                          and self._closed_buy_execution(db, row)) for row in pending)
+            # A row whose strategy holds nothing, with shares now at the broker and nothing in flight, was bought by hand
+            # (user's decision, 2026-11-09: such holdings belong to no strategy): hand the row back instead of locking
+            # the ledger. A row with ledger shares, an operator lock, or bonus shares due still counts as a difference.
+            freed = set()
+            for r in tracked:
+                held = actual.get(r["security"], (0, 0))[0]
+                if (r["quantity"] == 0 and held > 0 and not r["blocked"] and not pending_by_code[r["security"]]
+                        and not self._bonus_shares_due(db, r["security"])):
+                    freed.add(r["security"])
+                    db.execute("UPDATE instruments SET owner='UNASSIGNED',sellable=0 WHERE security=?", (r["security"],))
+                    db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                               ("free:%s:%s" % (r["security"], time.time_ns()), r["owner"], "UNASSIGNED", 0,
+                                f"{r['security']} 柜台多出 {held} 股而账本名下为空，视为手工买入，不属于任何策略", time.time()))
+            tracked = [r for r in tracked if r["security"] not in freed]
             changed = [r["security"] for r in tracked
                        if (not pending_by_code[r["security"]]
                            and actual.get(r["security"], (0, 0))[0] != r["quantity"])]
@@ -1863,6 +1963,8 @@ class SharedAccountLedger:
         """Read a consistent strategy-only account, never broker-wide cash."""
         with self._transaction() as db:
             control = self._control(db)
+            if strategy == OPERATOR:
+                self._operator_row(db)
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?",(strategy,)).fetchone()
             if not acct:
                 raise AccountBlocked("unknown strategy")

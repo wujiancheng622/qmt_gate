@@ -46,6 +46,30 @@ def test_ordinary_cases_are_exact():
     assert fee_cents("601398.SH", "BUY", 80_500) == 500 + 1         # transfer fee has a 0.01 minimum
 
 
+def test_convertible_bonds_have_their_own_rule_and_are_owned_like_etfs():
+    from qmt_bridge.app.services.fees import is_bond
+    from qmt_bridge.app.services.shared_account import SharedAccountLedger
+    for code in ("110081.SH", "113575.SH", "118027.SH", "127061.SZ", "123117.SZ", "128044.SZ"):
+        assert is_bond(code) and SharedAccountLedger._asset_type(code) == "ETF"
+    for code in ("600036.SH", "000001.SZ", "510300.SH", "159915.SZ", "110081.SZ"):
+        assert not is_bond(code)
+    # no 5 yuan minimum, no stamp tax, no transfer fee; 1 yuan (Shanghai) / 0.1 yuan (Shenzhen) minimum, 0.2 per thousand
+    assert fee_cents("110081.SH", "BUY", 88_463) == fee_cents("110081.SH", "SELL", 88_463) == 100
+    assert fee_cents("123117.SZ", "SELL", 110_761) == 22      # 1107.61 yuan x 0.2 per thousand, above the 0.1 yuan minimum
+    assert fee_cents("123117.SZ", "SELL", 20_000) == 10
+    assert fee_cents("110081.SH", "SELL", 100_000_00) == 2000
+
+
+def test_convertible_bond_buys_are_whole_10_bond_lots(make_coordinator):  # noqa: F811
+    from qmt_bridge.app.services.shared_execution import AccountBlocked
+    ledger, broker, _ = make_coordinator()
+    sender = SharedOrderCoordinator(ledger, broker=broker, require_market_session=False, fee_rule=True)
+    with pytest.raises(AccountBlocked, match="10-bond lot"):
+        sender.submit("etf_probe", StrategyOrder("bond-lot", "110081.SH", 5, 23, "88.429", "10"))
+    with pytest.raises(AccountBlocked, match="10-bond lot"):
+        sender.submit("etf_probe", StrategyOrder("bond-lot2", "110081.SH", 15, 23, "88.429", "10"))
+
+
 def test_rule_is_the_final_fee_when_enabled(make_coordinator):  # noqa: F811
     ledger, broker, _ = make_coordinator()
     sender = SharedOrderCoordinator(ledger, broker=broker, require_market_session=False, fee_rule=True)

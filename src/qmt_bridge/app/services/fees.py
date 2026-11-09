@@ -24,11 +24,25 @@ def is_fund(security: str) -> bool:
     return security.split(".")[0].startswith(("50", "51", "52", "56", "58", "15", "16", "18"))
 
 
+def is_bond(security: str) -> bool:
+    """Convertible bonds: Shanghai 110/111/113/118 (118 = STAR), Shenzhen 123/127/128. T+0, 10-bond lots."""
+    code, _, market = security.partition(".")
+    return code.startswith(("110", "111", "113", "118") if market == "SH" else ("123", "127", "128") if market == "SZ" else ())
+
+
+# Convertible bonds, from the Guojin fee page (cap 0.2 per thousand, minimum 1 yuan Shanghai / 0.1 yuan Shenzhen). NOT yet
+# checked against a settlement statement: the user's first 8 bond trades (2026-11-09) cost about 1 yuan per order in cash.
+BOND_RATE = Decimal("0.0002")
+BOND_MIN_CENTS = {"SH": 100, "SZ": 10}
+
+
 def fee_cents(security: str, side: str, gross_cents: int) -> int:
     """Total commission + transfer fee + stamp tax, in cents."""
     gross = Decimal(gross_cents)
-    rate = ETF_RATE if is_fund(security) else STOCK_RATE
     cents = lambda x: int(x.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    if is_bond(security):
+        return max(BOND_MIN_CENTS[security[-2:]], cents(gross * BOND_RATE))
+    rate = ETF_RATE if is_fund(security) else STOCK_RATE
     total = max(MIN_COMMISSION_CENTS, cents(gross * rate))
     if not is_fund(security):
         if security.endswith(".SH"):

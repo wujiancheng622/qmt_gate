@@ -765,9 +765,11 @@ def test_first_buy_claims_a_new_security_and_a_refused_buy_leaves_no_trace(make_
     with pytest.raises(AdmissionRejected, match="belongs to another"):       # an ETF strategy cannot claim a stock
         sender.submit("etf_probe", StrategyOrder("stock", "000002.SZ", 100, 23, "4.00", "5"))
     assert _owner(ledger, "000002.SZ") is None
-    with pytest.raises(AdmissionRejected, match="belongs to another"):       # not a stock or a fund
-        sender.submit("policy", StrategyOrder("bond", "113001.SH", 100, 23, "4.00", "5"))
-    assert _owner(ledger, "113001.SH") is None
+    with pytest.raises(AdmissionRejected, match="belongs to another"):       # not a stock, a fund or a convertible bond
+        sender.submit("policy", StrategyOrder("bshare", "900901.SH", 100, 23, "4.00", "5"))
+    assert _owner(ledger, "900901.SH") is None
+    sender.submit("policy", StrategyOrder("bond", "113001.SH", 100, 23, "100.00", "5"))   # a convertible bond is claimable
+    assert _owner(ledger, "113001.SH") == "policy"
     with pytest.raises(AdmissionRejected, match="cash"):                     # the claim rolls back with the reservation
         sender.submit("policy", StrategyOrder("big", "000003.SZ", 900000, 23, "4.00", "5"))
     assert _owner(ledger, "000003.SZ") is None

@@ -293,6 +293,40 @@ def test_temporary_broker_fill_ahead_of_local_replay_does_not_falsely_freeze(led
     assert ledger.view("etf_probe")["positions"][0]["quantity"] == 100
 
 
+def _owner(ledger, security):
+    with ledger._transaction() as db:
+        return tuple(db.execute("SELECT owner,quantity,blocked FROM instruments WHERE security=?", (security,)).fetchone())
+
+
+def test_shares_bought_by_hand_into_a_row_a_strategy_emptied_are_released_not_frozen(ledger):
+    _register(ledger)                                        # ETF row: etf_probe, no shares
+    ledger.reconcile_positions([{"stock_code": POLICY, "volume": 1000, "can_use_volume": 1000},
+                                {"stock_code": ETF, "volume": 100, "can_use_volume": 100}])
+    assert ledger.view("etf_probe")["blocked"] is False
+    assert _owner(ledger, ETF) == ("UNASSIGNED", 0, 0)
+    with ledger._transaction() as db:
+        freed = [tuple(r) for r in db.execute("SELECT source,destination,amount_cents FROM transfers "
+                                              "WHERE transfer_id LIKE 'free:%'")]
+    assert freed == [("etf_probe", "UNASSIGNED", 0)]
+    assert _owner(ledger, POLICY) == ("policy", 1000, 0)     # the other rows are untouched
+
+
+def test_a_difference_on_a_row_with_shares_a_lock_or_a_working_order_still_freezes(ledger):
+    _register(ledger)
+    with pytest.raises(AccountBlocked):                      # policy holds 1000 in the ledger, the broker shows 1100
+        ledger.reconcile_positions([{"stock_code": POLICY, "volume": 1100, "can_use_volume": 1100}])
+    assert _owner(ledger, POLICY) == ("policy", 1000, 1)
+
+
+def test_an_operator_locked_empty_row_is_not_released(ledger):
+    _register(ledger)
+    ledger.set_blocked(ETF)
+    with pytest.raises(AccountBlocked):
+        ledger.reconcile_positions([{"stock_code": POLICY, "volume": 1000, "can_use_volume": 1000},
+                                    {"stock_code": ETF, "volume": 100, "can_use_volume": 100}])
+    assert _owner(ledger, ETF) == ("etf_probe", 0, 1)
+
+
 def test_explicit_cash_transfer_preserves_combined_equity(ledger):
     ledger.transfer("move1","etf_probe","policy",25000*FEN,"operator cash allocation")
     assert ledger.view("policy")["accounting_cash"] == "525000"

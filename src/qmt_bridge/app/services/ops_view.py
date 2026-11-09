@@ -30,7 +30,10 @@ CHILD_STATUS = {48: "未报", 49: "待报", 50: "已报", 51: "已报待撤", 52
 FEE_STATUS = {"CONFIRMED": "已最终确认", "BUDGET_EXCEEDED": "超出预算，待核",
               "LEGACY_BOOKED_UNKNOWN": "旧记录，记账金额未知", "UNCONFIRMED": "未确认"}
 TRANSFER_KIND = {"add-strategy": "新增策略拨款", "claim": "首次买入占用证券", "reassign": "证券改归属",
-                 "adopt": "领养手动持仓", "expire": "隔日委托人工关闭", "void-lost": "柜台丢单冲回",
+                 "adopt": "领养手动持仓", "free": "手工买入，空行放回无归属",
+                 "op-fund": "策略外买入预支", "op-ret": "策略外买卖了结归还",
+                 "usale": "卖出策略外持仓（借用，旧）", "usale-ret": "策略外持仓回款交还（旧）",
+                 "expire": "隔日委托人工关闭", "void-lost": "柜台丢单冲回",
                  "ca-cash": "分红到账", "ca-reverse": "分红送转冲销"}
 CA_CASH_STATE = {"RECEIVABLE": "应收未到账", "CREDITED": "已到账", "NOT_OWNED": "不属于该策略", "NOT_PAID": "未发放"}
 
