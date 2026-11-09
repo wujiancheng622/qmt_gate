@@ -67,7 +67,12 @@ def single_call_sender(transport):
                                  separators=(',', ':')).encode('utf-8')
             handle = transport._client_handle()
             transport._write(handle, payload)
-            return json.loads(transport._read_with_watchdog(handle, timeout_seconds).decode('utf-8'))
+            response = json.loads(transport._read_with_watchdog(handle, timeout_seconds).decode('utf-8'))
+            # This one-shot path bypasses upstream send_request(). Drop a
+            # crossed/invalid reply's connection here, without dispatching again.
+            if type(response) is not dict or response.get('request_id') != request.get('request_id'):
+                raise PipeControlError('pipe response identity mismatch; reconcile without retry')
+            return response
         except BaseException:
             try:
                 transport._drop_client_handle()

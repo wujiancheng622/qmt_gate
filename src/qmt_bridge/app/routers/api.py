@@ -170,7 +170,10 @@ async def _call_api(fn, *args, _executor=None, **kwargs):
 router = APIRouter()
 
 
-_CODE_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+# Keep the terminal's explicit market identity; never pad digits or translate
+# HK into a trading-channel suffix. HK was verified through get_instrument and
+# both southbound sector lists on this terminal.
+_CODE_RE = re.compile(r"(?:[0-9]{6}\.(?:SH|SZ|BJ)|[0-9]{5}\.HK)")
 
 
 def _check_market_args(codes, start_time=None):
@@ -178,8 +181,8 @@ def _check_market_args(codes, start_time=None):
     if settings.QMT_ROLE != "market":
         return
     for code in codes:
-        if not _CODE_RE.match(str(code or "")):
-            raise HTTPException(status_code=422, detail=f"invalid stock code (expected 600036.SH style): {code!r}")
+        if not _CODE_RE.fullmatch(str(code or "")):
+            raise HTTPException(status_code=422, detail=f"invalid stock code (expected 600036.SH or 03968.HK style): {code!r}")
     if start_time and str(start_time)[:8] > datetime.now().strftime("%Y%m%d"):
         raise HTTPException(status_code=422, detail="start_time is in the future")
 

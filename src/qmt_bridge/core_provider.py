@@ -178,7 +178,7 @@ class _CoreMarketData:
         "沪深300", "上证50", "中证100", "中证200", "中证500", "中证800", "中证1000",
         "上证180", "上证380", "深证100", "深证成指", "创业板50", "科创50", "上证指数",
         "沪深转债", "沪深指数", "沪股通", "深股通", "沪市债券", "深市债券",
-        "上证期权", "深证期权", "中金所",
+        "上证期权", "深证期权", "中金所", "沪港通", "深港通",
     )
 
     def get_sector_list(self, allow_fallback=False):
@@ -445,7 +445,7 @@ def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, read_
     """Explicit opt-in; never called by the legacy QMTService default path."""
     import bigqmt_signal_trader as package
     from bigqmt_signal_trader import xtquant_compat as sdk
-    from bigqmt_signal_trader.transports.pipe_transport import NamedPipeTransport
+    from .pipe_transport import NamedPipeTransport
     from bigqmt_signal_trader.transports.pipe_push_channel import PipeQuotePushChannel, pipe_events_path
 
     if package.__version__ != SDK_VERSION:
