@@ -169,16 +169,19 @@ def test_activity_counts_only_configured_strategies():
     assert ops_view.activity_state("zz_test", set(), snap["zz_test"], None, day, now) == "NOT_CONNECTED"
 
 
+HEALTHY = {"connected": True, "write_ready": True, "reason": "", "last_ping": 0, "at": 0}
+
+
 def test_can_trade_reports_the_first_failing_check(page, monkeypatch):
     monkeypatch.setattr(settings, "TRADING_ENABLED", False)
     monkeypatch.setattr(settings, "SHARED_ACCOUNT_ORDER_WRITES_ENABLED", False)
     ctrl = {"trading_enabled": True, "blocked": True}
-    result = ops._trading(ctrl, (0, None, None))
+    result = ops._trading(ctrl, (0, None, None), HEALTHY)
     assert not result["can_trade"] and result["reason"].startswith("进程交易总闸")
     monkeypatch.setattr(settings, "TRADING_ENABLED", True)
-    assert ops._trading(ctrl, (0, None, None))["reason"].startswith("共享账户下单写入关闭")
+    assert ops._trading(ctrl, (0, None, None), HEALTHY)["reason"].startswith("共享账户下单写入关闭")
     monkeypatch.setattr(settings, "SHARED_ACCOUNT_ORDER_WRITES_ENABLED", True)
-    assert ops._trading(ctrl, (0, None, None))["reason"] == "账本已锁定，所有策略无法下单"
+    assert ops._trading(ctrl, (0, None, None), HEALTHY)["reason"] == "账本已锁定，所有策略无法下单"
     assert ops_view.can_trade([(True, "a"), (False, "b"), (False, "c")]) == (False, "b")
 
 
@@ -225,24 +228,194 @@ def test_retired_strategy_leaves_overview_but_stays_in_journal(page):
         ("etf_r5", "UNALLOCATED", "50000", "策略清退，现金退回未分配")]
 
 
-def test_hk_positions_refuse_a_stock_answer_and_show_on_overview(page, monkeypatch):
+def _hk_fake(rows):
     from qmt_bridge.app.services.qmt_handler import QMTService
-    rows = {"HUGANGTONG": [{"stock_code": "00981.HK", "volume": 1500, "can_use_volume": 1500,
-                            "open_price": 40.0, "market_value": 58000.0}], "SHENGANGTONG": []}
-    fake = SimpleNamespace(_uses_core_readonly=lambda: True,
-                           _core_provider=SimpleNamespace(hk_accounts=(("HUGANGTONG", "h"), ("SHENGANGTONG", "s"))),
-                           get_positions=lambda acct: rows["HUGANGTONG" if acct == "h" else "SHENGANGTONG"])
-    assert [p["account_type"] for p in QMTService.get_hk_positions(fake)] == ["HUGANGTONG"]
-    rows["SHENGANGTONG"] = [{"stock_code": "00700.SGT", "volume": 100, "can_use_volume": 100,
-                             "open_price": 1.0, "market_value": 1.0}]  # trade side names the channel
-    assert [p["stock_code"] for p in QMTService.get_hk_positions(fake)] == ["00981.HK", "00700.HK"]
-    rows["SHENGANGTONG"] = [{"stock_code": "600036.SH", "volume": 1, "can_use_volume": 1,
-                             "open_price": 1.0, "market_value": 1.0}]  # an old core answering as STOCK
-    with pytest.raises(RuntimeError, match=r"\.SH code"):
-        QMTService.get_hk_positions(fake)
 
-    monkeypatch.setattr(qmt_service, "get_hk_positions", lambda: [{**rows["HUGANGTONG"][0], "account_type": "HUGANGTONG"}],
-                        raising=False)
+    def positions(account):
+        value = rows["HUGANGTONG" if account == "h" else "SHENGANGTONG"]
+        if isinstance(value, Exception):
+            raise value
+        return value
+    fake = SimpleNamespace(_uses_core_readonly=lambda: True, get_positions=positions,
+                           _core_provider=SimpleNamespace(hk_accounts=(("HUGANGTONG", "h"), ("SHENGANGTONG", "s"))))
+    return lambda: QMTService.get_hk_positions(fake)
+
+
+def test_hk_channels_are_read_apart_and_refuse_a_stock_answer(page, monkeypatch):
+    smic = {"stock_code": "00981.HGT", "volume": 1500, "can_use_volume": 1500, "open_price": 40.0,
+            "market_value": 69060.0}
+    rows = {"HUGANGTONG": [smic], "SHENGANGTONG": []}
+    read = _hk_fake(rows)
+    got = read()
+    assert [(p["stock_code"], p["raw_code"]) for p in got["HUGANGTONG"]["rows"]] == [("00981.HK", "00981.HGT")]
+    assert got["SHENGANGTONG"]["rows"] == []
+    rows["SHENGANGTONG"] = [{"stock_code": "600036.SH", "volume": 1, "can_use_volume": 1, "open_price": 1.0,
+                             "market_value": 1.0}]                     # an old core answering as the stock account
+    got = read()
+    assert "非港股代码" in got["SHENGANGTONG"]["error"] and got["HUGANGTONG"]["rows"]
+    rows["SHENGANGTONG"] = TimeoutError("named pipe rpc timeout")
+    monkeypatch.setattr(qmt_service, "get_hk_positions", read, raising=False)
     hk = page.client.get("/api/v1/ops/overview").json()["hk"]
-    assert hk["error"] is None and hk["positions"] == [
-        {"security": "00981.HK", "quantity": 1500, "sellable": 1500, "market_value": "58000.0", "channel": "HUGANGTONG"}]
+    assert hk["error"] is None and [(p["security"], p["channel"]) for p in hk["positions"]] == [("00981.HK",
+                                                                                                "HUGANGTONG")]
+    assert [(c["channel"], c["status"]) for c in hk["channels"]] == [("HUGANGTONG", "ok"), ("SHENGANGTONG", "error")]
+    assert hk["channels"][1]["error"] == "查询超时"
+    rows.update(HUGANGTONG=[], SHENGANGTONG=[])
+    ops._cache.values.pop("hk_positions")
+    hk = page.client.get("/api/v1/ops/overview").json()["hk"]
+    assert hk["positions"] == [] and [c["status"] for c in hk["channels"]] == ["empty", "empty"]
+
+
+def _intent(path, intent_id, state, body="{}", ack=None, day="20261109"):
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO intents(intent_id,strategy_id,request_id,request_body,security,side,quantity,"
+                   "price_cap_cents,fee_cap_cents,remaining_reserve,state,day,created_at,order_remark,provisional_ack)"
+                   " VALUES(?,'policy',?,?,'600036.SH','SELL',100,400,500,0,?,?,?,?,?)",
+                   (intent_id, "req-" + intent_id, body, state, day, time.time(), "remark-" + intent_id, ack))
+    db.close()
+
+
+def test_order_dispatch_states_never_claim_unsent_without_proof(page):
+    acked = page.gw.submit("policy", order("ack-1", "600036.SH", 100, 24, "4.00"))["intent_id"]
+    detail = page.client.get(f"/api/v1/ops/orders/{acked}").json()
+    assert detail["state"] == "UNKNOWN" and not detail["children"] and detail["dispatch"] == "ACK_ONLY"
+    assert "临时回执" in detail["dispatch_label"] and "勿重发" in detail["dispatch_label"]
+    assert detail["fill_label"] == "尚无已确认成交"
+    listed = next(o for o in page.client.get("/api/v1/ops/orders?status=open").json()["orders"]
+                  if o["intent_id"] == acked)
+    assert listed["dispatch_label"] == detail["dispatch_label"]
+    page.counter.fill(500)
+    page.gw.refresh("policy", acked)
+    done = page.client.get(f"/api/v1/ops/orders/{acked}").json()
+    assert done["dispatch"] == "CHILDREN" and done["dispatch_label"].startswith("已有柜台子单 1 笔")
+    _intent(page.path, "prep-1", "PREPARED")
+    _intent(page.path, "rej-1", "DONE", '{"local_rejection": "price outside the daily limit"}')
+    _intent(page.path, "disp-1", "DISPATCHING")
+    labels = {i: page.client.get(f"/api/v1/ops/orders/{i}").json()["dispatch_label"]
+              for i in ("prep-1", "rej-1", "disp-1")}
+    assert labels == {"prep-1": "已登记，采样时尚未派发", "rej-1": "确认未发出（网关拒绝）",
+                      "disp-1": "发送中，待核，勿重发"}
+
+
+def test_open_orders_have_no_five_day_floor(page):
+    _intent(page.path, "old-unknown", "UNKNOWN", day="20261012")
+    for n, day in enumerate(["20261013", "20261014", "20261015", "20261016", "20261019"]):
+        _intent(page.path, f"done-{n}", "DONE", day=day)
+    assert page.client.get("/api/v1/ops/strategies/policy").json()["strategy"]["working_orders"] == 1
+    open_orders = page.client.get("/api/v1/ops/orders?strategy=policy&status=open").json()
+    assert open_orders["total"] == 1 and open_orders["day_from"] is None
+    assert page.client.get("/api/v1/ops/orders?strategy=policy").json()["day_from"] == "20261013"
+
+
+def _trade_on(monkeypatch):
+    monkeypatch.setattr(settings, "TRADING_ENABLED", True)
+    monkeypatch.setattr(settings, "SHARED_ACCOUNT_ORDER_WRITES_ENABLED", True)
+    monkeypatch.setattr(ops_view, "in_session", lambda now=None: True)
+
+
+def test_unverified_trading_day_is_never_green_and_retried_within_a_minute(page, monkeypatch):
+    _trade_on(monkeypatch)
+
+    def no_calendar(*_):
+        raise RuntimeError("calendar unavailable")
+    monkeypatch.setattr(qmt_service, "get_trading_calendar", no_calendar)
+    trading = page.client.get("/api/v1/ops/overview").json()["trading"]
+    assert trading["trading_day"] is None and not trading["can_trade"]
+    assert trading["reason"].startswith("交易日未核实")
+    monkeypatch.setattr(qmt_service, "get_trading_calendar", lambda m, s, e: [s])
+    key = "calendar:" + ops_view.today()
+    hit = ops._cache.values[key]
+    ops._cache.values[key] = (hit[0] - ops.CALENDAR_ERROR_TTL - 1,) + hit[1:]
+    trading = page.client.get("/api/v1/ops/overview").json()["trading"]
+    assert trading["trading_day"] is True and trading["can_trade"]
+
+
+def test_header_and_can_trade_come_from_one_reading(page, monkeypatch):
+    _trade_on(monkeypatch)
+    monkeypatch.setattr(qmt_service, "get_trading_calendar", lambda m, s, e: [s])
+    monkeypatch.setattr(qmt_service, "_start_reconnect", lambda: None, raising=False)
+    monkeypatch.setattr(qmt_service, "events", SimpleNamespace(publish=lambda e: None), raising=False)
+    monkeypatch.setattr(qmt_service, "_update_write_ready", lambda: setattr(qmt_service, "write_ready", False),
+                        raising=False)
+
+    def dropped():
+        raise ConnectionError("pipe dropped while reading")      # a real disconnect: the global handler runs
+    monkeypatch.setattr(qmt_service, "get_hk_positions", dropped, raising=False)
+    data = page.client.get("/api/v1/ops/overview").json()
+    assert data["meta"]["connected"] is False
+    assert data["trading"]["checks"][0]["ok"] is False and not data["trading"]["can_trade"]
+
+
+def _sell_400_booked(page):
+    page.client.get("/api/v1/ops/overview")                                # caches the broker at 1,000
+    sold = page.gw.submit("policy", order("sell-400", "600036.SH", 400, 24, "4.00"))["intent_id"]
+    page.counter.fill(500)
+    page.gw.refresh("policy", sold)                                        # both sides are now 600
+    assert page.counter.pos["600036.SH"] == 600
+
+
+def test_cached_broker_older_than_the_ledger_is_rechecked_not_red(page):
+    _sell_400_booked(page)
+    row = next(r for r in page.client.get("/api/v1/ops/reconcile").json()["positions"]
+               if r["security"] == "600036.SH")
+    assert (row["broker_quantity"], row["ledger_quantity"], row["verdict"]) == (600, 600, "一致")
+    assert not any(p["level"] == "red" for p in page.client.get("/api/v1/ops/overview").json()["pending"])
+
+
+def test_unrecheckable_difference_is_pending_not_red(page):
+    _sell_400_booked(page)
+    ops._cache.recheck_next = time.time() + 100                            # just rechecked: throttled
+    data = page.client.get("/api/v1/ops/reconcile").json()
+    row = next(r for r in data["positions"] if r["security"] == "600036.SH")
+    assert row["verdict"] == "待复核" and data["positions_info"]["recheck"] == "throttled"
+    overview = page.client.get("/api/v1/ops/overview").json()
+    assert [p["level"] for p in overview["pending"] if p["security"] == "600036.SH"] == ["yellow"]
+    assert next(s for s in overview["strategies"] if s["strategy_id"] == "policy")["mismatch_pending"]
+
+
+def test_stable_difference_is_red_after_one_forced_read(page):
+    page.counter.pos["600036.SH"] = 550
+    data = page.client.get("/api/v1/ops/reconcile").json()
+    rows = {r["security"]: r for r in data["positions"]}
+    assert rows["600036.SH"]["verdict"] == "有差额" and data["positions_info"]["recheck"] == "stable"
+    assert page.calls["positions"] == 2                                    # the cached read plus one forced read
+    again = page.client.get("/api/v1/ops/overview").json()                 # same sample, same ledger: no third read
+    assert page.calls["positions"] == 2 and [p["level"] for p in again["pending"]
+                                             if p["security"] == "600036.SH"] == ["red"]
+
+
+def test_hand_buy_on_an_empty_row_is_a_suspected_manual_holding(page):
+    page.counter.pos["510300.SH"] = 200                                    # etf_r5 owns an empty 510300 row
+    data = page.client.get("/api/v1/ops/overview").json()
+    pending = [u for u in data["unowned"] if u.get("pending")]
+    assert [(u["security"], u["owner_hint"], u["quantity"]) for u in pending] == [("510300.SH", "etf_r5", 200)]
+    assert data["account"]["unowned_count"] == 2 and data["account"]["unowned_pending"] == 1
+    assert [p["level"] for p in data["pending"] if p["security"] == "510300.SH"] == ["yellow"]
+    row = next(r for r in page.client.get("/api/v1/ops/reconcile").json()["positions"]
+               if r["security"] == "510300.SH")
+    assert row["verdict"] == ops_view.MANUAL_VERDICT
+
+
+def test_missing_valuation_gives_no_complete_total(page):
+    page.counter.pos.pop("600036.SH")
+    policy = page.client.get("/api/v1/ops/strategies/policy").json()["strategy"]
+    assert policy["market_value"] is None and policy["equity"] is None
+    assert policy["valuation"] == {"held": 1, "valued": 0, "partial": "0"}
+
+
+def test_broker_failure_labels_ledger_quantities_and_unknown_value(page, monkeypatch):
+    def down():
+        raise RuntimeError("QMT not connected")
+    monkeypatch.setattr(qmt_service, "get_positions", down, raising=False)
+    data = page.client.get("/api/v1/ops/overview").json()
+    assert [(u["security"], u["source"]) for u in data["unowned"]] == [("513300.SH", "ledger")]
+    assert data["account"]["unowned_value"] is None and data["account"]["repo_value"] is None
+
+
+def test_nonfinite_assets_keep_the_overview_up(page, monkeypatch):
+    monkeypatch.setattr(qmt_service, "get_assets",
+                        lambda: SimpleNamespace(cash=100.0, market_value=float("nan"), total_asset=150.0))
+    response = page.client.get("/api/v1/ops/overview")
+    assert response.status_code == 200
+    account = response.json()["account"]
+    assert account["assets"] is None and "非有限" in account["assets_error"]

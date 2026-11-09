@@ -171,13 +171,45 @@ def unowned_holdings(db: sqlite3.Connection) -> list[dict]:
 
 
 def instruments(db: sqlite3.Connection) -> list[dict]:
+    """Every ledger row, with what is in flight on it: `working` (an order not DONE nor awaiting sale settlement,
+    the ledger's own reconcile rule) and `inflight` (every intent not DONE, compared by the mismatch recheck)."""
+    has_ca = _has_table(db, "corporate_actions")
+    flight: dict[str, list] = {}
+    for f in db.execute("SELECT security,intent_id,state,filled FROM intents WHERE state!='DONE' ORDER BY intent_id"):
+        flight.setdefault(f["security"], []).append((f["intent_id"], f["state"], f["filled"]))
     rows = []
     for r in db.execute("SELECT * FROM instruments ORDER BY security"):
-        working = db.execute("SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') "
-                             "LIMIT 1", (r["security"],)).fetchone() is not None
+        mine = flight.get(r["security"], [])
         rows.append({"security": r["security"], "owner": r["owner"], "quantity": r["quantity"],
-                     "sellable": r["sellable"], "blocked": bool(r["blocked"]), "working": working})
+                     "sellable": r["sellable"], "blocked": bool(r["blocked"]),
+                     "working": any(state != "SELL_SETTLEMENT_PENDING" for _, state, _ in mine), "inflight": mine,
+                     "bonus_due": bool(has_ca and SharedAccountLedger._bonus_shares_due(db, r["security"]))})
     return rows
+
+
+def fingerprint(instrument_rows: list[dict], codes) -> tuple:
+    """What the ledger says about these securities: unchanged between two reads means no fill, order or ownership
+    change touched them in between (PRAGMA data_version cannot tell that across two connections)."""
+    wanted = set(codes)
+    return tuple((r["security"], r["owner"], r["quantity"], r["sellable"], r["blocked"],
+                  tuple(tuple(f) for f in r["inflight"])) for r in instrument_rows if r["security"] in wanted)
+
+
+def manual_candidate(row: dict, broker_quantity: int) -> bool:
+    """The ledger's own rule for a hand buy (reconcile_positions, 2026-11-09): a strategy's row holding nothing,
+    unlocked, with nothing in flight and no bonus shares due, while the broker holds shares. The ledger hands such a
+    row back to UNASSIGNED at its next reconcile; until then the page only calls it a suspected hand buy."""
+    return (row["owner"] != "UNASSIGNED" and row["quantity"] == 0 and broker_quantity > 0 and not row["blocked"]
+            and not row["working"] and not row["bonus_due"])
+
+
+def suspects(instrument_rows: list[dict], broker_positions: list[dict]) -> list[str]:
+    """Strategy-owned securities whose ledger and broker counts differ with nothing to explain it yet."""
+    broker = {p["stock_code"]: p["volume"] for p in broker_positions}
+    return [r["security"] for r in instrument_rows
+            if r["owner"] != "UNASSIGNED" and not r["blocked"] and not r["working"]
+            and broker.get(r["security"], 0) != r["quantity"]
+            and not manual_candidate(r, broker.get(r["security"], 0))]
 
 
 def recent_days(db: sqlite3.Connection, count: int = 5, strategy: str | None = None) -> list[str]:
@@ -218,6 +250,41 @@ def order_result(row, body: dict, child_statuses: list[int], by_hand: str | None
     return "已撤单，零成交"
 
 
+def dispatch_status(row, body: dict, children: list, by_hand: str | None) -> tuple[str, str]:
+    """Where the order stood at the moment of reading, as far as the ledger can prove it.
+
+    Only a DONE intent with a gateway rejection, or an operator's recorded close of an unsent order, is "确认未发出".
+    PREPARED means "not yet claimed for sending when read" (the next transaction may send it). A provisional ack
+    with no bound child is a transport acknowledgement only: the counter's child is still to be confirmed."""
+    state, ack, count = row["state"], row["provisional_ack"], len(children)
+    rejection = body.get("local_rejection")
+    if state == "DONE" and rejection:
+        if str(rejection).startswith("operator closed unsent order"):
+            return "NOT_SENT", "确认未发出（人工关闭，有记录）"
+        return "NOT_SENT", "确认未发出（网关拒绝）"
+    if count:
+        checked = "子单集合已核验" if row["child_set_verified"] else "子单集合未核验"
+        return "CHILDREN", f"已有柜台子单 {count} 笔，{checked}"
+    if ack:
+        if state == "DONE":
+            return "ACK_ONLY", f"只有临时回执 {ack}，没有正式柜台子单记录"
+        return "ACK_ONLY", f"已收到临时回执 {ack}，正式柜台子单待核，勿重发"
+    if state == "PREPARED":
+        return "PREPARED", "已登记，采样时尚未派发"
+    if state == "DISPATCHING":
+        return "DISPATCHING", "发送中，待核，勿重发"
+    if state == "UNKNOWN":
+        return "UNKNOWN", "结果不确定，待核，勿重发"
+    source = {"void-lost": "柜台丢单冲回", "expire": "隔日人工关闭"}.get(by_hand or "")
+    return "NO_CHILD", "没有柜台子单记录" + (f"（{source}）" if source else "")
+
+
+def fill_status(row) -> str:
+    if row["filled"] > 0:
+        return f"已确认成交 {row['filled']}/{row['quantity']}"
+    return "零成交" if row["state"] == "DONE" else "尚无已确认成交"
+
+
 def _children(db: sqlite3.Connection, intent_ids: list[str]) -> dict[str, list[dict]]:
     result: dict[str, list[dict]] = {}
     for chunk in range(0, len(intent_ids), 500):
@@ -231,12 +298,15 @@ def _children(db: sqlite3.Connection, intent_ids: list[str]) -> dict[str, list[d
 
 def _order_row(row, body: dict, children: list[dict], by_hand: str | None) -> dict:
     statuses = [c["status"] for c in children]
+    dispatch, dispatch_label = dispatch_status(row, body, children, by_hand)
     return {
         "intent_id": row["intent_id"], "strategy_id": row["strategy_id"], "request_id": row["request_id"],
         "security": row["security"], "side": row["side"], "quantity": row["quantity"], "filled": row["filled"],
         "price_cap": amount(row["price_cap_cents"]), "fee_cap": amount(row["fee_cap_cents"]),
         "remaining_reserve": amount(row["remaining_reserve"]), "state": row["state"],
         "state_label": STATE_LABEL.get(row["state"], row["state"]),
+        "dispatch": dispatch, "dispatch_label": dispatch_label, "fill_label": fill_status(row),
+        "provisional_ack": row["provisional_ack"], "child_set_verified": bool(row["child_set_verified"]),
         "result": order_result(row, body, statuses, by_hand), "local_rejection": body.get("local_rejection"),
         "trade_day": row["day"], "created_at": row["created_at"], "order_remark": row["order_remark"],
         "broker_order_ids": [c["broker_order_id"] for c in children],
@@ -247,7 +317,10 @@ def _order_row(row, body: dict, children: list[dict], by_hand: str | None) -> di
 def orders(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str | None = None,
            day_to: str | None = None, status: str = "all", side: str | None = None, security: str | None = None,
            limit: int = 100, offset: int = 0) -> dict:
-    if not day_from:
+    unbounded = not day_from and status == "open"
+    if unbounded:
+        day_from = "00000000"       # an old UNKNOWN order must not hide behind the five-day default
+    elif not day_from:
         days = recent_days(db, 5, strategy)
         day_from = days[-1] if days else today()
     day_to = day_to or "99999999"
@@ -270,7 +343,8 @@ def orders(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str
                       args + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
     ids = [r["intent_id"] for r in rows]
     children, by_hand = _children(db, ids), _settled_by_hand(db, ids)
-    return {"total": total, "day_from": day_from, "day_to": None if day_to == "99999999" else day_to,
+    return {"total": total, "day_from": None if unbounded else day_from,
+            "day_to": None if day_to == "99999999" else day_to,
             "orders": [_order_row(r, _body(r), children.get(r["intent_id"], []), by_hand.get(r["intent_id"]))
                        for r in rows]}
 
@@ -401,9 +475,14 @@ def order_remarks(db: sqlite3.Connection) -> dict[str, str]:
 
 # --- combining ledger rows with broker rows (pure, no I/O) ---
 
-def value_positions(positions: list[dict], broker: dict[str, dict] | None) -> tuple[list[dict], str | None]:
-    """Mark ledger shares at the broker's per-share value, as account_snapshot() does, without reconciling."""
-    total = Decimal(0)
+def value_positions(positions: list[dict], broker: dict[str, dict] | None, confirmed: bool = True
+                    ) -> tuple[list[dict], str | None, dict]:
+    """Mark ledger shares at the broker's per-share value, as account_snapshot() does, without reconciling.
+
+    The total is only given when every held position has a broker mark; otherwise it is None and the valuation
+    dict says how many were marked and what they add up to. A count difference is a confirmed `mismatch` only when
+    the caller rechecked it on fresh broker data (`confirmed`); else it is `mismatch_pending`."""
+    total, held, valued = Decimal(0), 0, 0
     out = []
     for p in positions:
         row = dict(p)
@@ -411,8 +490,12 @@ def value_positions(positions: list[dict], broker: dict[str, dict] | None) -> tu
         if broker is not None:
             row["broker_quantity"] = actual["volume"] if actual else 0
             row["broker_sellable"] = actual["can_use_volume"] if actual else 0
-            row["mismatch"] = row["broker_quantity"] != p["quantity"] and not p["working_orders"]
-        if actual and actual.get("volume"):
+            differs = row["broker_quantity"] != p["quantity"] and not p["working_orders"]
+            row["mismatch"] = differs and confirmed
+            row["mismatch_pending"] = differs and not confirmed
+        if p["quantity"] > 0:
+            held += 1
+        if actual and actual.get("volume") and p["quantity"] > 0:
             mark = Decimal(str(actual["market_value"])) / actual["volume"]
             value = (mark * p["quantity"]).quantize(Decimal("0.01"))
             cost = Decimal(str(actual.get("open_price") or 0))
@@ -420,12 +503,22 @@ def value_positions(positions: list[dict], broker: dict[str, dict] | None) -> tu
                        cost_price=str(cost.quantize(Decimal("0.001"))),
                        unrealized=str(((mark - cost) * p["quantity"]).quantize(Decimal("0.01"))) if cost else None)
             total += value
+            valued += 1
         out.append(row)
-    return out, (str(total) if broker is not None else None)
+    complete = broker is not None and valued == held
+    valuation = {"held": held, "valued": valued if broker is not None else 0,
+                 "partial": str(total) if broker is not None else None}
+    return out, (str(total) if complete else None), valuation
 
 
-def reconcile(instrument_rows: list[dict], broker_positions: list[dict]) -> list[dict]:
-    """Design 5.7: one row per security held by the broker or by a strategy in the ledger."""
+MANUAL_VERDICT = "疑似手工持仓（待确认）"
+
+
+def reconcile(instrument_rows: list[dict], broker_positions: list[dict], confirmed: bool = True) -> list[dict]:
+    """Design 5.7: one row per security held by the broker or by a strategy in the ledger.
+
+    A count difference is "有差额" only when the caller rechecked it on fresh broker data (`confirmed`); otherwise
+    the two samples may come from different moments and it is "待复核"."""
     broker = {p["stock_code"]: p for p in broker_positions}
     ledger = {r["security"]: r for r in instrument_rows}
     rows = []
@@ -441,7 +534,8 @@ def reconcile(instrument_rows: list[dict], broker_positions: list[dict]) -> list
         else:
             row["diff"] = bq - r["quantity"]
             row["verdict"] = ("锁定" if r["blocked"] else "有在途单（暂不比较）" if r["working"]
-                              else "一致" if row["diff"] == 0 else "有差额")
+                              else "一致" if row["diff"] == 0 else MANUAL_VERDICT if manual_candidate(r, bq)
+                              else "有差额" if confirmed else "待复核")
         rows.append(row)
     return rows
 
@@ -459,9 +553,14 @@ def is_repo(code: str) -> bool:
 
 def unowned_with_broker(unowned: list[dict], instrument_rows: list[dict], broker_positions: list[dict] | None
                         ) -> list[dict]:
-    """Holdings no strategy manages: UNASSIGNED rows plus broker holdings the ledger has never registered."""
+    """Holdings no strategy manages: UNASSIGNED rows plus broker holdings the ledger has never registered.
+
+    Without a broker answer only the ledger's own note of the quantity is known (`source: "ledger"`, no value).
+    A strategy's empty row facing shares at the broker is listed as `pending` (a suspected hand buy): it belongs to
+    no confirmed total until the ledger hands it back."""
     known = {r["security"] for r in instrument_rows}
     broker = {p["stock_code"]: p for p in broker_positions or []}
+    source = "broker" if broker_positions is not None else "ledger"
 
     def value(code, b):
         if is_repo(code):
@@ -473,13 +572,20 @@ def unowned_with_broker(unowned: list[dict], instrument_rows: list[dict], broker
         b = broker.get(r["security"])
         qty = b["volume"] if b else (r["quantity"] if broker_positions is None else 0)
         if qty and r["security"] not in _PLEDGE_CODES:
-            rows.append({"security": r["security"], "quantity": qty, "registered": True,
+            rows.append({"security": r["security"], "quantity": qty, "registered": True, "source": source,
                          "repo": is_repo(r["security"]), "market_value": value(r["security"], b) if b else None})
     for code, b in broker.items():
         if code not in known and b["volume"] and code not in _PLEDGE_CODES:
-            rows.append({"security": code, "quantity": b["volume"], "registered": False,
+            rows.append({"security": code, "quantity": b["volume"], "registered": False, "source": source,
                          "repo": is_repo(code), "market_value": value(code, b)})
-    return sorted(rows, key=lambda x: (x["repo"], x["security"]))
+    if broker_positions is not None:
+        for r in instrument_rows:
+            b = broker.get(r["security"])
+            if b and manual_candidate(r, b["volume"]):
+                rows.append({"security": r["security"], "quantity": b["volume"], "registered": True,
+                             "source": source, "repo": False, "market_value": value(r["security"], b),
+                             "pending": True, "owner_hint": r["owner"]})
+    return sorted(rows, key=lambda x: (x["repo"], bool(x.get("pending")), x["security"]))
 
 
 def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], configured: set[str],
@@ -490,7 +596,8 @@ def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], confi
     def add(level, text, hint, strategy=None, security=None):
         items.append({"level": level, "text": text, "hint": hint, "strategy": strategy, "security": security})
 
-    if trading["in_session"] and not trading["can_trade"]:
+    # Trading hours on a day not known to be a holiday: an unverified calendar counts as "cannot trade".
+    if trading.get("session_clock") and trading.get("trading_day") is not False and not trading["can_trade"]:
         add("red", "交易时段内不能下单：" + trading["reason"], "策略现在下不了单")
     if ctrl["blocked"]:
         add("red", "账本已锁定", "所有策略都下不了单，要人工对账后解锁")
@@ -514,12 +621,19 @@ def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], confi
     for r in recon or []:
         if r["verdict"] == "有差额":
             add("red", f"{r['security']} 柜台 {r['broker_quantity']} 股，账本 {r['ledger_quantity']} 股",
-                "可能有手动买卖或未入账的送转；该策略下一次调用会被拒或锁账本", r["owner"], r["security"])
+                "已用新的柜台数据复查过；可能有手动买卖或未入账的送转，该策略下一次调用会被拒或锁账本",
+                r["owner"], r["security"])
+        elif r["verdict"] == "待复核":
+            add("yellow", f"{r['security']} 柜台 {r['broker_quantity']} 股，账本 {r['ledger_quantity']} 股：待复核",
+                "两份数据可能不是同一时点（例如成交刚入账）；看板复查后仍对不上才会标红", r["owner"], r["security"])
+        elif r["verdict"] == MANUAL_VERDICT:
+            add("yellow", f"{r['security']} 账本归 {r['owner']} 但为 0 股，柜台有 {r['broker_quantity']} 股：疑似手工持仓",
+                "按账本规则，这种空行会在对账时放回无归属；请确认是否为手工买入", r["owner"], r["security"])
     for e in ca:
         if e["state"] in ("OPEN", "MANUAL"):
             add("yellow", f"{e['owner']} 的 {e['security']} 分红送转待处理（{e['state']}，{e['cash_state_label']}）",
                 "应收分红没确认到账，或需要人工判断", e["owner"], e["security"])
-    held = [u for u in unowned if not u.get("repo")]
+    held = [u for u in unowned if not u.get("repo") and not u.get("pending")]
     if held:
         add("gray", f"有 {len(held)} 只不归策略管的持仓", "网关不会动它们；想交给某个策略管要人工领养")
     order = {"red": 0, "yellow": 1, "gray": 2}

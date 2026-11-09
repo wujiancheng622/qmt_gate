@@ -578,6 +578,26 @@ def _mask_account(account_id: object) -> str:
     return f"{value[:2]}***{value[-2:]}" if len(value) >= 5 else "***"
 
 
+class _NotHongKong(RuntimeError):
+    """An HK Connect query answered with a non-HK code (an old core answers it as the stock account)."""
+
+
+def _hk_error_text(exc: BaseException) -> str:
+    """Why one HK Connect channel is unreadable, in words the operator page can show (never the raw exception)."""
+    text = str(exc).lower()
+    if isinstance(exc, _NotHongKong):
+        return f"返回了非港股代码（{exc}），已拒绝"
+    if isinstance(exc, TimeoutError):
+        return "查询超时"
+    if isinstance(exc, ConnectionError):
+        return "连接断开"
+    if "not connected" in text:
+        return "柜台未连接"
+    if "rejected" in text or "cash-stock account" in text:
+        return "核心拒绝了查询"
+    return f"查询失败（{type(exc).__name__}）"
+
+
 class QMTService(XtQuantTraderCallback):
     """QMT 服务单例。
 
@@ -1307,22 +1327,31 @@ class QMTService(XtQuantTraderCallback):
             raise RuntimeError("QMT asset query unavailable")
         return assets
 
-    def get_hk_positions(self) -> List[Dict]:
-        """港股通持仓（只读）：同一账号按 HUGANGTONG/SHENGANGTONG 类型查。
+    def get_hk_positions(self) -> Dict[str, Dict]:
+        """港股通持仓（只读），按通道分别返回：{通道: {"rows": [...], "at": 时刻} 或 {"error": 原因, "at": 时刻}}。
 
-        旧核心拒绝非 STOCK 类型，会抛错。交易侧的港股代码带通道后缀（00981.HGT 沪港通、
-        .SGT 深港通），统一成 .HK。查回来只要有一行是别的后缀（.SH/.SZ 等），就说明核心
-        把它当股票账户答了，按错误处理，绝不把 A 股当港股显示。"""
+        同一账号按 HUGANGTONG/SHENGANGTONG 类型查，一侧失败不影响另一侧的结果。旧核心拒绝非 STOCK
+        类型。交易侧的港股代码带通道后缀（00981.HGT 沪港通、.SGT 深港通），统一成 .HK，原代码留在
+        raw_code。查回来只要有一行是别的后缀（.SH/.SZ 等），就说明核心把它当股票账户答了，该通道按
+        错误处理，绝不把 A 股当港股显示。这是可选的只读查询：单个通道的异常在这里就地记下，不走全局
+        断连处理；真断连由心跳发现。"""
         accounts = getattr(getattr(self, "_core_provider", None), "hk_accounts", None)
         if not self._uses_core_readonly() or not accounts:
             raise RuntimeError("HK Connect positions need the core backend")
-        result = []
+        result = {}
         for kind, account in accounts:
-            for row in self.get_positions(account):
-                head, _, suffix = row["stock_code"].rpartition(".")
-                if suffix not in ("HK", "HGT", "SGT") or not head:
-                    raise RuntimeError(f"{kind} query answered with a .{suffix} code; not an HK Connect holding")
-                result.append({**row, "stock_code": head + ".HK", "account_type": kind})
+            try:
+                rows = []
+                for row in self.get_positions(account):
+                    head, _, suffix = row["stock_code"].rpartition(".")
+                    if suffix not in ("HK", "HGT", "SGT") or not head:
+                        raise _NotHongKong(f".{suffix}")
+                    rows.append({**row, "stock_code": head + ".HK", "raw_code": row["stock_code"],
+                                 "account_type": kind})
+                result[kind] = {"rows": rows, "at": time.time()}
+            except Exception as exc:
+                logger.debug("HK Connect %s positions unavailable", kind, exc_info=True)
+                result[kind] = {"error": _hk_error_text(exc), "at": time.time()}
         return result
 
     def get_positions(self, account=None) -> List[Dict]:
