@@ -119,8 +119,8 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  <div class="card"><div class="k">柜台总资产 <span class="tag">柜台</span></div><div class="v">${as?money(as.total_asset):"—"}</div><div class="note">${as?`现金 ${money(as.cash)} · 查询于 ${ts(a.assets_at)}`:esc(a.assets_error||"")}</div></div>
  <div class="card"><div class="k">沪深持仓市值 / 其他资产 <span class="tag">柜台</span></div><div class="v">${as?money(as.market_value):"—"}</div><div class="note">其他资产（如港股通）${money(a.other_assets)}</div></div>
  <div class="card"><div class="k">策略现金合计 <span class="tag">账本</span></div><div class="v">${money(a.strategy_cash)}</div><div class="note">${o.strategies.length} 个已登记策略</div></div>
- <div class="card"><div class="k">剩余可下单额度 <span class="tag">账本</span></div><div class="v">${money(ctl.headroom)}</div><div class="note">上次核对柜台 ${ago(ctl.observed_at)}（下单时会重新核对）</div></div>
- <div class="card"><div class="k">不归策略管的持仓</div><div class="v">${a.unowned_count} 只</div><div class="note">柜台市值 ${money(a.unowned_value)}</div></div>
+ <div class="card"><div class="k">全账户买入上限 <span class="tag">账本</span></div><div class="v">${money(ctl.headroom)}</div><div class="note">${ago(ctl.observed_at)}核对柜台时记下，之后网关的买单从里面扣；所有策略合起来最多再买这么多</div>${as&&as.cash<Number(ctl.headroom)?`<div class="note warn">柜台现金现在只有 ${money(as.cash)}（网关外有动用），下一笔买单会按柜台重算</div>`:""}</div>
+ <div class="card"><div class="k">不归策略管的持仓</div><div class="v">${a.unowned_count} 只</div><div class="note">柜台市值 ${money(a.unowned_value)}${Number(a.repo_value)?`<br>另有逆回购借出 ${money(a.repo_value)}（按面值）`:""}</div></div>
  </div>
  <div class="box"><h2>策略</h2><table id="st"><thead><tr><th>状态</th><th>策略</th><th class="n">账本现金</th><th class="n">可用现金</th><th class="n">冻结</th><th class="n">持仓市值 <span class="tag">估算</span></th><th class="n">估算权益</th><th class="n">持仓只数</th><th class="n">今日委托/成交</th><th class="n">在途</th><th>提醒</th><th>最近活动</th></tr></thead><tbody>
  ${rows.map(s=>`<tr class="click" onclick="go(['strategy','${esc(s.strategy_id)}'])"><td data-v="${order[s.status]}">${statusCell(s)}</td><td><b>${esc(s.strategy_id)}</b><span class="tag">${s.asset_type}</span></td>
@@ -131,8 +131,8 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  </tbody></table><div class="note">在线 = 事件流连着或 5 分钟内来过；活动统计自网关 ${ts(o.meta.activity_since)} 启动起。网关只看得到策略来没来调用，看不到策略进程本身。</div></div>
  <div class="box"><h2>待处理</h2>${imp.length?imp.slice(0,3).map(itemHtml).join("")+(imp.length>3?`<a href="#/pending">查看全部 ${imp.length} 条</a>`:""):'<div class="ok">无待处理事项</div>'}</div>
  ${o.unowned.length?`<div class="box"><h2>不归策略管的持仓</h2><table><thead><tr><th>证券</th><th class="n">柜台数量</th><th class="n">柜台市值</th><th>账本登记</th></tr></thead><tbody>
- ${o.unowned.map(u=>`<tr><td>${sec(u.security)}</td><td class="n">${qty(u.quantity)}</td><td class="n">${money(u.market_value)}</td><td class="sub">${u.registered?"有登记，写明不归任何策略":"没有登记"}</td></tr>`).join("")}
- </tbody></table><div class="note">网关不卖这些持仓；策略也买不进同一只证券。想交给某个策略管，要人工领养。</div></div>`:""}`}
+ ${o.unowned.map(u=>`<tr><td>${sec(u.security)}</td><td class="n">${qty(u.quantity)}</td><td class="n">${money(u.market_value)}</td><td class="sub">${u.repo?"逆回购：借出的现金，按每张 100 元面值算，到期自动回到现金":u.registered?"有登记，写明不归任何策略":"没有登记"}</td></tr>`).join("")}
+ </tbody></table><div class="note">网关不卖这些持仓；策略也买不进同一只证券。想交给某个策略管，要人工领养。逆回购的配套记录（新标准券）不算持仓，不在表里。</div></div>`:""}`}
 
 function itemHtml(p){return `<div class="item ${p.level}">${chip(lvl[p.level],"c-"+p.level)} ${esc(p.text)}${p.strategy?` · <a href="#/strategy/${encodeURIComponent(p.strategy)}">${esc(p.strategy)}</a>`:""}<div class="h">${esc(p.hint)}</div></div>`}
 

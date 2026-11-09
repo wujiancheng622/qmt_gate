@@ -443,23 +443,40 @@ def reconcile(instrument_rows: list[dict], broker_positions: list[dict]) -> list
     return rows
 
 
+# Reverse repo: QMT prices it at the annual rate, so its market_value is meaningless; one unit lends 100 yuan
+# (11-09 real account: 1450 units of 204001 took exactly 145,000 plus fee out of cash). The standard-bond
+# codes are only the exchange's bookkeeping twin of a repo, not a holding.
+REPO_FACE = 100
+_PLEDGE_CODES = {"888880.SH", "131990.SZ"}
+
+
+def is_repo(code: str) -> bool:
+    return (code.startswith("204") and code.endswith(".SH")) or (code.startswith("1318") and code.endswith(".SZ"))
+
+
 def unowned_with_broker(unowned: list[dict], instrument_rows: list[dict], broker_positions: list[dict] | None
                         ) -> list[dict]:
     """Holdings no strategy manages: UNASSIGNED rows plus broker holdings the ledger has never registered."""
     known = {r["security"] for r in instrument_rows}
     broker = {p["stock_code"]: p for p in broker_positions or []}
+
+    def value(code, b):
+        if is_repo(code):
+            return str(b["volume"] * REPO_FACE)
+        return str(b["market_value"]) if b else None
+
     rows = []
     for r in unowned:
         b = broker.get(r["security"])
         qty = b["volume"] if b else (r["quantity"] if broker_positions is None else 0)
-        if qty:
+        if qty and r["security"] not in _PLEDGE_CODES:
             rows.append({"security": r["security"], "quantity": qty, "registered": True,
-                         "market_value": str(b["market_value"]) if b else None})
+                         "repo": is_repo(r["security"]), "market_value": value(r["security"], b) if b else None})
     for code, b in broker.items():
-        if code not in known and b["volume"]:
+        if code not in known and b["volume"] and code not in _PLEDGE_CODES:
             rows.append({"security": code, "quantity": b["volume"], "registered": False,
-                         "market_value": str(b["market_value"])})
-    return sorted(rows, key=lambda x: x["security"])
+                         "repo": is_repo(code), "market_value": value(code, b)})
+    return sorted(rows, key=lambda x: (x["repo"], x["security"]))
 
 
 def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], configured: set[str],
@@ -499,8 +516,9 @@ def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], confi
         if e["state"] in ("OPEN", "MANUAL"):
             add("yellow", f"{e['owner']} 的 {e['security']} 分红送转待处理（{e['state']}，{e['cash_state_label']}）",
                 "应收分红没确认到账，或需要人工判断", e["owner"], e["security"])
-    if unowned:
-        add("gray", f"有 {len(unowned)} 只不归策略管的持仓", "网关不会动它们；想交给某个策略管要人工领养")
+    held = [u for u in unowned if not u.get("repo")]
+    if held:
+        add("gray", f"有 {len(held)} 只不归策略管的持仓", "网关不会动它们；想交给某个策略管要人工领养")
     order = {"red": 0, "yellow": 1, "gray": 2}
     return sorted(items, key=lambda x: order[x["level"]])
 

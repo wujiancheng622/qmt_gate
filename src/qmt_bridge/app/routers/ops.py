@@ -200,9 +200,11 @@ async def overview():
         "other_assets": round(a["total_asset"] - a["cash"] - stock_value, 2) if a and stock_value is not None else None,
         "strategy_cash": str(sum(Decimal(s["accounting_cash"]) for s in snap["strategies"])),
         "control": snap["control"],
-        "unowned_count": len(unowned),
-        "unowned_value": (str(sum(Decimal(u["market_value"]) for u in unowned if u["market_value"] is not None))
-                          if unowned else "0"),
+        "unowned_count": sum(1 for u in unowned if not u["repo"]),
+        "unowned_value": str(sum((Decimal(u["market_value"]) for u in unowned
+                                  if not u["repo"] and u["market_value"] is not None), Decimal(0))),
+        "repo_value": str(sum((Decimal(u["market_value"]) for u in unowned
+                               if u["repo"] and u["market_value"] is not None), Decimal(0))),
     }
     codes = [p["security"] for s in snap["strategies"] for p in s["positions"]] + [u["security"] for u in unowned]
     return ops_view.sanitize({

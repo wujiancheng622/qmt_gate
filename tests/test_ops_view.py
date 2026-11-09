@@ -182,6 +182,21 @@ def test_can_trade_reports_the_first_failing_check(page, monkeypatch):
     assert ops_view.can_trade([(True, "a"), (False, "b"), (False, "c")]) == (False, "b")
 
 
+def test_reverse_repo_valued_at_face_and_pledge_twin_hidden():
+    broker = [{"stock_code": "204001.SH", "volume": 1450, "market_value": 1667.5},
+              {"stock_code": "131810.SZ", "volume": 10, "market_value": 15.0},
+              {"stock_code": "888880.SH", "volume": 1450, "market_value": 1450.0},
+              {"stock_code": "513300.SH", "volume": 100, "market_value": 257.8}]
+    rows = {u["security"]: u for u in ops_view.unowned_with_broker([], [], broker)}
+    assert set(rows) == {"204001.SH", "131810.SZ", "513300.SH"}
+    assert rows["204001.SH"]["market_value"] == "145000" and rows["204001.SH"]["repo"]
+    assert rows["131810.SZ"]["market_value"] == "1000"
+    assert rows["513300.SH"]["market_value"] == "257.8" and not rows["513300.SH"]["repo"]
+    items = ops_view.pending_items(ctrl={"blocked": False}, trading={"can_trade": True, "in_session": False},
+                                   strategy_rows=[], configured=set(), recon=None, ca=[], unowned=list(rows.values()))
+    assert [i["text"] for i in items if i["level"] == "gray"] == ["有 1 只不归策略管的持仓"]
+
+
 def test_positions_hide_empty_rows_and_merge_unowned_holdings(page):
     data = page.client.get("/api/v1/ops/overview").json()
     r5 = next(s for s in data["strategies"] if s["strategy_id"] == "etf_r5")
