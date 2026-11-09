@@ -463,14 +463,26 @@ def corporate_actions(db: sqlite3.Connection, owner: str | None = None) -> list[
             for r in db.execute(sql + " ORDER BY ex_date DESC,security", args)]
 
 
-def allocated_from_unallocated(db: sqlite3.Connection) -> str:
-    return amount(db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM transfers WHERE source='UNALLOCATED'"
-                             ).fetchone()[0])
+# Known cash moves between the strategies and the cash no strategy owns, by transfer prefix: +1 handed to a strategy
+# or the operator, -1 handed back (a retirement, the operator's leftovers). The cash drift report uses the same table.
+POOL_FLOWS = {"add-strategy": 1, "op-fund": 1, "retire": -1, "op-ret": -1, "usale-ret": -1}
+
+
+def pool_net_cents(db: sqlite3.Connection) -> int:
+    return sum(POOL_FLOWS.get(tid.split(":", 1)[0], 0) * cents
+               for tid, cents in db.execute("SELECT transfer_id, amount_cents FROM transfers"))
 
 
 def order_remarks(db: sqlite3.Connection) -> dict[str, str]:
-    """remark -> strategy, to tell the gateway's working broker orders from hand-placed ones."""
+    """remark -> strategy: only a hint for a working broker order the ledger has no child for yet."""
     return {r[0]: r[1] for r in db.execute("SELECT order_remark,strategy_id FROM intents WHERE order_remark!=''")}
+
+
+def child_owners(db: sqlite3.Connection, day: str) -> dict[tuple[str, str], str]:
+    """(exchange, broker order id) of the day's ledger children -> strategy: who a working broker order belongs to."""
+    return {(r[0], r[1]): r[2] for r in db.execute(
+        "SELECT c.exchange,c.broker_order_id,i.strategy_id FROM children c JOIN intents i ON i.intent_id=c.intent_id "
+        "WHERE c.trade_day=?", (day,))}
 
 
 # --- combining ledger rows with broker rows (pure, no I/O) ---
@@ -536,6 +548,8 @@ def reconcile(instrument_rows: list[dict], broker_positions: list[dict], confirm
             row["verdict"] = ("锁定" if r["blocked"] else "有在途单（暂不比较）" if r["working"]
                               else "一致" if row["diff"] == 0 else MANUAL_VERDICT if manual_candidate(r, bq)
                               else "有差额" if confirmed else "待复核")
+            if row["verdict"] == "一致" and bs != r["sellable"]:
+                row["note"] = "总量一致，可卖数不同（T+1、冻结或采样时点）"
         rows.append(row)
     return rows
 

@@ -391,13 +391,27 @@ def _drift_history() -> list[dict]:
         return []
 
 
+def _owner(order: dict, children: dict, remarks: dict) -> tuple[str | None, str]:
+    """Who a working broker order belongs to: the ledger child with the same exchange and order id today; failing
+    that, the remark is only a guess (a hand order may carry the same text); else nobody."""
+    exchange = str(order.get("stock_code") or "").rpartition(".")[2]
+    owner = children.get((exchange, str(order.get("order_id") or "")))
+    if owner:
+        return owner, "child"
+    guess = remarks.get(order.get("order_remark") or "")
+    return (guess, "remark") if guess else (None, "none")
+
+
 @router.get("/reconcile")
 async def reconcile():
+    day = ops_view.today()
+
     def run(db):
         return {"instruments": ops_view.instruments(db), "control": ops_view.control(db),
                 "strategy_cash": str(Decimal(db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies"
                                                         ).fetchone()[0]) / 100),
-                "allocated": ops_view.allocated_from_unallocated(db), "remarks": ops_view.order_remarks(db)}
+                "pool_net": ops_view.signed_amount(ops_view.pool_net_cents(db)),
+                "remarks": ops_view.order_remarks(db), "children": ops_view.child_owners(db, day)}
     broker_positions, positions_info, snap, confirmed = await _ledger_and_positions(run)
     assets = await _cache.get("assets", _assets)
     working = await _cache.get("orders", lambda: qmt_service.query_orders(False))
@@ -408,13 +422,17 @@ async def reconcile():
     if a:
         broker_cash = Decimal(str(a["cash"])).quantize(Decimal("0.01"))
         cash = {"broker_cash": str(broker_cash), "strategy_cash": snap["strategy_cash"],
-                "allocated": snap["allocated"],
-                "diff": str(broker_cash - Decimal(snap["strategy_cash"]) + Decimal(snap["allocated"]))}
+                "pool_net": snap["pool_net"],
+                "diff": str(broker_cash - Decimal(snap["strategy_cash"]) + Decimal(snap["pool_net"]))}
     open_orders = None
     if isinstance(working[1], list):
-        open_orders = [{**o, "owner": snap["remarks"].get(o.get("order_remark") or ""),
-                        "status_label": ops_view.CHILD_STATUS.get(o.get("order_status"), "未知")}
-                       for o in working[1] if o.get("order_status") not in ops_view.TERMINAL_CHILD]
+        open_orders = []
+        for o in working[1]:
+            if o.get("order_status") in ops_view.TERMINAL_CHILD:
+                continue
+            owner, basis = _owner(o, snap["children"], snap["remarks"])
+            open_orders.append({**o, "owner": owner, "owner_basis": basis,
+                                "status_label": ops_view.CHILD_STATUS.get(o.get("order_status"), "未知")})
     codes = [r["security"] for r in rows or []]
     return ops_view.sanitize({
         "meta": _meta(), "positions": rows, "positions_info": positions_info, "control": snap["control"],

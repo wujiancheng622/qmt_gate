@@ -72,7 +72,7 @@ function ts(t){if(!t)return"—";const d=new Date(t*1000),p=x=>String(x).padStar
 function ago(t){if(!t)return"—";const s=Date.now()/1000-t;if(s<60)return Math.round(s)+" 秒前";if(s<3600)return Math.round(s/60)+" 分钟前";if(s<86400)return Math.round(s/3600)+" 小时前";return ts(t)}
 const dayf=d=>d?`${d.slice(4,6)}-${d.slice(6,8)}`:"—";
 const sec=c=>`${esc(c)}${names[c]?` <span class="sub">${esc(names[c])}</span>`:""}`;
-const side=s=>s==="BUY"?'<span class="buy">买</span>':'<span class="sell">卖</span>';
+const side=s=>s==="BUY"?'<span class="buy">买</span>':s==="SELL"?'<span class="sell">卖</span>':'<span class="muted">未知</span>';
 const pnl=v=>v===null||v===undefined?"—":`<span class="${Number(v)>=0?"up":"down"}">${money(v)}</span>`;
 const chip=(t,c)=>`<span class="chip ${c}">${esc(t)}</span>`;
 const lvl={red:"红",yellow:"黄",gray:"提示"};
@@ -133,7 +133,7 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  return `${pi.error?`<div class="err">柜台持仓查不到：${esc(pi.error)}。账本部分照常显示，市值和权益显示"—"。</div>`:""}
  <div class="cards">
  <div class="card"><div class="k">柜台总资产 <span class="tag">柜台</span></div><div class="v">${as?money(as.total_asset):"—"}</div><div class="note">${as?`现金 ${money(as.cash)} · 查询于 ${ts(a.assets_at)}`:esc(a.assets_error||"")}</div></div>
- <div class="card"><div class="k">沪深市值 <span class="tag">柜台</span></div><div class="v">${as?money(as.market_value):"—"}</div><div class="note">${Number(a.repo_value)?`含逆回购本金 ${money(a.repo_value)}<br>`:""}港股通等其他资产 ${money(a.other_assets)}（总资产 − 现金 − 沪深市值）</div></div>
+ <div class="card"><div class="k">沪深市值 <span class="tag">柜台</span></div><div class="v">${as?money(as.market_value):"—"}</div><div class="note">${Number(a.repo_value)?`含逆回购本金 ${money(a.repo_value)}<br>`:""}其他资产（残差）${money(a.other_assets)}<br>= 总资产 − 可用现金 − 沪深市值，可能含港股通、冻结资金等，未拆分</div></div>
  <div class="card"><div class="k">策略现金合计 <span class="tag">账本</span></div><div class="v">${money(a.strategy_cash)}</div><div class="note">${o.strategies.length} 个已登记策略</div></div>
  <div class="card"><div class="k">全账户买入上限 <span class="tag">账本</span></div><div class="v">${money(ctl.headroom)}</div><div class="note">${ago(ctl.observed_at)}核对柜台时记下，之后网关的买单从里面扣；所有策略合起来最多再买这么多</div>${as&&as.cash<Number(ctl.headroom)?`<div class="note warn">柜台现金现在只有 ${money(as.cash)}（网关外有动用），下一笔买单会按柜台重算</div>`:""}</div>
  <div class="card"><div class="k">不归策略管的持仓</div><div class="v">${a.unowned_count} 只</div><div class="note">${a.unowned_value==null?"柜台市值未知（柜台持仓查不到）":`柜台市值 ${money(a.unowned_value)}`}${Number(a.repo_value)?`<br>另有逆回购借出 ${money(a.repo_value)}（按面值）`:""}${a.unowned_pending?`<br><span class="warn">另有 ${a.unowned_pending} 只疑似手工持仓待确认</span>`:""}</div></div>
@@ -152,14 +152,14 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  ${hkBox(o.hk)}`}
 
 // HK Connect: each channel shows its own state; a failing one never hides the other's rows.
-function hkBox(hk){if(hk.error)return `<div class="box"><h2>港股通持仓</h2><div class="note">港股通持仓查不到（${esc(hk.error)}）。金额已含在"港股通等其他资产"里。</div></div>`;
+function hkBox(hk){if(hk.error)return `<div class="box"><h2>港股通持仓</h2><div class="note">港股通持仓查不到（${esc(hk.error)}）。人民币金额含在"其他资产（残差）"里。</div></div>`;
  if(!hk.channels.length)return"";
  const bad=hk.channels.some(c=>c.status==="error");
  const state=hk.channels.map(c=>`${esc(c.label)}：${c.status==="error"?`<span class="bad">查询失败（${esc(c.error)}）</span>`:c.status==="empty"?"本次返回 0 条记录，空仓状态未核实":`${c.count} 条`} <span class="muted">${ts(c.at)}</span>`).join("　");
  return `<div class="box"><h2>港股通持仓 <span class="tag">柜台</span>${bad?' <span class="chip c-yellow">仅部分可见</span>':""}</h2>
  ${hk.positions.length?`<table><thead><tr><th>证券</th><th>通道</th><th class="n">柜台数量 / 可卖</th><th class="n">柜台市值（港币）</th></tr></thead><tbody>
  ${hk.positions.map(h=>`<tr><td>${sec(h.security)}</td><td>${h.channel==="HUGANGTONG"?"沪港通":"深港通"}</td><td class="n">${qty(h.quantity)} / ${qty(h.sellable)}</td><td class="n">${money(h.market_value)}</td></tr>`).join("")}</tbody></table>`:""}
- <div class="note">${state}</div><div class="note">你手动持有，不进账本，网关不碰。市值是柜台给的港币原值；人民币口径只在"港股通等其他资产"这个残差里，两者不互相印证。</div></div>`}
+ <div class="note">${state}</div><div class="note">你手动持有，不进账本，网关不碰。市值是柜台给的港币原值；人民币口径只在"其他资产（残差）"里，两者不互相印证。</div></div>`}
 
 function itemHtml(p){return `<div class="item ${p.level}">${chip(lvl[p.level],"c-"+p.level)} ${esc(p.text)}${p.strategy?` · <a href="#/strategy/${encodeURIComponent(p.strategy)}">${esc(p.strategy)}</a>`:""}<div class="h">${esc(p.hint)}</div></div>`}
 
@@ -256,14 +256,14 @@ function viewReconcile(r){const pi=r.positions_info;
  return `<div class="box"><h2>持仓对账</h2>${r.positions?`<table id="rt"><thead><tr><th>证券</th><th>归属</th><th class="n">柜台股数/可卖</th><th class="n">账本股数/可卖</th><th class="n">差额</th><th>结论</th></tr></thead><tbody>
  ${r.positions.map(p=>`<tr class="${p.verdict==="有差额"?"mis":""}"><td>${sec(p.security)}</td><td>${p.owner?esc(p.owner):`<span class="sub">不归策略（${p.registered?"账本有登记":"账本没登记"}）</span>`}</td>
  <td class="n">${qty(p.broker_quantity)} / ${qty(p.broker_sellable)}</td><td class="n">${p.ledger_quantity==null?"—":`${qty(p.ledger_quantity)} / ${qty(p.ledger_sellable)}`}</td><td class="n">${p.diff==null?"—":p.diff}</td>
- <td>${chip(p.verdict,p.verdict==="一致"?"c-on":p.verdict==="有差额"||p.verdict==="锁定"?"c-red":p.verdict==="待复核"||p.verdict.startsWith("疑似")?"c-yellow":"c-gray")}</td></tr>`).join("")}</tbody></table><div class="note">柜台持仓查询于 ${ts(pi.at)}${RECHECK[pi.recheck]?`；${RECHECK[pi.recheck]}`:""}</div>`:`<div class="err">柜台持仓查不到：${esc(pi.error)}</div>`}</div>
+ <td>${chip(p.verdict,p.verdict==="一致"?"c-on":p.verdict==="有差额"||p.verdict==="锁定"?"c-red":p.verdict==="待复核"||p.verdict.startsWith("疑似")?"c-yellow":"c-gray")}${p.note?`<div class="sub" style="font-size:12px">${esc(p.note)}</div>`:""}</td></tr>`).join("")}</tbody></table><div class="note">柜台持仓查询于 ${ts(pi.at)}${RECHECK[pi.recheck]?`；${RECHECK[pi.recheck]}`:""}</div>`:`<div class="err">柜台持仓查不到：${esc(pi.error)}</div>`}</div>
  <div class="box"><h2>现金</h2>${r.cash?`<div class="kv"><div>柜台现金 <span class="tag">柜台</span></div><div>${money(r.cash.broker_cash)} <span class="sub">查询于 ${ts(r.assets_at)}</span></div>
- <div>策略现金合计 <span class="tag">账本</span></div><div>${money(r.cash.strategy_cash)}</div><div>已从未分配资金拨给策略</div><div>${money(r.cash.allocated)}</div>
- <div>差额</div><div><b>${money(r.cash.diff)}</b> <span class="sub">= 柜台现金 − 策略现金合计 + 已拨本金</span></div>
+ <div>策略现金合计 <span class="tag">账本</span></div><div>${money(r.cash.strategy_cash)}</div><div>拨给策略的钱 − 退回的钱</div><div>${money(r.cash.pool_net)} <span class="sub">拨款、操作员预支算进，清退、操作员归还扣掉</span></div>
+ <div>差额</div><div><b>${money(r.cash.diff)}</b> <span class="sub">= 柜台现金 − 策略现金合计 +（拨入 − 退回）</span></div>
  <div>账本记的柜台可用现金</div><div>${money(r.control.broker_available)} <span class="sub">${ago(r.control.observed_at)}</span></div><div>全账户买入上限</div><div>${money(r.control.headroom)}</div></div>
- <div class="note">两边本来对不上绝对值（未分配资金、费用规则与实收差、分红、利息），看的是差额有没有突变。</div>`:`<div class="err">柜台资产查不到：${esc(r.assets_error)}</div>`}
- ${r.drift_history.length?`<h3>每日差额记录（cash_drift_report.py 写的最近 10 次）</h3><table><thead><tr><th>时间</th><th class="n">柜台现金</th><th class="n">策略现金</th><th class="n">差额</th><th class="n">比上次变化</th></tr></thead><tbody>${[...r.drift_history].reverse().map(h=>`<tr class="${h.flagged?"mis":""}"><td>${esc(h.at)}</td><td class="n">${money(h.broker_cash)}</td><td class="n">${money(h.strategy_cash)}</td><td class="n">${money(h.diff)}</td><td class="n">${h.change==null?"—":money(h.change)}</td></tr>`).join("")}</tbody></table>`:""}</div>
- <div class="box"><h2>柜台上还挂着的委托</h2>${r.open_orders?(r.open_orders.length?`<table><thead><tr><th>柜台单号</th><th>证券</th><th>方向</th><th class="n">委托量</th><th class="n">已成交</th><th class="n">价格</th><th>柜台状态</th><th>归属</th></tr></thead><tbody>${r.open_orders.map(o=>`<tr><td>${esc(o.order_id)}</td><td>${sec(o.stock_code)}</td><td>${side(o.side)}</td><td class="n">${qty(o.order_volume)}</td><td class="n">${qty(o.traded_volume)}</td><td class="n">${esc(o.price)}</td><td>${o.order_status} ${esc(o.status_label)}</td><td>${o.owner?esc(o.owner):chip("外部（手动）单","c-yellow")}</td></tr>`).join("")}</tbody></table><div class="note">外部挂单会让网关保守处理现金。</div>`:'<div class="ok">没有未结束的柜台委托</div>'):`<div class="err">柜台委托查不到：${esc(r.orders_error)}</div>`}</div>`}
+ <div class="note">两边本来对不上绝对值（未分配资金、费用规则与实收差、分红、利息），看的是差额有没有突变。有挂单时柜台可用现金被冻结一部分，差额会暂时变小，以没有挂单时为准。</div>`:`<div class="err">柜台资产查不到：${esc(r.assets_error)}</div>`}
+ ${r.drift_history.length?`<h3>每日差额记录（cash_drift_report.py 写的最近 10 次）</h3><table><thead><tr><th>时间</th><th class="n">柜台现金</th><th class="n">策略现金</th><th class="n">差额</th><th class="n">比上次变化</th></tr></thead><tbody>${[...r.drift_history].reverse().map(h=>`<tr class="${h.flagged?"mis":""}"><td>${esc(h.at)}${h.formula===2?"":' <span class="tag">旧口径</span>'}</td><td class="n">${money(h.broker_cash)}</td><td class="n">${money(h.strategy_cash)}</td><td class="n">${money(h.diff)}</td><td class="n">${h.change==null?"—":money(h.change)}</td></tr>`).join("")}</tbody></table><div class="note">11-09 起差额改按"拨入 − 退回"计算（清退、操作员归还不再算成突变）；旧口径的记录保留，不和新口径比较。</div>`:""}</div>
+ <div class="box"><h2>柜台上还挂着的委托</h2>${r.open_orders?(r.open_orders.length?`<table><thead><tr><th>柜台单号</th><th>证券</th><th>方向</th><th class="n">委托量</th><th class="n">已成交</th><th class="n">价格</th><th>柜台状态</th><th>归属</th></tr></thead><tbody>${r.open_orders.map(o=>`<tr><td>${esc(o.order_id)}</td><td>${sec(o.stock_code)}</td><td>${side(o.side)}</td><td class="n">${qty(o.order_volume)}</td><td class="n">${qty(o.traded_volume)}</td><td class="n">${esc(o.price)}</td><td>${o.order_status} ${esc(o.status_label)}</td><td>${o.owner_basis==="child"?esc(o.owner):o.owner_basis==="remark"?`${esc(o.owner)} <span class="sub">（按备注推测）</span>`:chip("外部（手动）单或未匹配","c-yellow")}</td></tr>`).join("")}</tbody></table><div class="note">外部挂单会让网关保守处理现金。</div>`:'<div class="ok">没有未结束的柜台委托</div>'):`<div class="err">柜台委托查不到：${esc(r.orders_error)}</div>`}</div>`}
 
 // Every render takes a ticket; an answer that arrives after a newer render started (or after the route changed)
 // is dropped, so a slow strategy page can never overwrite the one just selected.

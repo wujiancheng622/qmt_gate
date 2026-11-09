@@ -34,7 +34,10 @@ def _entry(strategy: str) -> dict:
 
 
 def record_http(path: str, method: str, status: int, known: set[str] | frozenset[str]) -> None:
-    """Called by the HTTP middleware; ignores everything but /strategy-accounts/{configured id}/..."""
+    """Called by the HTTP middleware; ignores everything but /strategy-accounts/{configured id}/...
+
+    Only a successful (2xx) call proves the strategy itself was there: a wrong token also reaches this path with
+    the strategy's name in it. Failed calls are counted, but do not make the strategy "online"."""
     if not path.startswith(_PREFIX):
         return
     parts = path[len(_PREFIX):].split("/")
@@ -44,7 +47,9 @@ def record_http(path: str, method: str, status: int, known: set[str] | frozenset
     tail = next((p for p in reversed(parts[1:]) if p in _CALLS), "account")
     with _lock:
         row = _entry(strategy)
-        row.update(last_seen=time.time(), last_call=f"{method} {tail}", last_status=status)
+        row.update(last_call=f"{method} {tail}", last_status=status)
+        if 200 <= status < 300:
+            row["last_seen"] = time.time()
         row["calls_today"] += 1
         if 400 <= status < 500:
             row["client_errors_today"] += 1

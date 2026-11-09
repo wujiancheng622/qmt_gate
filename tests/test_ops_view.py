@@ -3,6 +3,7 @@
 Real temp ledgers driven through the real coordinator and the fake counter of test_shared_review_fixes; the page's
 routes are mounted on a bare FastAPI app with QMT calls patched, so nothing reaches a live account.
 """
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
@@ -419,3 +420,75 @@ def test_nonfinite_assets_keep_the_overview_up(page, monkeypatch):
     assert response.status_code == 200
     account = response.json()["account"]
     assert account["assets"] is None and "非有限" in account["assets_error"]
+
+
+def test_retirement_and_operator_returns_do_not_move_the_cash_difference(page):
+    before = page.client.get("/api/v1/ops/reconcile").json()["cash"]
+    cents = page.ledger.retire_strategy("etf_r5", "test identity retired")
+    after = page.client.get("/api/v1/ops/reconcile").json()["cash"]
+    assert cents and before["broker_cash"] == after["broker_cash"] and before["diff"] == after["diff"]
+    assert Decimal(before["pool_net"]) - Decimal(after["pool_net"]) == Decimal(cents) / 100
+
+
+def _drift_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("cash_drift_report", Path(__file__).resolve().parents[1]
+                                                  / "scripts" / "cash_drift_report.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_drift_report_uses_the_same_pool_rule_and_starts_a_new_baseline(page, monkeypatch, tmp_path):
+    script = _drift_script()
+    assert script.POOL_FLOWS == ops_view.POOL_FLOWS
+    history = tmp_path / "history.json"
+    history.write_text('{"sim": [{"at": "2026-11-09 13:01", "diff": "1.00", "change": null}]}', encoding="utf-8")
+    monkeypatch.setattr(script, "HISTORY", history)
+    monkeypatch.setattr(script, "GATEWAYS", {"sim": ("模拟盘", 8001, page.path, None)})
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"cash": 500000.0}'
+    monkeypatch.setattr(script.urllib.request, "urlopen", lambda *a, **k: Answer())
+    script.main()
+    page.ledger.retire_strategy("etf_r5", "test identity retired")
+    script.main()
+    rows = __import__("json").loads(history.read_text(encoding="utf-8"))["sim"]
+    assert [r.get("formula") for r in rows] == [None, 2, 2]
+    assert rows[1]["change"] is None and Decimal(rows[2]["change"]) == 0      # new baseline, then no jump
+
+
+def test_a_failed_call_does_not_make_a_strategy_online():
+    ops_activity.record_http("/api/v1/strategy-accounts/zz_badtoken/events", "GET", 403, {"zz_badtoken": "t"})
+    act = ops_activity.snapshot()["zz_badtoken"]
+    assert act["last_seen"] is None and act["calls_today"] == 1 and act["client_errors_today"] == 1
+    assert ops_view.activity_state("zz_badtoken", {"zz_badtoken"}, act, None, ops_view.today()) == "IDLE"
+
+
+def test_working_broker_orders_are_owned_by_order_id_and_unknown_side_stays_unknown(page):
+    iid = page.gw.submit("policy", order("own-1", "601988.SH", 100, 23, "4.00"))["intent_id"]
+    page.gw.refresh("policy", iid)                                       # binds the child: same order id as the counter
+    page.counter.orders.append({"order_id": "ext-1", "stock_code": "601000.SH", "order_status": 50,
+                                "order_volume": 100, "traded_volume": 0, "side": "UNKNOWN", "price": 2,
+                                "order_remark": ""})
+    opened = {o["order_id"]: o for o in page.client.get("/api/v1/ops/reconcile").json()["open_orders"]}
+    mine = next(o for o in opened.values() if o["stock_code"] == "601988.SH")
+    assert (mine["owner"], mine["owner_basis"]) == ("policy", "child")
+    assert (opened["ext-1"]["owner"], opened["ext-1"]["owner_basis"], opened["ext-1"]["side"]) == (None, "none",
+                                                                                                   "UNKNOWN")
+
+
+def test_same_total_with_different_sellable_is_noted_not_red(page, monkeypatch):
+    rows = page.counter.get_positions()
+    next(p for p in rows if p["stock_code"] == "600036.SH")["can_use_volume"] = 0
+    monkeypatch.setattr(qmt_service, "get_positions", lambda: rows)
+    row = next(r for r in page.client.get("/api/v1/ops/reconcile").json()["positions"]
+               if r["security"] == "600036.SH")
+    assert row["verdict"] == "一致" and "可卖数不同" in row["note"]
