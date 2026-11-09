@@ -357,3 +357,29 @@ def test_transfer_blocked_when_pending_orders(ledger):
     _submit(ledger)
     with pytest.raises(AccountBlocked):
         ledger.transfer("move1","etf_probe","policy",100*FEN,"must wait for broker")
+
+
+def test_retire_refused_while_holding_or_in_flight(ledger):
+    with pytest.raises(AccountBlocked, match="holds shares"):
+        ledger.retire_strategy("policy", "test")
+    _register(ledger)
+    _submit(ledger)
+    with pytest.raises(AccountBlocked, match="in flight"):
+        ledger.retire_strategy("etf_probe", "test")
+    assert ledger.view("etf_probe")["accounting_cash"] == "500000"
+
+
+def test_retire_returns_cash_frees_rows_and_stops_orders(ledger):
+    _register(ledger)
+    assert ledger.retire_strategy("etf_probe", "测试身份清退") == INITIAL
+    assert ledger.retire_strategy("etf_probe", "测试身份清退") == 0
+    with closing(sqlite3.connect(ledger.path)) as db:
+        assert db.execute("SELECT cash_cents FROM strategies WHERE strategy_id='etf_probe'").fetchone()[0] == 0
+        assert db.execute("SELECT owner FROM instruments WHERE security=?", (ETF,)).fetchone()[0] == "UNASSIGNED"
+        assert db.execute("SELECT source,destination,amount_cents FROM transfers WHERE transfer_id='retire:etf_probe'"
+                          ).fetchone() == ("etf_probe", "UNALLOCATED", INITIAL)
+    with pytest.raises(AccountBlocked, match="retired"):
+        _submit(ledger, request="after")
+    with pytest.raises(AccountBlocked, match="retired"):
+        ledger.transfer("t1", "policy", "etf_probe", FEN, "test")
+    assert ledger.add_strategy("etf_next", "ETF", INITIAL, "the returned cash is unallocated again")

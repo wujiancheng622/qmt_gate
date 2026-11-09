@@ -740,6 +740,8 @@ class SharedAccountLedger:
             if operator:
                 self._operator_row(db)
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
+            if self._retired(db, strategy):
+                raise AccountBlocked("strategy retired")
             position = db.execute("SELECT * FROM instruments WHERE security=?", (security,)).fetchone()
             if operator and (position is None or position["owner"] == "UNASSIGNED"):
                 position = self._lend_unowned_holding(db, security, position, broker_held, broker_sellable)
@@ -1954,10 +1956,49 @@ class SharedAccountLedger:
             amounts = {r["strategy_id"]:r["cash_cents"] for r in owners}
             if source not in amounts or destination not in amounts or amount_cents > amounts[source]:
                 raise AccountBlocked("unbacked cash transfer")
+            if self._retired(db, source) or self._retired(db, destination):
+                raise AccountBlocked("strategy retired")
             db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?", (amount_cents,source))
             db.execute("UPDATE strategies SET cash_cents=cash_cents+? WHERE strategy_id=?", (amount_cents,destination))
             db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)", (transfer_id,source,destination,amount_cents,reason,time.time()))
             return True
+
+    @staticmethod
+    def _retired(db: sqlite3.Connection, strategy: str) -> bool:
+        return db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", ("retire:" + strategy,)).fetchone() is not None
+
+    def retire_strategy(self, strategy_id: str, reason: str) -> int:
+        """Retire a strategy that holds nothing: its cash goes back to the cash no strategy owns.
+
+        Refused while it has shares, an order not DONE, a fill awaiting its final fee, or a dividend/bonus not
+        settled. Its empty rows go back to UNASSIGNED. The row stays (intents reference it) with zero cash, and the
+        audit row `retire:<id>` marks it retired: it can no longer order or receive transfers. Idempotent.
+        Returns the cents handed back (0 when already retired)."""
+        if not strategy_id or strategy_id == OPERATOR or not reason:
+            raise ValueError("explicit strategy id and reason required")
+        with self._transaction() as db:
+            self._control(db)
+            acct = db.execute("SELECT cash_cents FROM strategies WHERE strategy_id=?", (strategy_id,)).fetchone()
+            if acct is None:
+                raise AccountBlocked("unknown strategy")
+            if self._retired(db, strategy_id):
+                return 0
+            if db.execute("SELECT 1 FROM instruments WHERE owner=? AND (quantity!=0 OR sellable!=0 OR blocked!=0)",
+                          (strategy_id,)).fetchone():
+                raise AccountBlocked("strategy still holds shares or a blocked security")
+            if db.execute("SELECT 1 FROM intents i LEFT JOIN fee_accounting f ON f.intent_id=i.intent_id "
+                          "WHERE i.strategy_id=? AND (i.state!='DONE' OR (i.filled>0 AND f.final_cents IS NULL))",
+                          (strategy_id,)).fetchone():
+                raise AccountBlocked("strategy has an order in flight or a fee not final")
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='corporate_actions'").fetchone()
+                    and db.execute("SELECT 1 FROM corporate_actions WHERE owner=? AND (state IN ('OPEN','MANUAL') "
+                                   "OR cash_state='RECEIVABLE')", (strategy_id,)).fetchone()):
+                raise AccountBlocked("strategy has a dividend or bonus not settled")
+            db.execute("UPDATE instruments SET owner='UNASSIGNED' WHERE owner=?", (strategy_id,))
+            db.execute("UPDATE strategies SET cash_cents=0 WHERE strategy_id=?", (strategy_id,))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       ("retire:" + strategy_id, strategy_id, "UNALLOCATED", acct["cash_cents"], reason, time.time()))
+            return acct["cash_cents"]
 
     def view(self, strategy: str) -> dict:
         """Read a consistent strategy-only account, never broker-wide cash."""

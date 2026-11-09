@@ -34,7 +34,7 @@ TRANSFER_KIND = {"add-strategy": "新增策略拨款", "claim": "首次买入占
                  "op-fund": "策略外买入预支", "op-ret": "策略外买卖了结归还",
                  "usale": "卖出策略外持仓（借用，旧）", "usale-ret": "策略外持仓回款交还（旧）",
                  "expire": "隔日委托人工关闭", "void-lost": "柜台丢单冲回",
-                 "ca-cash": "分红到账", "ca-reverse": "分红送转冲销"}
+                 "ca-cash": "分红到账", "ca-reverse": "分红送转冲销", "retire": "策略清退，现金退回未分配"}
 CA_CASH_STATE = {"RECEIVABLE": "应收未到账", "CREDITED": "已到账", "NOT_OWNED": "不属于该策略", "NOT_PAID": "未发放"}
 
 
@@ -137,8 +137,11 @@ def strategy_positions(db: sqlite3.Connection, strategy: str) -> list[dict]:
 
 def strategies(db: sqlite3.Connection, day: str) -> list[dict]:
     rows = []
+    retired = {r[0][len("retire:"):] for r in db.execute("SELECT transfer_id FROM transfers WHERE transfer_id LIKE 'retire:%'")}
     for s in db.execute("SELECT * FROM strategies ORDER BY strategy_id").fetchall():
         sid = s["strategy_id"]
+        if sid in retired:  # history stays in the journal; the overview lists live strategies only
+            continue
         counts = db.execute(
             "SELECT COUNT(*) AS total, "
             "COALESCE(SUM(day=?),0) AS today, "

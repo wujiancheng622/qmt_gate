@@ -214,3 +214,12 @@ def test_reconcile_marks_a_share_difference(page):
     rows = {r["security"]: r for r in page.client.get("/api/v1/ops/reconcile").json()["positions"]}
     assert rows["600036.SH"]["verdict"] == "有差额" and rows["600036.SH"]["diff"] == -100
     assert rows["513300.SH"]["verdict"] == "不归策略（不比较）"
+
+
+def test_retired_strategy_leaves_overview_but_stays_in_journal(page):
+    page.ledger.retire_strategy("etf_r5", "test identity retired")
+    data = page.client.get("/api/v1/ops/overview").json()
+    assert [s["strategy_id"] for s in data["strategies"]] == ["policy"]
+    items = page.client.get("/api/v1/ops/journal?kind=retire").json()["items"]
+    assert [(i["source"], i["destination"], i["amount"], i["kind_label"]) for i in items] == [
+        ("etf_r5", "UNALLOCATED", "50000", "策略清退，现金退回未分配")]
