@@ -18,7 +18,7 @@ def test_duplicate_bars_are_checked_even_inside_a_single_native_page():
         merge_bar_frames([different])
 
 
-@pytest.mark.parametrize("period", sorted(BAR_PERIODS))
+@pytest.mark.parametrize("period", sorted(BAR_PERIODS - {"1mon"}))
 def test_general_positive_count_accepts_old_future_empty_dates_and_opaque_codes(period):
     for start,end in (("19900101",""),("",""),("20300101","20301231")):
         p=dict(stock_list=["OPAQUE.MARKET"],period=period,count=5000,start_time=start,end_time=end,
@@ -47,7 +47,13 @@ def test_count_all_keeps_actual_short_window_classification(period):
     with pytest.raises(PipeControlError):validate_core_bar_read(dict(p,stock_list=["x"]*5),LIMITS)
 
 
-@pytest.mark.parametrize("period", ["1d","1w","1mon"])
+def test_monthly_bars_are_refused_before_reaching_the_terminal():
+    p=dict(stock_list=["00700.HK"],period="1mon",count=-1,start_time="20250101",end_time="20261101")
+    with pytest.raises(PipeControlError,match="1mon"):validate_bar_read(p,LIMITS)
+    with pytest.raises(PipeControlError,match="1mon"):validate_bar_read(dict(p,count=5,start_time="",end_time=""),LIMITS)
+
+
+@pytest.mark.parametrize("period", ["1d","1w"])
 def test_count_all_daily_like_window_is_not_intraday_window(period):
     p=dict(stock_list=["x"],period=period,count=-1,start_time="20160101",end_time="20260101")
     assert validate_core_bar_read(p,LIMITS)==p
@@ -122,5 +128,17 @@ def test_merge_identical_native_overlap_deduplicates_without_unit_conversion():
 def test_merge_conflicting_overlap_fails_instead_of_choosing_a_version(field):
     first=pd.DataFrame({"close":[2.],"volume":[456],"amount":[200.5]},index=["20200101"])
     second=first.copy();second.loc["20200101",field]+=1
+    with pytest.raises(PipeControlError,match="overlapping"):
+        merge_bar_frames([first,second])
+
+
+def test_page_boundary_keeps_the_earlier_pre_close():
+    # 03968.HK 20160902: the later page's first bar reports preClose == close.
+    first=pd.DataFrame({"close":[19.4,19.68],"preClose":[19.2,19.4]},index=["20160901","20160902"])
+    second=pd.DataFrame({"close":[19.68,19.9],"preClose":[19.68,19.68]},index=["20160902","20160905"])
+    merged=merge_bar_frames([first,second])
+    assert list(merged.index)==["20160901","20160902","20160905"]
+    assert merged.loc["20160902","preClose"]==19.4
+    second.iloc[0,0]=19.7
     with pytest.raises(PipeControlError,match="overlapping"):
         merge_bar_frames([first,second])

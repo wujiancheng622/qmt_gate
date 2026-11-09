@@ -48,6 +48,10 @@ def validate_bar_read(params, limits):
     period = p.get("period", "1d")
     if period not in BAR_PERIODS:
         raise BarQueryError("unsupported market-data period")
+    if period == "1mon":
+        # 2026-11-09 real terminal, twice: one 1mon read (A share or HK) hung the
+        # native reader and every dated bar read timed out for ~5 minutes after.
+        raise BarQueryError("1mon is disabled: it stalls the terminal's bar reader; aggregate 1d bars instead")
     codes = p.get("stock_list")
     if (type(codes) is not list or not 1 <= len(codes) <= limits.max_symbols
             or any(type(code) is not str or not code.strip() for code in codes)):
@@ -136,7 +140,9 @@ def merge_bar_frames(frames):
         return frames[0]
     import pandas as pd
     merged = pd.concat(frames)
-    overlaps = merged[merged.index.duplicated(keep=False)]
+    # The terminal sets a window's first HK bar preClose to its own close (seen on
+    # 03968.HK). Pages run oldest first, so the kept earlier copy has the real one.
+    overlaps = merged[merged.index.duplicated(keep=False)].drop(columns=["preClose"], errors="ignore")
     for _, group in overlaps.groupby(level=0, sort=False):
         if any(not group.iloc[0].equals(group.iloc[i]) for i in range(1, len(group))):
             raise PipeControlError("native overlapping bars disagree; history cannot be merged reliably")
