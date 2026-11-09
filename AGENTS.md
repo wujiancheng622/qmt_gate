@@ -11,3 +11,9 @@
 **服务划分（2026-10-19）**：8002 = 研发行情服务（`QMT_ROLE=market`，只读、无账户/下单），8001 = 实盘账户交易服务；同一仓库同一份代码。研发/回测一律连 8002，改动行情查询相关代码后必须跑 `scripts/query_smoke.py` 与 `scripts/query_stress.py`。详见 README 顶部与 `docs/guides/research_query.md`。
 
 先按当前任务阅读 HANDOFF.md 和相关代码；本文件不改变真实账户和报单的现有保护。
+
+## Codex 执行环境与文件访问（2026-11-06）
+
+- 本地 Codex（桌面端或 CLI）能够直接访问本机工作目录时，直接使用本地文件和终端工具；不要为读写文件或运行项目调用 DevSpace、Remote Desktop Commander 等远程桥接插件。
+- DevSpace、Remote Desktop Commander 等插件供网页端或云端模型需要远程访问用户电脑时使用。开始任务先区分本地与云端执行环境，不要把云端目录当作用户本机目录。
+- 该偏好不覆盖更高优先级的工具要求或访问权限；发生冲突时说明原因，不绕过限制。
