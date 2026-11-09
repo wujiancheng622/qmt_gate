@@ -167,6 +167,8 @@ def test_daily_query_and_supported_metadata_use_same_provider(make_service):
     assert out["600875.SH"][0]["close"] == 22
     assert len(made[0].xtdata.calls) == 2
     assert s.get_instrument_detail("600875.SH")["InstrumentName"] == "offline"
+    made[0].xtdata.get_instrument_detail = lambda code: {"InstrumentName": None, "ExchangeID": None}
+    assert s.get_instrument_detail("08083.HK") is None
     assert s.get_trading_dates("SH", "20261015", "20261015") == ["20261015"]
     assert s.get_stock_list_in_sector("沪深A股") == ["600875.SH"]
     s.stop()

@@ -462,7 +462,8 @@ async def get_trading_calendar(
     """获取交易日历（xtdata 官方源，精准跳过节假日 + 周末）。
 
     Query params:
-      market      默认 SH（xtdata 支持 SH/SZ）
+      market      默认 SH；SH/SZ/HK。HK 是终端自带日历：台风/暴雨全日休市的日子仍算交易日，
+                  2022-05-03/04 漏了，严格研究用流动性好的港股日线（成交量>0）核对
       start_time  '20200101' 8 位字符串；为空 = 历史起点
       end_time    '20261231' 8 位字符串；为空 = 当前
     Returns:
@@ -470,8 +471,8 @@ async def get_trading_calendar(
     """
 
     market = market.upper().strip()
-    if market not in {"SH", "SZ"}:
-        raise HTTPException(status_code=422, detail="market must be SH or SZ")
+    if market not in {"SH", "SZ", "HK"}:
+        raise HTTPException(status_code=422, detail="market must be SH, SZ or HK")
 
     parsed_dates: dict[str, datetime] = {}
     for name, value in (("start_time", start_time), ("end_time", end_time)):
@@ -510,8 +511,8 @@ async def get_trading_dates(market: str, start_time: str, end_time: str):
     """Historical sessions only; separate from the holiday-dependent future calendar."""
     market = market.upper().strip()
     try:
-        if market not in {"SH", "SZ"}:
-            raise ValueError("market must be SH or SZ")
+        if market not in {"SH", "SZ", "HK"}:
+            raise ValueError("market must be SH, SZ or HK")
         for value in (start_time, end_time):
             if len(value) != 8 or not value.isdigit():
                 raise ValueError("dates must use YYYYMMDD")

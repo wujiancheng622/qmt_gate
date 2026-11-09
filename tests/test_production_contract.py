@@ -121,7 +121,7 @@ def test_account_queries_fail_closed_when_qmt_returns_none(
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"market": "HK"},
+        {"market": "BJ"},
         {"start_time": "2026-01-01"},
         {"start_time": "20260730", "end_time": "20260729"},
     ],

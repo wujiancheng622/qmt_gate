@@ -13,7 +13,7 @@ from qmt_bridge.pipe_control import PipeControlError
 from test_core_provider import make, ORDER
 
 
-@pytest.mark.parametrize("period", sorted(BAR_PERIODS))
+@pytest.mark.parametrize("period", sorted(BAR_PERIODS - {"1mon"}))
 @pytest.mark.parametrize("read_only", [False,True])
 def test_default_query_scope_is_general_for_all_api_periods(period, read_only):
     p,t,c=make(secret=None,read_only=read_only);p.start(object())

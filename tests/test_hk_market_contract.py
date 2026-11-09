@@ -72,3 +72,12 @@ def test_provider_preserves_hk_and_resource_budgets():
             provider.xtdata.get_market_data_ex(stock_list=["03968.HK"] * 21, count=1)
     finally:
         provider.stop()
+
+
+def test_hk_trading_calendar_and_dates_reach_the_terminal(market):
+    client, calls = market
+    r = client.get("/api/v1/trading_calendar", params={"market": "hk", "start_time": "20261001", "end_time": "20261109"})
+    assert r.status_code == 200 and calls[-1][1] == ("HK", "20261001", "20261109")
+    r = client.get("/api/v1/trading_dates", params={"market": "HK", "start_time": "20261001", "end_time": "20261109"})
+    assert r.status_code != 422 and calls[-1][1][0] == "HK"
+    assert client.get("/api/v1/trading_calendar", params={"market": "BJ"}).status_code == 422

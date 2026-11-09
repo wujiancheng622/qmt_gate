@@ -1547,7 +1547,11 @@ class QMTService(XtQuantTraderCallback):
         """
 
         xtdata = self._market_data_source("get_instrument_detail")
-        return xtdata.get_instrument_detail(stock_code) or None
+        detail = xtdata.get_instrument_detail(stock_code) or None
+        # An unknown HK code (08083.HK) comes back as a dict whose fields are all None.
+        if isinstance(detail, dict) and all(v is None for v in detail.values()):
+            return None
+        return detail
 
     def get_trading_calendar(
         self,
