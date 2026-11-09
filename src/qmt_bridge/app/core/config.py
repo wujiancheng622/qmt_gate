@@ -159,6 +159,8 @@ class Settings:
         # 并由部署层提供防火墙/访问控制。
         self.HOST = os.getenv("HOST", "127.0.0.1")
         self.PORT = int(os.getenv("PORT", "8001"))
+        # Label on the read-only /ops/ page; empty uses 模拟盘/实盘 for 8001/8003, else the port.
+        self.OPS_LABEL = os.getenv("OPS_LABEL", "").strip()
 
         # 交易开关是最重要的安全阀之一。
         # 即便服务已经连上真实 QMT，只要这里是 False，下单接口也会被路由层拒绝。

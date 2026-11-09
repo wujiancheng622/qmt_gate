@@ -1,0 +1,530 @@
+"""Read-only views of the shared-account ledger for the operator page (/ops/).
+
+Every function takes a connection from SharedAccountLedger.read_only() (mode=ro, deferred transaction), so nothing
+here can write, lock out an order or create schema. Cash figures reuse the ledger's own reserve helpers, so a
+strategy's numbers are the same ones it sees through GET /strategy-accounts/{id}. Broker data is passed in by the
+caller; nothing here talks to QMT. Design: docs/analysis/gateway-dashboard-design-20261108.md.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+import json
+import sqlite3
+import time
+from zoneinfo import ZoneInfo
+
+from .shared_account import SharedAccountLedger, amount
+
+SH = ZoneInfo("Asia/Shanghai")
+TERMINAL_CHILD = (53, 54, 56, 57)
+UNSETTLED_SUBMIT = ("PREPARED", "DISPATCHING", "UNKNOWN")
+
+STATE_LABEL = {
+    "PREPARED": "已登记未发出", "DISPATCHING": "发送中", "UNKNOWN": "结果不确定", "ACTIVE": "柜台在途",
+    "CANCEL_PENDING": "撤单中", "SELL_SETTLEMENT_PENDING": "卖出待结算", "DONE": "已了结",
+}
+CHILD_STATUS = {48: "未报", 49: "待报", 50: "已报", 51: "已报待撤", 52: "部成待撤", 53: "部撤", 54: "已撤",
+                55: "部成", 56: "已成", 57: "废单", 255: "未知"}
+FEE_STATUS = {"CONFIRMED": "已最终确认", "BUDGET_EXCEEDED": "超出预算，待核",
+              "LEGACY_BOOKED_UNKNOWN": "旧记录，记账金额未知", "UNCONFIRMED": "未确认"}
+TRANSFER_KIND = {"add-strategy": "新增策略拨款", "claim": "首次买入占用证券", "reassign": "证券改归属",
+                 "adopt": "领养手动持仓", "expire": "隔日委托人工关闭", "void-lost": "柜台丢单冲回",
+                 "ca-cash": "分红到账", "ca-reverse": "分红送转冲销"}
+CA_CASH_STATE = {"RECEIVABLE": "应收未到账", "CREDITED": "已到账", "NOT_OWNED": "不属于该策略", "NOT_PAID": "未发放"}
+
+
+def today() -> str:
+    return datetime.now(SH).strftime("%Y%m%d")
+
+
+def signed_amount(cents: int) -> str:
+    # amount() renders nonnegative cents; a lost-order write-back can be negative.
+    return amount(cents) if cents >= 0 else "-" + amount(-cents)
+
+
+def sanitize(value):
+    """Drop every account_id (broker rows and stored broker callbacks all carry one)."""
+    if isinstance(value, dict):
+        return {k: sanitize(v) for k, v in value.items() if k != "account_id"}
+    if isinstance(value, list):
+        return [sanitize(v) for v in value]
+    return value
+
+
+def _json(text):
+    try:
+        value = json.loads(text) if text else None
+    except (TypeError, ValueError):
+        return None
+    return value
+
+
+def _body(row) -> dict:
+    body = _json(row["request_body"])
+    return body if isinstance(body, dict) else {}
+
+
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def control(db: sqlite3.Connection) -> dict:
+    # Never select account_id.
+    row = db.execute("SELECT broker_available,headroom,observed_at,blocked,trading_enabled FROM control WHERE id=1"
+                     ).fetchone()
+    return {"broker_available": amount(row["broker_available"]), "headroom": amount(row["headroom"]),
+            "observed_at": row["observed_at"], "blocked": bool(row["blocked"]),
+            "trading_enabled": bool(row["trading_enabled"])}
+
+
+def fee_status(fee) -> str:
+    """Same classification as SharedAccountLedger.intent_view()."""
+    if fee["final_cents"] is not None:
+        return "CONFIRMED"
+    if fee["source_id"] is not None:
+        return "BUDGET_EXCEEDED"
+    return "LEGACY_BOOKED_UNKNOWN" if fee["booked_cents"] is None else "UNCONFIRMED"
+
+
+def strategy_funds(db: sqlite3.Connection, strategy: str, cash_cents: int) -> dict:
+    """The cash split of SharedAccountLedger.view(), computed on the read-only snapshot."""
+    held = db.execute("SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=? AND state!='DONE'",
+                      (strategy,)).fetchone()[0]
+    uncleared = SharedAccountLedger._unsettled_sale_proceeds(db, strategy)
+    sale_fees = SharedAccountLedger._sale_fee_reserve(db, strategy)
+    buy_fees = SharedAccountLedger._buy_fee_reserve(db, strategy)
+    receivable = db.execute(
+        "SELECT COALESCE(SUM(cash_cents),0) FROM corporate_actions WHERE owner=? AND state='OPEN' "
+        "AND cash_state='RECEIVABLE'", (strategy,)).fetchone()[0] if _has_table(db, "corporate_actions") else 0
+    return {
+        "accounting_cash": amount(cash_cents),
+        "reserved_cash": amount(held + sale_fees + buy_fees),
+        "reserved_orders": amount(held),
+        "reserved_sale_fees": amount(sale_fees),
+        "reserved_buy_fees": amount(buy_fees),
+        "unsettled_sale_proceeds": amount(uncleared),
+        "available_cash": amount(max(0, cash_cents - held - uncleared - sale_fees - buy_fees)),
+        "dividend_receivable": amount(receivable),
+    }
+
+
+def strategy_positions(db: sqlite3.Connection, strategy: str) -> list[dict]:
+    """Held securities, plus an empty one only while it really is occupied (design 3.2)."""
+    has_ca = _has_table(db, "corporate_actions")
+    result = []
+    for r in db.execute("SELECT * FROM instruments WHERE owner=? ORDER BY security", (strategy,)):
+        working = db.execute("SELECT COUNT(*) FROM intents WHERE security=? AND state!='DONE'",
+                             (r["security"],)).fetchone()[0]
+        row = {"security": r["security"], "asset_type": r["asset_type"], "quantity": r["quantity"],
+               "sellable": r["sellable"], "blocked": bool(r["blocked"]), "working_orders": working}
+        if r["quantity"] > 0:
+            result.append({**row, "kind": "HELD"})
+            continue
+        reasons = []
+        if working:
+            reasons.append("有未了结委托")
+        if has_ca and SharedAccountLedger._bonus_shares_due(db, r["security"]):
+            reasons.append("送转股待到账")
+        if reasons or r["blocked"]:
+            result.append({**row, "kind": "OCCUPIED", "reason": "、".join(reasons) or "已锁定"})
+    return result
+
+
+def strategies(db: sqlite3.Connection, day: str) -> list[dict]:
+    rows = []
+    for s in db.execute("SELECT * FROM strategies ORDER BY strategy_id").fetchall():
+        sid = s["strategy_id"]
+        counts = db.execute(
+            "SELECT COUNT(*) AS total, "
+            "COALESCE(SUM(day=?),0) AS today, "
+            "COALESCE(SUM(state!='DONE'),0) AS working, "
+            "COALESCE(SUM(state IN ('PREPARED','DISPATCHING','UNKNOWN')),0) AS uncertain, "
+            "MAX(created_at) AS last_order FROM intents WHERE strategy_id=?", (day, sid)).fetchone()
+        fills_today = db.execute("SELECT COUNT(*) FROM fills f JOIN intents i ON i.intent_id=f.intent_id "
+                                 "WHERE i.strategy_id=? AND f.trade_day=?", (sid, day)).fetchone()[0]
+        fees_open = db.execute("SELECT COUNT(*) FROM fee_accounting f JOIN intents i ON i.intent_id=f.intent_id "
+                               "WHERE i.strategy_id=? AND f.final_cents IS NULL", (sid,)).fetchone()[0]
+        ca_open = db.execute("SELECT COUNT(*) FROM corporate_actions WHERE owner=? AND state IN ('OPEN','MANUAL')",
+                             (sid,)).fetchone()[0] if _has_table(db, "corporate_actions") else 0
+        rows.append({
+            "strategy_id": sid, "asset_type": s["asset_type"], **strategy_funds(db, sid, s["cash_cents"]),
+            "positions": strategy_positions(db, sid),
+            "orders_total": counts["total"], "orders_today": counts["today"], "fills_today": fills_today,
+            "working_orders": counts["working"], "uncertain_orders": counts["uncertain"],
+            "last_order_at": counts["last_order"], "fees_unconfirmed": fees_open, "corporate_actions_open": ca_open,
+        })
+    return rows
+
+
+def unowned_holdings(db: sqlite3.Connection) -> list[dict]:
+    """Ledger rows that belong to no strategy; holdings the ledger does not know are added by the caller."""
+    return [{"security": r["security"], "quantity": r["quantity"], "registered": True}
+            for r in db.execute("SELECT * FROM instruments WHERE owner='UNASSIGNED' ORDER BY security")]
+
+
+def instruments(db: sqlite3.Connection) -> list[dict]:
+    rows = []
+    for r in db.execute("SELECT * FROM instruments ORDER BY security"):
+        working = db.execute("SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') "
+                             "LIMIT 1", (r["security"],)).fetchone() is not None
+        rows.append({"security": r["security"], "owner": r["owner"], "quantity": r["quantity"],
+                     "sellable": r["sellable"], "blocked": bool(r["blocked"]), "working": working})
+    return rows
+
+
+def recent_days(db: sqlite3.Connection, count: int = 5, strategy: str | None = None) -> list[str]:
+    sql = "SELECT DISTINCT day FROM intents" + (" WHERE strategy_id=?" if strategy else "") + " ORDER BY day DESC LIMIT ?"
+    return [r[0] for r in db.execute(sql, ((strategy,) if strategy else ()) + (count,))]
+
+
+def _settled_by_hand(db: sqlite3.Connection, intent_ids: list[str]) -> dict[str, str]:
+    marks = {}
+    for prefix in ("void-lost", "expire"):
+        for chunk in range(0, len(intent_ids), 500):
+            ids = intent_ids[chunk:chunk + 500]
+            marks.update({r[0].split(":", 1)[1]: prefix for r in db.execute(
+                "SELECT transfer_id FROM transfers WHERE transfer_id IN (%s)" % ",".join("?" * len(ids)),
+                [f"{prefix}:{i}" for i in ids])})
+    return marks
+
+
+def order_result(row, body: dict, child_statuses: list[int], by_hand: str | None) -> str:
+    """Design 6.2, first match wins. Only meaningful for DONE intents."""
+    if row["state"] != "DONE":
+        return ""
+    rejection = body.get("local_rejection")
+    if rejection and str(rejection).startswith("operator closed unsent order"):
+        return "人工确认未发出"
+    if rejection:
+        return "网关拒绝（未发出）"
+    if by_hand == "void-lost":
+        return "柜台丢单，已人工冲回"
+    if by_hand == "expire":
+        return "隔日未了结，已人工关闭"
+    if row["filled"] == row["quantity"]:
+        return "全部成交"
+    if row["filled"] > 0:
+        return "部分成交后撤单"
+    if 57 in child_statuses:
+        return "柜台废单"
+    return "已撤单，零成交"
+
+
+def _children(db: sqlite3.Connection, intent_ids: list[str]) -> dict[str, list[dict]]:
+    result: dict[str, list[dict]] = {}
+    for chunk in range(0, len(intent_ids), 500):
+        ids = intent_ids[chunk:chunk + 500]
+        for c in db.execute("SELECT intent_id,trade_day,exchange,broker_order_id,quantity,status,reported_filled "
+                            "FROM children WHERE intent_id IN (%s) ORDER BY broker_order_id" % ",".join("?" * len(ids)),
+                            ids):
+            result.setdefault(c["intent_id"], []).append(dict(c))
+    return result
+
+
+def _order_row(row, body: dict, children: list[dict], by_hand: str | None) -> dict:
+    statuses = [c["status"] for c in children]
+    return {
+        "intent_id": row["intent_id"], "strategy_id": row["strategy_id"], "request_id": row["request_id"],
+        "security": row["security"], "side": row["side"], "quantity": row["quantity"], "filled": row["filled"],
+        "price_cap": amount(row["price_cap_cents"]), "fee_cap": amount(row["fee_cap_cents"]),
+        "remaining_reserve": amount(row["remaining_reserve"]), "state": row["state"],
+        "state_label": STATE_LABEL.get(row["state"], row["state"]),
+        "result": order_result(row, body, statuses, by_hand), "local_rejection": body.get("local_rejection"),
+        "trade_day": row["day"], "created_at": row["created_at"], "order_remark": row["order_remark"],
+        "broker_order_ids": [c["broker_order_id"] for c in children],
+        "fee_status": fee_status(row), "fee_status_label": FEE_STATUS[fee_status(row)],
+    }
+
+
+def orders(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str | None = None,
+           day_to: str | None = None, status: str = "all", side: str | None = None, security: str | None = None,
+           limit: int = 100, offset: int = 0) -> dict:
+    if not day_from:
+        days = recent_days(db, 5, strategy)
+        day_from = days[-1] if days else today()
+    day_to = day_to or "99999999"
+    where, args = ["i.day BETWEEN ? AND ?"], [day_from, day_to]
+    if strategy:
+        where.append("i.strategy_id=?"); args.append(strategy)
+    if status == "open":
+        where.append("i.state!='DONE'")
+    elif status == "done":
+        where.append("i.state='DONE'")
+    if side in ("BUY", "SELL"):
+        where.append("i.side=?"); args.append(side)
+    if security:
+        where.append("i.security LIKE ?"); args.append(security.strip().upper() + "%")
+    clause = " WHERE " + " AND ".join(where)
+    total = db.execute("SELECT COUNT(*) FROM intents i" + clause, args).fetchone()[0]
+    rows = db.execute("SELECT i.*,f.booked_cents,f.final_cents,f.source_id FROM intents i "
+                      "LEFT JOIN fee_accounting f ON f.intent_id=i.intent_id" + clause +
+                      " ORDER BY i.created_at DESC,i.intent_id LIMIT ? OFFSET ?",
+                      args + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
+    ids = [r["intent_id"] for r in rows]
+    children, by_hand = _children(db, ids), _settled_by_hand(db, ids)
+    return {"total": total, "day_from": day_from, "day_to": None if day_to == "99999999" else day_to,
+            "orders": [_order_row(r, _body(r), children.get(r["intent_id"], []), by_hand.get(r["intent_id"]))
+                       for r in rows]}
+
+
+def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
+    row = db.execute("SELECT i.*,f.booked_cents,f.final_cents,f.source_id FROM intents i "
+                     "LEFT JOIN fee_accounting f ON f.intent_id=i.intent_id WHERE i.intent_id=?", (intent_id,)).fetchone()
+    if row is None:
+        return None
+    body = _body(row)
+    children = []
+    for c in db.execute("SELECT * FROM children WHERE intent_id=? ORDER BY broker_order_id", (intent_id,)):
+        children.append({"trade_day": c["trade_day"], "exchange": c["exchange"],
+                         "broker_order_id": c["broker_order_id"], "quantity": c["quantity"], "status": c["status"],
+                         "status_label": CHILD_STATUS.get(c["status"], "未知"),
+                         "reported_filled": c["reported_filled"], "broker_event": sanitize(_json(c["event_json"]))})
+    fills = []
+    for f in db.execute("SELECT * FROM fills WHERE intent_id=? ORDER BY trade_day,broker_trade_id", (intent_id,)):
+        event = sanitize(_json(f["event_json"])) or {}
+        fills.append({"trade_day": f["trade_day"], "broker_order_id": f["broker_order_id"],
+                      "broker_trade_id": f["broker_trade_id"], "quantity": f["quantity"],
+                      "amount": amount(f["amount_cents"]),
+                      "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
+                      if f["quantity"] else None,
+                      "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
+                      "broker_event": event or None})
+    submission = _json(body.get("submission"))
+    by_hand = _settled_by_hand(db, [intent_id]).get(intent_id)
+    related = [{"transfer_id": t["transfer_id"], "reason": t["reason"], "created_at": t["created_at"],
+                "amount": signed_amount(t["amount_cents"])}
+               for t in db.execute("SELECT * FROM transfers WHERE transfer_id IN (?,?)",
+                                   (f"void-lost:{intent_id}", f"expire:{intent_id}"))]
+    return {
+        **_order_row(row, body, children, by_hand),
+        "submission": ({"stock_code": submission[0], "volume": submission[1], "direction": submission[2],
+                        "limit_price": submission[3], "send_price": submission[4], "fee_ceiling": submission[5],
+                        "order_remark": submission[6]}
+                       if isinstance(submission, list) and len(submission) >= 7 else None),
+        "booked_fee": None if row["booked_cents"] is None else amount(row["booked_cents"]),
+        "final_fee": None if row["final_cents"] is None else amount(row["final_cents"]),
+        "fee_source_id": row["source_id"],
+        "children": children, "fills": fills, "related_transfers": related,
+    }
+
+
+def trades(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str | None = None,
+           day_to: str | None = None, security: str | None = None, limit: int = 200, offset: int = 0) -> dict:
+    if not day_from:
+        days = [r[0] for r in db.execute("SELECT DISTINCT f.trade_day FROM fills f JOIN intents i ON "
+                                          "i.intent_id=f.intent_id" + (" WHERE i.strategy_id=?" if strategy else "") +
+                                          " ORDER BY f.trade_day DESC LIMIT 5", (strategy,) if strategy else ())]
+        day_from = days[-1] if days else today()
+    where, args = ["f.trade_day BETWEEN ? AND ?"], [day_from, day_to or "99999999"]
+    if strategy:
+        where.append("i.strategy_id=?"); args.append(strategy)
+    if security:
+        where.append("i.security LIKE ?"); args.append(security.strip().upper() + "%")
+    clause = " WHERE " + " AND ".join(where)
+    base = " FROM fills f JOIN intents i ON i.intent_id=f.intent_id" + clause
+    total = db.execute("SELECT COUNT(*)" + base, args).fetchone()[0]
+    summary = [{"strategy_id": r["strategy_id"], "count": r["n"], "buy_amount": amount(r["buy"]),
+                "sell_amount": amount(r["sell"])} for r in db.execute(
+        "SELECT i.strategy_id, COUNT(*) AS n, COALESCE(SUM(CASE WHEN i.side='BUY' THEN f.amount_cents END),0) AS buy,"
+        " COALESCE(SUM(CASE WHEN i.side='SELL' THEN f.amount_cents END),0) AS sell" + base +
+        " GROUP BY i.strategy_id ORDER BY i.strategy_id", args)]
+    rows = []
+    for f in db.execute("SELECT f.*,i.strategy_id,i.security,i.side" + base +
+                        " ORDER BY f.trade_day DESC,f.rowid DESC LIMIT ? OFFSET ?",
+                        args + [max(1, min(limit, 500)), max(0, offset)]):
+        event = _json(f["event_json"]) or {}
+        rows.append({"trade_day": f["trade_day"], "strategy_id": f["strategy_id"], "security": f["security"],
+                     "side": f["side"], "quantity": f["quantity"], "amount": amount(f["amount_cents"]),
+                     "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
+                     if f["quantity"] else None,
+                     "broker_order_id": f["broker_order_id"], "broker_trade_id": f["broker_trade_id"],
+                     "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
+                     "intent_id": f["intent_id"]})
+    return {"total": total, "day_from": day_from, "day_to": day_to, "summary": summary, "trades": rows}
+
+
+def transfer_kind(transfer_id: str) -> str:
+    prefix = transfer_id.split(":", 1)[0]
+    return prefix if prefix in TRANSFER_KIND else "other"
+
+
+def journal(db: sqlite3.Connection, *, strategy: str | None = None, kind: str | None = None,
+            limit: int = 200, offset: int = 0) -> dict:
+    rows = db.execute("SELECT * FROM transfers" + (" WHERE source=? OR destination=?" if strategy else "") +
+                      " ORDER BY created_at DESC,transfer_id", (strategy, strategy) if strategy else ()).fetchall()
+    items = []
+    for t in rows:
+        k = transfer_kind(t["transfer_id"])
+        if kind and k != kind:
+            continue
+        items.append({"transfer_id": t["transfer_id"], "kind": k, "kind_label": TRANSFER_KIND.get(k, "人工操作"),
+                      "source": t["source"], "destination": t["destination"],
+                      "amount": signed_amount(t["amount_cents"]),
+                      "reason": t["reason"], "created_at": t["created_at"]})
+    return {"total": len(items), "items": items[max(0, offset):max(0, offset) + max(1, min(limit, 500))]}
+
+
+def corporate_actions(db: sqlite3.Connection, owner: str | None = None) -> list[dict]:
+    if not _has_table(db, "corporate_actions"):
+        return []
+    since = (datetime.now(SH) - timedelta(days=30)).strftime("%Y%m%d")
+    sql = "SELECT * FROM corporate_actions WHERE (ex_date>=? OR state IN ('OPEN','MANUAL'))"
+    args: list = [since]
+    if owner:
+        sql += " AND owner=?"; args.append(owner)
+    return [{"event_id": r["event_id"], "security": r["security"], "owner": r["owner"], "ex_date": r["ex_date"],
+             "record_date": r["record_date"], "entitled_qty": r["entitled_qty"], "cash_per_share": r["cash_per_share"],
+             "cash": amount(r["cash_cents"]), "cash_state": r["cash_state"],
+             "cash_state_label": CA_CASH_STATE.get(r["cash_state"], r["cash_state"]),
+             "shares_expected": r["shares_expected"], "shares_booked": r["shares_booked"], "state": r["state"],
+             "note": r["note"]}
+            for r in db.execute(sql + " ORDER BY ex_date DESC,security", args)]
+
+
+def allocated_from_unallocated(db: sqlite3.Connection) -> str:
+    return amount(db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM transfers WHERE source='UNALLOCATED'"
+                             ).fetchone()[0])
+
+
+def order_remarks(db: sqlite3.Connection) -> dict[str, str]:
+    """remark -> strategy, to tell the gateway's working broker orders from hand-placed ones."""
+    return {r[0]: r[1] for r in db.execute("SELECT order_remark,strategy_id FROM intents WHERE order_remark!=''")}
+
+
+# --- combining ledger rows with broker rows (pure, no I/O) ---
+
+def value_positions(positions: list[dict], broker: dict[str, dict] | None) -> tuple[list[dict], str | None]:
+    """Mark ledger shares at the broker's per-share value, as account_snapshot() does, without reconciling."""
+    total = Decimal(0)
+    out = []
+    for p in positions:
+        row = dict(p)
+        actual = broker.get(p["security"]) if broker is not None else None
+        if broker is not None:
+            row["broker_quantity"] = actual["volume"] if actual else 0
+            row["broker_sellable"] = actual["can_use_volume"] if actual else 0
+            row["mismatch"] = row["broker_quantity"] != p["quantity"] and not p["working_orders"]
+        if actual and actual.get("volume"):
+            mark = Decimal(str(actual["market_value"])) / actual["volume"]
+            value = (mark * p["quantity"]).quantize(Decimal("0.01"))
+            cost = Decimal(str(actual.get("open_price") or 0))
+            row.update(price=str(mark.quantize(Decimal("0.001"))), market_value=str(value),
+                       cost_price=str(cost.quantize(Decimal("0.001"))),
+                       unrealized=str(((mark - cost) * p["quantity"]).quantize(Decimal("0.01"))) if cost else None)
+            total += value
+        out.append(row)
+    return out, (str(total) if broker is not None else None)
+
+
+def reconcile(instrument_rows: list[dict], broker_positions: list[dict]) -> list[dict]:
+    """Design 5.7: one row per security held by the broker or by a strategy in the ledger."""
+    broker = {p["stock_code"]: p for p in broker_positions}
+    ledger = {r["security"]: r for r in instrument_rows}
+    rows = []
+    for code in sorted(set(broker) | {c for c, r in ledger.items() if r["quantity"] or r["blocked"]}):
+        b, r = broker.get(code), ledger.get(code)
+        bq, bs = (b["volume"], b["can_use_volume"]) if b else (0, 0)
+        owned = r is not None and r["owner"] != "UNASSIGNED"
+        row = {"security": code, "owner": r["owner"] if owned else None, "registered": r is not None,
+               "broker_quantity": bq, "broker_sellable": bs,
+               "ledger_quantity": r["quantity"] if r else None, "ledger_sellable": r["sellable"] if r else None}
+        if not owned:
+            row.update(diff=None, verdict="不归策略（不比较）")
+        else:
+            row["diff"] = bq - r["quantity"]
+            row["verdict"] = ("锁定" if r["blocked"] else "有在途单（暂不比较）" if r["working"]
+                              else "一致" if row["diff"] == 0 else "有差额")
+        rows.append(row)
+    return rows
+
+
+def unowned_with_broker(unowned: list[dict], instrument_rows: list[dict], broker_positions: list[dict] | None
+                        ) -> list[dict]:
+    """Holdings no strategy manages: UNASSIGNED rows plus broker holdings the ledger has never registered."""
+    known = {r["security"] for r in instrument_rows}
+    broker = {p["stock_code"]: p for p in broker_positions or []}
+    rows = []
+    for r in unowned:
+        b = broker.get(r["security"])
+        qty = b["volume"] if b else (r["quantity"] if broker_positions is None else 0)
+        if qty:
+            rows.append({"security": r["security"], "quantity": qty, "registered": True,
+                         "market_value": str(b["market_value"]) if b else None})
+    for code, b in broker.items():
+        if code not in known and b["volume"]:
+            rows.append({"security": code, "quantity": b["volume"], "registered": False,
+                         "market_value": str(b["market_value"])})
+    return sorted(rows, key=lambda x: x["security"])
+
+
+def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], configured: set[str],
+                  recon: list[dict] | None, ca: list[dict], unowned: list[dict]) -> list[dict]:
+    """Design 5.4: red/yellow are things to handle; gray are notes."""
+    items = []
+
+    def add(level, text, hint, strategy=None, security=None):
+        items.append({"level": level, "text": text, "hint": hint, "strategy": strategy, "security": security})
+
+    if trading["in_session"] and not trading["can_trade"]:
+        add("red", "交易时段内不能下单：" + trading["reason"], "策略现在下不了单")
+    if ctrl["blocked"]:
+        add("red", "账本已锁定", "所有策略都下不了单，要人工对账后解锁")
+    for s in strategy_rows:
+        sid = s["strategy_id"]
+        if s["uncertain_orders"]:
+            add("red", f"{sid} 有 {s['uncertain_orders']} 笔委托结果不确定",
+                "发没发出去、成没成交不确定，钱或券仍冻结；不能当没成交，不能换号重发", sid)
+        other = s["working_orders"] - s["uncertain_orders"]
+        if other:
+            add("yellow", f"{sid} 有 {other} 笔委托在柜台在途、撤单中或待结算", "收盘前要看是否了结", sid)
+        for p in s["positions"]:
+            if p["blocked"]:
+                add("red", f"{sid} 的 {p['security']} 已锁定", "账本和柜台对这只证券对不上，谁都不能买卖，要人工核对",
+                    sid, p["security"])
+        if s["fees_unconfirmed"]:
+            add("gray", f"{sid} 有 {s['fees_unconfirmed']} 笔委托费用未最终确认", "冻结着一份费用预算", sid)
+        if sid not in configured and (Decimal(s["accounting_cash"]) > 0 or s["positions"]):
+            add("gray", f"未接入的策略 {sid} 还有现金 {s['accounting_cash']} 元或持仓",
+                "钱或券挂在一个当前没配令牌的策略名下", sid)
+    for r in recon or []:
+        if r["verdict"] == "有差额":
+            add("red", f"{r['security']} 柜台 {r['broker_quantity']} 股，账本 {r['ledger_quantity']} 股",
+                "可能有手动买卖或未入账的送转；该策略下一次调用会被拒或锁账本", r["owner"], r["security"])
+    for e in ca:
+        if e["state"] in ("OPEN", "MANUAL"):
+            add("yellow", f"{e['owner']} 的 {e['security']} 分红送转待处理（{e['state']}，{e['cash_state_label']}）",
+                "应收分红没确认到账，或需要人工判断", e["owner"], e["security"])
+    if unowned:
+        add("gray", f"有 {len(unowned)} 只不归策略管的持仓", "网关不会动它们；想交给某个策略管要人工领养")
+    order = {"red": 0, "yellow": 1, "gray": 2}
+    return sorted(items, key=lambda x: order[x["level"]])
+
+
+def can_trade(checks: list[tuple[bool, str]]) -> tuple[bool, str]:
+    """Design 6.0: the first failing condition is the reason."""
+    for ok, reason in checks:
+        if not ok:
+            return False, reason
+    return True, ""
+
+
+def in_session(now: datetime | None = None) -> bool:
+    now = (now or datetime.now(SH)).astimezone(SH)
+    t = now.hour * 60 + now.minute
+    return now.weekday() < 5 and (570 <= t < 690 or 780 <= t < 897)
+
+
+def activity_state(strategy: str, configured: set[str], act: dict | None, last_order_at: float | None,
+                   day: str, now: float | None = None) -> str:
+    """Design 3.1: online / active today / idle / not connected."""
+    now = time.time() if now is None else now
+    if strategy not in configured:
+        return "NOT_CONNECTED"
+    if act and (act.get("ws") or (act.get("last_seen") and now - act["last_seen"] <= 300)):
+        return "ONLINE"
+    seen_today = bool(act and act.get("last_seen") and
+                      datetime.fromtimestamp(act["last_seen"], SH).strftime("%Y%m%d") == day)
+    ordered_today = bool(last_order_at and datetime.fromtimestamp(last_order_at, SH).strftime("%Y%m%d") == day)
+    return "ACTIVE_TODAY" if seen_today or ordered_today else "IDLE"

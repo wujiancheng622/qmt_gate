@@ -126,11 +126,11 @@ class SharedAccountLedger:
         self.broker_account = broker_account
 
     @contextmanager
-    def _transaction(self, *, initializing: bool = False) -> Iterator[sqlite3.Connection]:
+    def _transaction(self, *, initializing: bool = False, readonly: bool = False) -> Iterator[sqlite3.Connection]:
         # Only initialize() may create a database. Reads/updates must not turn
         # a typo, removed file or changed account configuration into an empty DB.
         try:
-            db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=rw",
+            db = sqlite3.connect(self.path.resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw"),
                                  uri=True, timeout=8, isolation_level=None)
         except sqlite3.OperationalError as exc:
             raise AccountBlocked("shared account ledger is unavailable") from exc
@@ -138,8 +138,10 @@ class SharedAccountLedger:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=8000")
         try:
-            db.execute("BEGIN IMMEDIATE")
-            if not initializing:
+            db.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
+            if readonly:
+                self._control(db)
+            elif not initializing:
                 self._control(db)
                 self._ensure_fee_schema(db)
                 db.execute(ca.SCHEMA)
@@ -152,6 +154,11 @@ class SharedAccountLedger:
             raise
         finally:
             db.close()
+
+    def read_only(self):
+        """One consistent snapshot for the operator page: a mode=ro connection that never takes the write lock,
+        creates schema or records anything, so viewing cannot slow down or change order handling."""
+        return self._transaction(readonly=True)
 
     def initialize(
         self, allocations: dict[str, int], broker_available_cents: int,

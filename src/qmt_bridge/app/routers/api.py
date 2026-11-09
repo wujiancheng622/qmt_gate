@@ -41,6 +41,7 @@ from ..core.config import settings
 from ...bar_queries import BarQueryError
 from ...financial_dat import FinancialQueryError, FinancialStore, FinancialUnavailable, encode_result
 from ..schemas.models import OrderRequest, OrderResponse
+from ..services import ops_activity
 from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
 from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
 from ..services.qmt_handler import (
@@ -896,6 +897,7 @@ async def strategy_websocket(websocket: WebSocket, strategy_id: str):
     await websocket.accept()
     hub = qmt_service.events
     subscriber = hub.subscribe()
+    ops_activity.ws_opened(strategy_id)
 
     async def forward_events():
         while True:
@@ -920,6 +922,7 @@ async def strategy_websocket(websocket: WebSocket, strategy_id: str):
         for task in tasks:
             task.cancel()
         hub.unsubscribe(subscriber)
+        ops_activity.ws_closed(strategy_id)
 
 
 @router.websocket("/ws/events")

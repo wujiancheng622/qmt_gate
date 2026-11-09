@@ -21,7 +21,8 @@ import uuid
 from fastapi import APIRouter, FastAPI, Request
 
 from .app.core.config import settings
-from .app.routers import api
+from .app.routers import api, ops
+from .app.services import ops_activity
 from .app.services.qmt_handler import qmt_service
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,10 @@ if settings.QMT_ROLE == "market":
     app.include_router(market_router, prefix="/api/v1")
 else:
     app.include_router(api.router, prefix="/api/v1")
+    if settings.SHARED_ACCOUNT_MODE != "off":
+        # Read-only operator page (/ops/): GET only, local only, ledger opened mode=ro.
+        app.include_router(ops.router, prefix="/api/v1/ops")
+        app.include_router(ops.page_router)
 
 
 @app.middleware("http")
@@ -94,6 +99,11 @@ async def add_trace_id_and_timing(request: Request, call_next):
     duration_ms = int((time.time() - start) * 1000)
     response.headers["X-Trace-Id"] = trace_id
     response.headers["X-Response-Time-ms"] = str(duration_ms)
+    try:
+        ops_activity.record_http(request.url.path, request.method, response.status_code,
+                                 settings.SHARED_ACCOUNT_TOKENS)
+    except Exception:
+        logger.debug("ops activity not recorded", exc_info=True)
     return response
 
 
