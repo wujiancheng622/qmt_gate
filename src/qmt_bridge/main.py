@@ -125,6 +125,7 @@ async def health():
     实测约 90ms，健康检查通常调用频繁，不该为此持续占用那条线程。
     """
 
+    from .bridge_identity import deployment_version_fields
     last_ping = qmt_service.last_ping_at or 0.0
     return {
         "status": "ok",
@@ -142,6 +143,7 @@ async def health():
         "server_manifest_id": getattr(qmt_service, "server_manifest_id", None),
         "server_package_dir": getattr(qmt_service, "server_package_dir", None),
         "server_rpc_revision": getattr(qmt_service, "server_rpc_revision", None),
+        **deployment_version_fields(qmt_service),
         "bridge_version_match": getattr(qmt_service, "bridge_version_match", False),
         "write_ready": getattr(qmt_service, "write_ready", False),
         "write_block_reason": getattr(qmt_service, "write_block_reason", "unknown"),

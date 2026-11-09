@@ -125,7 +125,7 @@ def test_core_rejects_wrong_sdk_version_without_legacy_fallback(tmp_path):
     r = run("import qmt_bridge.app.services.qmt_handler", tmp_path,
             QMT_CORE_SDK_PATH=str(fake.parent), **CORE_ENV)
     assert r.returncode != 0
-    assert "other than the configured .65" in r.stderr
+    assert "other than the configured business SDK 0.3.71" in r.stderr
     assert "legacy trader constructed" not in r.stderr
 
 

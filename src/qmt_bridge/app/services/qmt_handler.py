@@ -11,8 +11,8 @@
 4. 接收 QMT 回调，并经事件中枢扇出给 WebSocket 订阅者
 
 底层不再是 MiniQMT 的 `xtquant`（2026-09-18 起停用），而是
-`bigqmt_signal_trader.xtquant_compat` —— 它经 Redis RPC 调用运行在大 QMT
-内置 Python 里的桥接策略。方法名和返回对象刻意对齐 MiniQMT，但有几处
+`bigqmt_signal_trader.xtquant_compat` —— 当前受控部署经named pipe调用大QMT，
+遗留Redis后端仍保留。当前版本为pipe0.3.78 / 业务SDK0.3.71。方法名和返回对象刻意对齐MiniQMT，但有几处
 语义不同，各自在调用点就地注明：
 
 - `get_market_data()` 在大 QMT 上恒返回空表，行情一律走 `get_market_data_ex()`，
@@ -58,6 +58,8 @@ xtconstant = _bridge
 SH_PEER_PRICE = 14
 
 _CN_TZ = ZoneInfo("Asia/Shanghai")
+# Legacy Redis identity only. Controlled core identity uses SDK_VERSION below;
+# its independently versioned pipe is reported in *_pipe_transport_version.
 EXPECTED_BRIDGE_VERSION = "0.3.53"
 EXPECTED_BRIDGE_SOURCE_COMMIT = "1a4647181b69c185b4b1a5430d37640d205e29d1"
 EXPECTED_BRIDGE_MANIFEST_ID = "xtquant-big-convert:0.3.53:1a4647181b69c185b4b1a5430d37640d205e29d1"
@@ -615,6 +617,8 @@ class QMTService(XtQuantTraderCallback):
         self.client_manifest_id = EXPECTED_BRIDGE_MANIFEST_ID
         self.client_redis_version = _client_redis_version()
         self.server_bridge_version = None
+        self.client_pipe_transport_version = None
+        self.server_pipe_transport_version = None
         self.server_bridge_source_commit = None
         self.server_manifest_id = None
         self.server_package_dir = None
@@ -939,16 +943,26 @@ class QMTService(XtQuantTraderCallback):
             self.client_manifest_id = None
             self.client_redis_version = "not_used"
             self.server_bridge_version = info.get("version")
+            provider = getattr(getattr(trader, 'client', None), '_provider', None)
+            transport = getattr(provider, '_transport', None)
+            pipe_version = getattr(transport, 'pipe_transport_version', None)
+            self.client_pipe_transport_version = pipe_version if type(pipe_version) is str else None
+            self.server_pipe_transport_version = info.get('pipe_transport_version')
             self.server_bridge_source_commit = info.get("source_commit")
             self.server_package_dir = info.get("package_dir")
             self.server_rpc_revision = info.get("rpc_revision")
             self.server_manifest_id = info.get("manifest_id")
             self.bridge_version_match = matched
+            logger.info('QMT core versions: client pipe=%s SDK=%s; server pipe=%s SDK=%s',
+                        self.client_pipe_transport_version or 'unknown', self.client_bridge_version,
+                        self.server_pipe_transport_version or 'unknown', self.server_bridge_version)
             self._update_write_ready()
             if not matched:
                 raise RuntimeError("core read-only deployment identity mismatch")
             return info
         self.server_bridge_version = None
+        self.client_pipe_transport_version = None
+        self.server_pipe_transport_version = None
         self.server_bridge_source_commit = None
         self.server_manifest_id = None
         self.server_package_dir = None
@@ -2129,7 +2143,7 @@ def _build_service():
     sdk_root = Path(settings.QMT_CORE_SDK_PATH).resolve()
     if (package.__version__ != SDK_VERSION
             or sdk_root not in Path(package.__file__).resolve().parents):
-        raise RuntimeError("core backend loaded a bridge SDK other than the configured .65 directory")
+        raise RuntimeError(f"core backend loaded a bridge SDK other than the configured business SDK {SDK_VERSION} directory")
     pipe_name = settings.QMT_CORE_PIPE_NAME
     writable = settings.QMT_BACKEND == "core"
     secret = (Path(settings.QMT_CORE_KEY_FILE).read_text(encoding="ascii").strip()

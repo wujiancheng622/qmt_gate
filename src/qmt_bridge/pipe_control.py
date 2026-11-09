@@ -52,7 +52,7 @@ def _copy_json(value):
 
 
 def single_call_sender(transport):
-    """Use one .65 WriteFile and one read, bypassing its write retry policy.
+    """Use exactly one pipe write and read, bypassing SDK financial retries.
 
     Only use a transport instance owned by this external controller. Closing a
     failed caller handle here never stops the QMT server or an event channel.
@@ -86,7 +86,7 @@ class PipeControl:
     """Sign only canonical explicit writes; reads never receive authorization.
 
     ``sender(request, timeout_seconds)`` must perform at most one dispatch.
-    For the upstream .65 transport use ``single_call_sender(owned_transport)``;
+    Use ``single_call_sender(owned_transport)`` for the controlled pipe;
     passing its original send_request would retain upstream write retries.
     No network, metadata refresh or retry happens implicitly on exceptions.
     """

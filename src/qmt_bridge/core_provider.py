@@ -1,4 +1,4 @@
-"""Explicit, opt-in .65 core provider. Importing/constructing performs no I/O.
+"""Controlled core provider; business SDK0.3.71, pipe transport0.3.78.
 
 Not installed into QMTService automatically. The shared coordinator remains
 the only order authority. Call start for reads/events, then explicitly arm
@@ -217,7 +217,7 @@ class CoreProvider:
             if getattr(limits, name) > getattr(native, name):
                 raise ValueError(f"{name} exceeds the deployed core capability")
         if sdk_version != SDK_VERSION:
-            raise PipeControlError("reviewed .65 SDK required")
+            raise PipeControlError(f"reviewed business SDK {SDK_VERSION} required")
         if type(pipe_name) is not str or not pipe_name.strip():
             raise ValueError("explicit pipe name required")
         self._account_id, self._trade_day, self._pipe_name = account_id, trade_day, pipe_name
@@ -449,7 +449,7 @@ def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, read_
     from bigqmt_signal_trader.transports.pipe_push_channel import PipeQuotePushChannel, pipe_events_path
 
     if package.__version__ != SDK_VERSION:
-        raise PipeControlError("reviewed .65 SDK required")
+        raise PipeControlError(f"reviewed business SDK {SDK_VERSION} required")
     return CoreProvider(sdk=sdk, sdk_version=package.__version__,
                         transport=NamedPipeTransport(account_id=account_id, pipe_name=pipe_name),
                         event_channel=PipeQuotePushChannel(connect_address=pipe_events_path(pipe_name, account_id)),

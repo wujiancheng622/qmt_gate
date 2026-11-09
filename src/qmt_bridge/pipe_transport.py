@@ -44,6 +44,9 @@ from bigqmt_signal_trader.adapters.redis_common import decode_text
 
 log = logging.getLogger("bigqmt")
 
+# Transport fixes are backported independently of the pinned business SDK.
+PIPE_TRANSPORT_VERSION = "0.3.78"
+
 # Live server instances by pipe path (issue #436, the stop/accept race): a
 # model rerun builds a new transport while the old accept thread may never
 # have been stopped -- two accept loops then share one pipe name and a client
@@ -148,6 +151,7 @@ class NamedPipeTransport(RpcTransport):
     """
 
     name = "pipe"
+    pipe_transport_version = PIPE_TRANSPORT_VERSION
 
     def __init__(self, account_id="", print_prefix="[bigqmt_rpc]",
                  pipe_name=DEFAULT_PIPE_NAME, connect_timeout_seconds=5.0,

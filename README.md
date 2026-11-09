@@ -1,9 +1,29 @@
 # QMT 数据桥接服务
 
 > **接手请先读 [`HANDOFF.md`](HANDOFF.md)。**
-> 下面这张架构图已经不准：`xtquant`（MiniQMT）在 2026-09-18 后不可用，
-> 后端早已换成经 Redis RPC 调大 QMT 里的 `xtquant_big_convert` 桥接策略。
-> **对外的 HTTP / SDK 契约没变**，所以其余章节仍然适用。
+> 当前本机部署：8001模拟账户、8002只读行情、8003实盘账户；模拟和实盘QMT及账本独立。
+> 受控核心当前标识为 **pipe 0.3.78 / SDK 0.3.71**，两端核心均已实际核验。
+> 当前链路：调用方 → HTTP/WS → CoreProvider → named pipe → QMT受控核心。
+
+## 当前版本标识（2026-11-09）
+
+|组件|实际版本|含义|
+|---|---|---|
+|管道传输|**0.3.78**|已回移连接回收、延迟应答和连接身份修复|
+|业务SDK|0.3.71|既有业务接口与兼容性校验继续固定在该版|
+
+`/health`分别返回`client_pipe_transport_version`、`server_pipe_transport_version`、
+`client_sdk_version`、`server_sdk_version`，以及可直接阅读的`client_version_label`、
+`server_version_label`（例如`pipe 0.3.78 / SDK 0.3.71`）。版本信息未报告时显示unknown，不猜测已升级。
+旧字段`client_bridge_version`/`server_bridge_version`保留为业务SDK版本的兼容别名，
+不能单凭它们的0.3.71判断管道还是旧版。`bridge_version_match`仍执行原SDK身份校验，
+`pipe_transport_version_match`单独报告管道版本是否一致。
+
+新的健康接口字段及启动日志在网关加载本次代码后生效；QMT核心已报告的
+`pipe_transport_version=0.3.78`不需要为这项展示修改再次替换核心。
+
+依赖目录`data/upstream_0.3.71`、SDK兼容常量、历史验收版本和HTTP SDK自身的包版本
+各有实际含义，不统一改成管道版本。下面保留历史安装/角色示例；当前本机端口以本节为准。
 
 ## ⚠️ 现在是两个服务（2026-10-19 起）
 

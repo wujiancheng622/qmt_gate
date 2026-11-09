@@ -187,12 +187,28 @@ class SharedOrderCoordinator:
         if not isinstance(detail, dict) or not isinstance(tick, dict):
             raise AccountBlocked("price-band or tick data unavailable")
         suspension = detail.get("InstrumentStatus")
-        if type(suspension) is int and suspension > 0:
+        # QDII instrument metadata can retain positive suspension-day counts
+        # after intraday resumption. Only these two measured ETFs may use
+        # current continuous-session evidence; all other securities stay unchanged.
+        resumed_qdii = False
+        if security in ("513100.SH", "513500.SH"):
+            try:
+                bid, ask = tick["bidPrice"][0], tick["askPrice"][0]
+                resumed_qdii = (
+                    type(tick.get("stockStatus")) is int and tick["stockStatus"] == 3
+                    and type(tick.get("openInt")) in (int, float) and tick["openInt"] == 13
+                    and type(bid) in (int, float) and type(ask) in (int, float)
+                    and float(detail["DownStopPrice"]) <= bid <= ask <= float(detail["UpStopPrice"])
+                    and bid > 0 and tick["bidVol"][0] > 0 and tick["askVol"][0] > 0
+                )
+            except (KeyError, TypeError, IndexError, ValueError):
+                resumed_qdii = False
+        if type(suspension) is int and suspension > 0 and not resumed_qdii:
             raise AccountBlocked("broker instrument is suspended from trading")
         # These fields are the supported local cash-stock adapter contract.
         # IsTrading cannot override suspension, units or the live session.
         if (not security.endswith((".SH", ".SZ"))
-                or type(suspension) is not int or suspension > 0
+                or type(suspension) is not int or (suspension > 0 and not resumed_qdii)
                 or type(detail.get("VolumeMultiple")) is not int or detail["VolumeMultiple"] != 1
                 or type(tick.get("openInt")) not in (int, float) or tick["openInt"] != 13
                 or type(tick.get("stockStatus")) is not int or tick["stockStatus"] != 3
@@ -219,7 +235,7 @@ class SharedOrderCoordinator:
         # compare with a fresh local observation taken AFTER retrieving it.
         # Keep the strict no-future/no-stale safety rule.
         age = time.time() - stamp
-        if not 0 <= age <= 120:
+        if not 0 <= age <= (60 if security in ("513100.SH", "513500.SH") else 120):
             raise AccountBlocked("cannot reserve peer-price order from stale tick")
         if datetime.fromtimestamp(stamp, ZoneInfo("Asia/Shanghai")).date() != current.date():
             raise AccountBlocked("peer-price tick is from another trading date")
