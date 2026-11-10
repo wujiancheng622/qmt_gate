@@ -30,8 +30,9 @@ def is_bond(security: str) -> bool:
     return code.startswith(("110", "111", "113", "118") if market == "SH" else ("123", "127", "128") if market == "SZ" else ())
 
 
-# Convertible bonds, from the Guojin fee page (cap 0.2 per thousand, minimum 1 yuan Shanghai / 0.1 yuan Shenzhen). NOT yet
-# checked against a settlement statement: the user's first 8 bond trades (2026-11-09) cost about 1 yuan per order in cash.
+# Convertible bonds, from the Guojin fee page (0.2 per thousand, minimum 1 yuan Shanghai / 0.1 yuan Shenzhen). Checked against
+# the real account's cash-flow statement of 2026-11-09: all 16 bond fills (11 gateway, 5 by hand) charged exactly this, with no
+# transfer fee or stamp duty. The 0.1 yuan Shenzhen minimum has not been hit yet (every Shenzhen fill was about 1000 yuan).
 BOND_RATE = Decimal("0.0002")
 BOND_MIN_CENTS = {"SH": 100, "SZ": 10}
 
