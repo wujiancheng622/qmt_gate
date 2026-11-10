@@ -97,9 +97,9 @@ def test_HTTP_routes_preserve_legacy_args_and_only_forward_explicit_subscription
     body = dict(period="15m", count=37, start_time="20240102100000", end_time="20240103150000",
                 dividend_type="back_ratio", fill_data=False, download=False)
     if batch:
-        body.update(stock_list=["00700.HK", "IF2612.IF"], field_list=["close"])
+        body.update(stock_list=["600036.SH", "IF2612.IF"], field_list=["close"])
     else:
-        body["stock_code"] = "00700.HK"
+        body["stock_code"] = "600036.SH"
     if subscribe is not None:
         body["subscribe"] = subscribe
     before = copy.deepcopy(body)
@@ -113,10 +113,10 @@ def test_HTTP_routes_preserve_legacy_args_and_only_forward_explicit_subscription
     assert response.status_code == 200 and body == before and len(calls) == 1
     args, kwargs = calls[0]
     if batch:
-        assert args == (["close"], ["00700.HK", "IF2612.IF"], "15m",
+        assert args == (["close"], ["600036.SH", "IF2612.IF"], "15m",
                         "20240102100000", "20240103150000", 37, "back_ratio", False, False)
     else:
-        assert args == ("00700.HK", 37, "20240102100000", "20240103150000",
+        assert args == ("600036.SH", 37, "20240102100000", "20240103150000",
                         False, "15m", "back_ratio", False)
     assert kwargs == ({} if subscribe is None else {"subscribe": subscribe})
     if subscribe is not None:
