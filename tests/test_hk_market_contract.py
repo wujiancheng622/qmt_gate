@@ -26,7 +26,8 @@ def market(monkeypatch):
 def test_routes_preserve_market_identity_and_batch_options(market, code):
     client, calls = market
     for route in ("instrument", "tick", "market_data"):
-        assert client.get("/api/v1/" + route, params={"stock_code": code, "count": 2}).status_code == 200
+        params = {"stock_code": code, "count": 2, "dividend_type": "none"}
+        assert client.get("/api/v1/" + route, params=params).status_code == 200
         assert calls[-1][1][0] == code
     body = dict(stock_list=[code], period="1d", start_time="20201107", end_time="20261106",
                 count=-1, fill_data=False, dividend_type="none", download=False, subscribe=False)
@@ -74,10 +75,29 @@ def test_provider_preserves_hk_and_resource_budgets():
         provider.stop()
 
 
-def test_hk_trading_calendar_and_dates_reach_the_terminal(market):
+def test_hk_trading_calendar_is_not_served(market):
+    # The terminal's HK calendar misses 2022-05-03/04 and is not the southbound calendar either.
     client, calls = market
-    r = client.get("/api/v1/trading_calendar", params={"market": "hk", "start_time": "20261001", "end_time": "20261109"})
-    assert r.status_code == 200 and calls[-1][1] == ("HK", "20261001", "20261109")
-    r = client.get("/api/v1/trading_dates", params={"market": "HK", "start_time": "20261001", "end_time": "20261109"})
-    assert r.status_code != 422 and calls[-1][1][0] == "HK"
-    assert client.get("/api/v1/trading_calendar", params={"market": "BJ"}).status_code == 422
+    for route in ("trading_calendar", "trading_dates"):
+        r = client.get("/api/v1/" + route, params={"market": "HK", "start_time": "20261001", "end_time": "20261109"})
+        assert r.status_code == 422
+    assert calls == []
+
+
+@pytest.mark.parametrize("role", ["market", "full"])
+def test_hk_bars_are_unadjusted_only(market, monkeypatch, role):
+    client, calls = market
+    monkeypatch.setattr(api.settings, "QMT_ROLE", role)
+    for adjusted in ("front", "back", "front_ratio", "back_ratio"):
+        r = client.get("/api/v1/market_data", params={"stock_code": "01093.HK", "count": 2, "dividend_type": adjusted})
+        assert r.status_code == 422 and "dividend_type=none" in r.json()["detail"]
+    # The route default is front, so an HK caller has to ask for none explicitly.
+    assert client.get("/api/v1/market_data", params={"stock_code": "01093.HK", "count": 2}).status_code == 422
+    body = dict(stock_list=["600036.SH", "01093.HK"], period="1d", count=2, dividend_type="front")
+    assert client.post("/api/v1/market_data/batch", json=body).status_code == 422
+    assert calls == []
+    assert client.get("/api/v1/market_data", params={"stock_code": "01093.HK", "count": 2, "dividend_type": "none"}).status_code == 200
+    assert client.post("/api/v1/market_data/batch", json=dict(body, dividend_type="none")).status_code == 200
+    # A shares keep every adjustment mode.
+    assert client.get("/api/v1/market_data", params={"stock_code": "600036.SH", "count": 2}).status_code == 200
+    assert client.post("/api/v1/market_data/batch", json=dict(body, stock_list=["600036.SH"])).status_code == 200

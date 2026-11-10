@@ -187,6 +187,17 @@ def _check_market_args(codes, start_time=None):
         raise HTTPException(status_code=422, detail="start_time is in the future")
 
 
+def _check_hk_unadjusted(codes, dividend_type):
+    """HK bars are served unadjusted only, on every role.
+
+    The terminal's HK adjusted bars are wrong on confirmed events (01093 2020-10-15,
+    01211 2025-06-10, 02378 2019-10-17); see docs/analysis/hk_adjustment_cross_review_20261110.md.
+    """
+    if dividend_type != "none" and any(str(code or "").upper().endswith(".HK") for code in codes):
+        raise HTTPException(status_code=422, detail="HK bars are unadjusted only: pass dividend_type=none "
+                            "(the terminal's HK adjusted prices are unreliable)")
+
+
 @router.post("/orders", response_model=OrderResponse)
 async def create_order(order: OrderRequest):
     """提交订单。
@@ -411,6 +422,7 @@ async def get_market_data(
     这是最常用的行情接口之一，会直接落到 `qmt_service.get_market_data()`。
     """
     _check_market_args([stock_code], start_time)
+    _check_hk_unadjusted([stock_code], dividend_type)
 
     options = {} if subscribe is None else {"subscribe": subscribe}
     return await _call_api(qmt_service.get_market_data, stock_code, count, start_time, end_time, download, period, dividend_type, fill_data, **options)
@@ -462,8 +474,8 @@ async def get_trading_calendar(
     """获取交易日历（xtdata 官方源，精准跳过节假日 + 周末）。
 
     Query params:
-      market      默认 SH；SH/SZ/HK。HK 是终端自带日历：台风/暴雨全日休市的日子仍算交易日，
-                  2022-05-03/04 漏了，严格研究用流动性好的港股日线（成交量>0）核对
+      market      默认 SH（只支持 SH/SZ）。HK 不开放：终端的港股日历漏了 2022-05-03/04，
+                  也不是港股通日历；港股交易日用流动性好的港股日线（成交量>0）推出
       start_time  '20200101' 8 位字符串；为空 = 历史起点
       end_time    '20261231' 8 位字符串；为空 = 当前
     Returns:
@@ -471,8 +483,8 @@ async def get_trading_calendar(
     """
 
     market = market.upper().strip()
-    if market not in {"SH", "SZ", "HK"}:
-        raise HTTPException(status_code=422, detail="market must be SH, SZ or HK")
+    if market not in {"SH", "SZ"}:
+        raise HTTPException(status_code=422, detail="market must be SH or SZ")
 
     parsed_dates: dict[str, datetime] = {}
     for name, value in (("start_time", start_time), ("end_time", end_time)):
@@ -511,8 +523,8 @@ async def get_trading_dates(market: str, start_time: str, end_time: str):
     """Historical sessions only; separate from the holiday-dependent future calendar."""
     market = market.upper().strip()
     try:
-        if market not in {"SH", "SZ", "HK"}:
-            raise ValueError("market must be SH, SZ or HK")
+        if market not in {"SH", "SZ"}:
+            raise ValueError("market must be SH or SZ")
         for value in (start_time, end_time):
             if len(value) != 8 or not value.isdigit():
                 raise ValueError("dates must use YYYYMMDD")
@@ -835,6 +847,7 @@ class BatchMarketDataRequest(BaseModel):
 async def get_market_data_batch(request: BatchMarketDataRequest):
     """批量获取行情，返回更适合 JSON 消费的结构。"""
     _check_market_args(request.stock_list, request.start_time)
+    _check_hk_unadjusted(request.stock_list, request.dividend_type)
 
     options = {} if request.subscribe is None else {"subscribe": request.subscribe}
     return await _call_api(
