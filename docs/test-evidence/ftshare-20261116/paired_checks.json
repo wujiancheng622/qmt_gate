@@ -1,0 +1,5724 @@
+{
+  "北交所映射": [
+    {
+      "source": "Tushare",
+      "api": "bse_mapping",
+      "sample": "bse",
+      "params": {
+        "o_code": "838163"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('838163',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "new_code",
+          "reference_field": "n_code_base",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "stock_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "listing_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "bse_mapping",
+      "sample": "bse_full",
+      "params": {},
+      "error": null,
+      "note": "o_code/n_code 单查为空，改用全表后按旧代码对齐。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 248,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 218,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('831167',)",
+        "('831175',)",
+        "('831195',)",
+        "('831278',)",
+        "('831304',)"
+      ],
+      "fields": [
+        {
+          "field": "new_code",
+          "reference_field": "n_code_base",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "stock_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('830879',)",
+              "基康技术",
+              "基康仪器"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "公司列表": [
+    {
+      "source": "Tushare",
+      "api": "stock_company",
+      "sample": "company",
+      "params": {
+        "ts_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "工商全称与行情简称不同，当前只确认证券代码；财务估值字段不属于 stock_company。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "风险警示股": [
+    {
+      "source": "Tushare",
+      "api": "stock_st",
+      "sample": "stday",
+      "params": {
+        "trade_date": "20260909"
+      },
+      "error": null,
+      "note": "同日代码、名称；ST 事件起止另需 st。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 204,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 174,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('002198',)",
+        "('002207',)",
+        "('002211',)",
+        "('002217',)",
+        "('002227',)"
+      ],
+      "fields": [
+        {
+          "field": "stock_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股票历史ST状态": [
+    {
+      "source": "Tushare",
+      "api": "st",
+      "sample": "sthist",
+      "params": {
+        "ts_code": "600735.SH"
+      },
+      "error": "权限拒绝",
+      "note": "股票警示事件历史。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('600735',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    },
+    {
+      "source": "Tushare",
+      "api": "stock_st",
+      "sample": "historic_st_sample",
+      "params": {
+        "ts_code": "600735.SH",
+        "start_date": "20040422",
+        "end_date": "20040427"
+      },
+      "error": null,
+      "note": "只比对早期同一标的 ST 观察。交易日状态可佐证，公告起止日期仍需 st 或交易所公告。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "AH股对比": [
+    {
+      "source": "Tushare",
+      "api": "stk_ah_comparison",
+      "sample": "ah",
+      "params": {
+        "hk_code": "00168.HK",
+        "trade_date": "20260623"
+      },
+      "error": null,
+      "note": "比价容许两位小数舍入；溢价率单独比较。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "hk_close",
+          "reference_field": "hk_close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "ah_comparison",
+          "reference_field": "ah_comparison",
+          "tolerance": 0.0051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0.001549029831071238,
+          "examples": []
+        },
+        {
+          "field": "ah_premium",
+          "reference_field": "ah_premium",
+          "tolerance": 0.015,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.6349029831071238,
+          "examples": [
+            [
+              "('00168', '20260623')",
+              "33.845097016892876199981287340",
+              "34.48"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "hk_daily",
+      "sample": "hf",
+      "params": {
+        "ts_code": "00168.HK",
+        "trade_date": "20260623"
+      },
+      "error": null,
+      "note": "港股原始日线收盘交叉复核。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "hk_close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股东人数": [
+    {
+      "source": "Tushare",
+      "api": "stk_holdernumber",
+      "sample": "holder",
+      "params": {
+        "ts_code": "920992.BJ",
+        "ann_date": "20261022"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 33,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 32,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('920992', '20151231', '20160318')",
+        "('920992', '20160630', '20160722')",
+        "('920992', '20161231', '20170310')",
+        "('920992', '20170630', '20170720')",
+        "('920992', '20171231', '20180316')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "holder_num",
+          "reference_field": "holder_num",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance_bj",
+      "params": {},
+      "error": null,
+      "note": "本机 QMT 北交所样本缺本地股东人数文件。",
+      "aligned_scope": true,
+      "ft_keys": 33,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 33,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('920992', '20151231', '20160318')",
+        "('920992', '20160630', '20160722')",
+        "('920992', '20161231', '20170310')",
+        "('920992', '20170630', '20170720')",
+        "('920992', '20171231', '20180316')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "holder_num",
+          "reference_field": "shareholder",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股东增减持": [
+    {
+      "source": "Tushare",
+      "api": "stk_holdertrade",
+      "sample": "holders356",
+      "params": {
+        "ts_code": "603356.SH",
+        "start_date": "20261001",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "公司和股东重叠只是候选；交易公告日期需一致才可认作同一事件。",
+      "aligned_scope": false,
+      "ft_keys": 30,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 29,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000007', '汇富欣然投资(南京)合伙企业(有限合伙)')",
+        "('000915', '山东华特控股集团有限公司')",
+        "('001205', '万达控股集团有限公司')",
+        "('001389', '广州臻蕴投资有限公司')",
+        "('002099', '2020年员工持股计划')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "change_quantity",
+          "reference_field": "change_vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富股东增减持": [
+    {
+      "source": "Tushare",
+      "api": "stk_holdertrade",
+      "sample": "holders914",
+      "params": {
+        "ts_code": "000915.SZ",
+        "ann_date": "20261113"
+      },
+      "error": null,
+      "note": "公司和股东重叠只是候选；交易公告日期需一致才可认作同一事件。",
+      "aligned_scope": false,
+      "ft_keys": 20,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 19,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000007', '汇富欣然投资(南京)合伙企业(有限合伙)')",
+        "('001205', '万达控股集团有限公司')",
+        "('001389', '广州臻蕴投资有限公司')",
+        "('002039', '国新产业资本管理有限公司')",
+        "('002099', '浙江海翔药业股份有限公司2020年员工持股计划')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "change_num_symbol",
+          "reference_field": "change_vol",
+          "tolerance": 1,
+          "unit_multiplier": 0.0001,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "董监高持股变动": [
+    {
+      "source": "Tushare",
+      "api": "stk_holdertrade",
+      "sample": "holders603",
+      "params": {
+        "ts_code": "603098.SH",
+        "ann_date": "20260601"
+      },
+      "error": null,
+      "note": "公司和股东重叠只是候选；交易公告日期需一致才可认作同一事件。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('603098', '刘爱森')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "change_quantity",
+          "reference_field": "change_vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "上市公司管理层": [
+    {
+      "source": "Tushare",
+      "api": "stk_managers",
+      "sample": "managers",
+      "params": {
+        "ts_code": "600848.SH"
+      },
+      "error": null,
+      "note": "600848.SH，按姓名及日期；重复姓名/日期的版本歧义保留。",
+      "aligned_scope": true,
+      "ft_keys": 187,
+      "reference_keys": 147,
+      "common": 78,
+      "ft_only": 109,
+      "reference_only": 69,
+      "only_ft_examples": [
+        "('丁桂康', '20150928')",
+        "('丁桂康', '20150929')",
+        "('丁桂康', '20161027')",
+        "('丁桂康', '20210928')",
+        "('乐嘉民', '20020627')"
+      ],
+      "only_reference_examples": [
+        "('丁桂康', '20150911')",
+        "('严莉莉', '20000601')",
+        "('乐嘉民', '19990601')",
+        "('伍爱群', '20150911')",
+        "('何贤杰', '20200827')"
+      ],
+      "fields": [
+        {
+          "field": "end_date",
+          "reference_field": "end_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 66,
+          "unavailable": 11,
+          "ambiguous": 1,
+          "mismatches": 9,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('孙昂', '20150911')",
+              "20170124",
+              "20190329"
+            ],
+            [
+              "('张勇', '20170525')",
+              "20231215",
+              "20241022"
+            ],
+            [
+              "('张莎', '20191230')",
+              "20210413",
+              "20230525"
+            ],
+            [
+              "('曹俊', '20131130')",
+              "20150911",
+              "20150929"
+            ],
+            [
+              "('熊国利', '20200309')",
+              "20210115",
+              "20250919"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "上市公司管理层薪酬": [
+    {
+      "source": "Tushare",
+      "api": "stk_rewards",
+      "sample": "rewards",
+      "params": {
+        "ts_code": "600848.SH",
+        "end_date": "20251231"
+      },
+      "error": null,
+      "note": "600848.SH，按姓名及日期；重复姓名/日期的版本歧义保留。",
+      "aligned_scope": true,
+      "ft_keys": 362,
+      "reference_keys": 22,
+      "common": 16,
+      "ft_only": 346,
+      "reference_only": 6,
+      "only_ft_examples": [
+        "('丁桂康', '20151231')",
+        "('丁桂康', '20161231')",
+        "('丁桂康', '20171231')",
+        "('丁桂康', '20181231')",
+        "('丁桂康', '20191231')"
+      ],
+      "only_reference_examples": [
+        "('刘铭', '20251231')",
+        "('杨菁', '20251231')",
+        "('王春辉', '20251231')",
+        "('翁恺宁', '20251231')",
+        "('谢维青', '20251231')"
+      ],
+      "fields": [
+        {
+          "field": "pay",
+          "reference_field": "reward",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 16,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "上市公司管理层持股": [
+    {
+      "source": "Tushare",
+      "api": "stk_rewards",
+      "sample": "rewards_2",
+      "params": {
+        "ts_code": "600848.SH",
+        "end_date": "20260630"
+      },
+      "error": null,
+      "note": "600848.SH，按姓名及日期；重复姓名/日期的版本歧义保留。",
+      "aligned_scope": true,
+      "ft_keys": 343,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 342,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('丁桂康', '20200630')",
+        "('丁桂康', '20201231')",
+        "('丁桂康', '20210630')",
+        "('丁桂康', '20211231')",
+        "('丁桂康', '20221231')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "shares_num",
+          "reference_field": "hold_vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "互联互通成份": [
+    {
+      "source": "Tushare",
+      "api": "stock_hsgt",
+      "sample": "connect_SH_HK",
+      "params": {
+        "type": "SH_HK",
+        "trade_date": "20261116"
+      },
+      "error": null,
+      "note": "同日港股通全列表，按港股代码；差异需用交易所名单裁决。",
+      "aligned_scope": true,
+      "ft_keys": 709,
+      "reference_keys": 668,
+      "common": 668,
+      "ft_only": 41,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('02800',)",
+        "('02801',)",
+        "('02805',)",
+        "('02825',)",
+        "('02828',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    },
+    {
+      "source": "QMT",
+      "api": "sector_stocks",
+      "sample": "sector/沪港通",
+      "params": {
+        "sector_name": "沪港通"
+      },
+      "error": null,
+      "note": "同一查询日快照。",
+      "aligned_scope": true,
+      "ft_keys": 709,
+      "reference_keys": 709,
+      "common": 709,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    },
+    {
+      "source": "Tushare",
+      "api": "stock_hsgt",
+      "sample": "connect_SZ_HK",
+      "params": {
+        "type": "SZ_HK",
+        "trade_date": "20261116"
+      },
+      "error": null,
+      "note": "同日港股通全列表，按港股代码；差异需用交易所名单裁决。",
+      "aligned_scope": true,
+      "ft_keys": 709,
+      "reference_keys": 668,
+      "common": 668,
+      "ft_only": 41,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('02800',)",
+        "('02801',)",
+        "('02805',)",
+        "('02825',)",
+        "('02828',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    },
+    {
+      "source": "QMT",
+      "api": "sector_stocks",
+      "sample": "sector/深港通",
+      "params": {
+        "sector_name": "深港通"
+      },
+      "error": null,
+      "note": "同一查询日快照。",
+      "aligned_scope": true,
+      "ft_keys": 709,
+      "reference_keys": 709,
+      "common": 709,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "龙虎榜明细": [
+    {
+      "source": "Tushare",
+      "api": "top_inst",
+      "sample": "top_inst",
+      "params": {
+        "trade_date": "20260512"
+      },
+      "error": null,
+      "note": "按代码与席位名称；缺少同原因和唯一成交汇总的项目不判整接口通过。",
+      "aligned_scope": false,
+      "ft_keys": 178,
+      "reference_keys": 684,
+      "common": 178,
+      "ft_only": 0,
+      "reference_only": 506,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('002560', '东方财富证券股份有限公司拉萨东环路第二证券营业部')",
+        "('002560', '中国银河证券股份有限公司上海杨浦区靖宇东路证券营业部')",
+        "('002560', '国金证券股份有限公司深圳分公司')",
+        "('002560', '平安证券股份有限公司杭州曙光路证券营业部')",
+        "('002560', '平安证券股份有限公司浙江分公司')"
+      ],
+      "fields": [
+        {
+          "field": "buy",
+          "reference_field": "buy",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 149,
+          "unavailable": 0,
+          "ambiguous": 29,
+          "mismatches": 0,
+          "max_abs_diff": 0.5,
+          "examples": []
+        },
+        {
+          "field": "sell",
+          "reference_field": "sell",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 149,
+          "unavailable": 0,
+          "ambiguous": 29,
+          "mismatches": 0,
+          "max_abs_diff": 0.5,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "涨跌停池": [
+    {
+      "source": "Tushare",
+      "api": "limit_list_d",
+      "sample": "limit",
+      "params": {
+        "trade_date": "20261116"
+      },
+      "error": null,
+      "note": "同日封板金额、代码；明细封板时间序列无同粒度对照。限涨停状态。",
+      "aligned_scope": true,
+      "ft_keys": 33,
+      "reference_keys": 108,
+      "common": 32,
+      "ft_only": 1,
+      "reference_only": 76,
+      "only_ft_examples": [
+        "('600530',)"
+      ],
+      "only_reference_examples": [
+        "('000011',)",
+        "('000665',)",
+        "('000678',)",
+        "('000766',)",
+        "('000820',)"
+      ],
+      "fields": [
+        {
+          "field": "limit_up_seal_value",
+          "reference_field": "fd_amount",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 32,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0.86,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股票历史列表": [
+    {
+      "source": "Tushare",
+      "api": "bak_basic",
+      "sample": "bak_basic",
+      "params": {
+        "trade_date": "20260826",
+        "ts_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "listing_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "A股状态变更": [
+    {
+      "source": "Tushare",
+      "api": "namechange",
+      "sample": "state",
+      "params": {
+        "ts_code": "600848.SH"
+      },
+      "error": null,
+      "note": "仅名称变更开始日的旁证；不等同证券上市状态事件。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 6,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 5,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20010508',)",
+        "('20061009',)",
+        "('20061026',)",
+        "('20070514',)",
+        "('20151118',)"
+      ],
+      "fields": []
+    }
+  ],
+  "A股代码变更": [
+    {
+      "source": "Tushare",
+      "api": "stock_basic",
+      "sample": "old_codes",
+      "params": {
+        "ts_code": "001872.SZ",
+        "list_status": "L"
+      },
+      "error": null,
+      "note": "现代码及起始日期旁证；Tushare 股票列表不能验证完整代码历史。",
+      "aligned_scope": false,
+      "ft_keys": 2,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000022',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "start_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('001872',)",
+              "20181226",
+              "19930505"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "东方财富个股资金流": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_dc",
+      "sample": "dc",
+      "params": {
+        "ts_code": "000001.SZ",
+        "trade_date": "20260818"
+      },
+      "error": null,
+      "note": "同供应商字段；金额从万元换算为元。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "close_price",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "main_net",
+          "reference_field": "net_amount",
+          "tolerance": 1,
+          "unit_multiplier": 10000,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "main_pct",
+          "reference_field": "net_amount_rate",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺个股资金流日度": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_ths",
+      "sample": "ths",
+      "params": {
+        "ts_code": "000001.SZ",
+        "trade_date": "20260805"
+      },
+      "error": null,
+      "note": "同标的和交易日；净额从万元换为亿元，仍需核查流入/净流入定义。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "close_price",
+          "reference_field": "latest",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "net_amount",
+          "reference_field": "net_amount",
+          "tolerance": 0.011,
+          "unit_multiplier": 0.0001,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.141486,
+          "examples": [
+            [
+              "('20260805',)",
+              "-5.32",
+              "-5.461486"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "东方财富板块资金流": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_ind_dc",
+      "sample": "dc_ind",
+      "params": {
+        "trade_date": "20261116",
+        "content_type": "行业"
+      },
+      "error": null,
+      "note": "同板块、日期；亿元与元换算。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 496,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 466,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('BK0427', '20261116')",
+        "('BK0433', '20261116')",
+        "('BK0436', '20261116')",
+        "('BK0437', '20261116')",
+        "('BK0438', '20261116')"
+      ],
+      "fields": [
+        {
+          "field": "main_net",
+          "reference_field": "net_amount",
+          "tolerance": 0.00011,
+          "unit_multiplier": 1e-08,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 4.933e-05,
+          "examples": []
+        },
+        {
+          "field": "main_pct",
+          "reference_field": "net_amount_rate",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富大盘资金流": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_mkt_dc",
+      "sample": "dc_mkt",
+      "params": {
+        "start_date": "20240101",
+        "end_date": "20240228"
+      },
+      "error": null,
+      "note": "同日，亿元与元换算。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 36,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 6,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240221',)",
+        "('20240222',)",
+        "('20240223',)",
+        "('20240226',)",
+        "('20240227',)"
+      ],
+      "fields": [
+        {
+          "field": "sh_close",
+          "reference_field": "close_sh",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "sz_close",
+          "reference_field": "close_sz",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "main_net",
+          "reference_field": "net_amount",
+          "tolerance": 0.001,
+          "unit_multiplier": 1e-08,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 4.864e-05,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺行业板块资金流日度": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_ind_ths",
+      "sample": "ths_ind",
+      "params": {
+        "trade_date": "20260805"
+      },
+      "error": null,
+      "note": "同名同期共同比较指数点位与涨跌幅；净流量金额定义需核实。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 90,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 60,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('小家电', '20260805')",
+        "('小金属', '20260805')",
+        "('工业金属', '20260805')",
+        "('工程机械', '20260805')",
+        "('建筑材料', '20260805')"
+      ],
+      "fields": [
+        {
+          "field": "board_index",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "change_pct",
+          "reference_field": "pct_change",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺概念板块资金流日度": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_cnt_ths",
+      "sample": "ths_cnt",
+      "params": {
+        "trade_date": "20260805"
+      },
+      "error": null,
+      "note": "按同名板块及日期；净额定义另验。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 385,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 355,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('NFT概念', '20260805')",
+        "('NMN概念', '20260805')",
+        "('OLED', '20260805')",
+        "('PCB概念', '20260805')",
+        "('PEEK材料', '20260805')"
+      ],
+      "fields": [
+        {
+          "field": "board_index",
+          "reference_field": "industry_index",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 3,
+          "max_abs_diff": 0.003,
+          "examples": [
+            [
+              "('AI应用', '20260805')",
+              "856.253",
+              "856.25"
+            ],
+            [
+              "('CRO概念', '20260805')",
+              "896.639",
+              "896.64"
+            ],
+            [
+              "('DRG/DIP', '20260805')",
+              "937.947",
+              "937.95"
+            ]
+          ]
+        },
+        {
+          "field": "change_pct",
+          "reference_field": "pct_change",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富板块日线OHLC": [
+    {
+      "source": "Tushare",
+      "api": "dc_daily",
+      "sample": "dc_k",
+      "params": {
+        "ts_code": "BK1024.DC",
+        "start_date": "20260615",
+        "end_date": "20260617"
+      },
+      "error": null,
+      "note": "同供应商板块日四价。",
+      "aligned_scope": true,
+      "ft_keys": 2,
+      "reference_keys": 3,
+      "common": 2,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('BK1024', '20260617')"
+      ],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 2,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 2,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 2,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 2,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富全板块日线OHLC": [
+    {
+      "source": "Tushare",
+      "api": "dc_daily",
+      "sample": "dc_all",
+      "params": {
+        "trade_date": "20260901"
+      },
+      "error": null,
+      "note": "同供应商板块日四价。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 1031,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 1001,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('BK0176', '20260901')",
+        "('BK0420', '20260901')",
+        "('BK0421', '20260901')",
+        "('BK0422', '20260901')",
+        "('BK0424', '20260901')"
+      ],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺板块K线": [
+    {
+      "source": "Tushare",
+      "api": "ths_daily",
+      "sample": "ths_k",
+      "params": {
+        "ts_code": "886056.TI",
+        "start_date": "20261112",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "同供应商板块日四价。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 3,
+      "common": 3,
+      "ft_only": 27,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('886056', '20260929')",
+        "('886056', '20260930')",
+        "('886056', '20261008')",
+        "('886056', '20261009')",
+        "('886056', '20261012')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺全板块K线": [
+    {
+      "source": "Tushare",
+      "api": "ths_daily",
+      "sample": "ths_all",
+      "params": {
+        "trade_date": "20260901"
+      },
+      "error": null,
+      "note": "同供应商板块日四价。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 1880,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 1850,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('700001', '20260901')",
+        "('700002', '20260901')",
+        "('700003', '20260901')",
+        "('700004', '20260901')",
+        "('700005', '20260901')"
+      ],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 1e-12,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 1e-12,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 1e-12,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "通达信板块日线": [
+    {
+      "source": "Tushare",
+      "api": "tdx_daily",
+      "sample": "tdx_k",
+      "params": {
+        "ts_code": "881002.TDX",
+        "start_date": "20260810",
+        "end_date": "20260820"
+      },
+      "error": "权限拒绝",
+      "note": "同供应商板块日四价。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('881002', '20260810')",
+        "('881008', '20260810')",
+        "('881011', '20260810')",
+        "('881016', '20260810')",
+        "('881019', '20260810')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "通达信板块指数最新快照": [
+    {
+      "source": "Tushare",
+      "api": "tdx_daily",
+      "sample": "tdx_snap",
+      "params": {
+        "trade_date": "20261116"
+      },
+      "error": "权限拒绝",
+      "note": "日收盘点位可以比较，瞬时涨速不可。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('881002', '20261116')",
+        "('881005', '20261116')",
+        "('881007', '20261116')",
+        "('881008', '20261116')",
+        "('881011', '20261116')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "price",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富概念板块": [
+    {
+      "source": "Tushare",
+      "api": "dc_index",
+      "sample": "dc_index",
+      "params": {
+        "trade_date": "20261116",
+        "idx_type": "概念板块"
+      },
+      "error": null,
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 477,
+      "reference_keys": 554,
+      "common": 471,
+      "ft_only": 6,
+      "reference_only": 83,
+      "only_ft_examples": [
+        "('BK1198',)",
+        "('BK1199',)",
+        "('BK1628',)",
+        "('BK1677',)",
+        "('BK1678',)"
+      ],
+      "only_reference_examples": [
+        "('BK0881',)",
+        "('BK0882',)",
+        "('BK0950',)",
+        "('BK0957',)",
+        "('BK0965',)"
+      ],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 471,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 12,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('BK0509',)",
+              "网络游戏",
+              "游戏概念"
+            ],
+            [
+              "('BK0524',)",
+              "参股期货",
+              "期货概念"
+            ],
+            [
+              "('BK0629',)",
+              "北斗导航",
+              "卫星导航"
+            ],
+            [
+              "('BK0706',)",
+              "人脑工程",
+              "脑机接口"
+            ],
+            [
+              "('BK0802',)",
+              "无人驾驶",
+              "智能驾驶"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "东方财富板块成分股": [
+    {
+      "source": "Tushare",
+      "api": "dc_member",
+      "sample": "dc_member",
+      "params": {
+        "ts_code": "BK0475.DC",
+        "trade_date": "20261116"
+      },
+      "error": null,
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 42,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 12,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('601665',)",
+        "('601818',)",
+        "('601825',)",
+        "('601838',)",
+        "('601860',)"
+      ],
+      "fields": [
+        {
+          "field": "stock_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('601128',)",
+              "常熟银行",
+              "XD常熟银"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "同花顺板块列表": [
+    {
+      "source": "Tushare",
+      "api": "ths_index",
+      "sample": "ths_index",
+      "params": {
+        "exchange": "A"
+      },
+      "error": null,
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 844,
+      "reference_keys": 1666,
+      "common": 474,
+      "ft_only": 370,
+      "reference_only": 1192,
+      "only_ft_examples": [
+        "('300008',)",
+        "('300013',)",
+        "('300018',)",
+        "('300019',)",
+        "('300023',)"
+      ],
+      "only_reference_examples": [
+        "('700001',)",
+        "('700002',)",
+        "('700003',)",
+        "('700004',)",
+        "('700005',)"
+      ],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 474,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺板块成分股": [
+    {
+      "source": "Tushare",
+      "api": "ths_member",
+      "sample": "ths_mem",
+      "params": {
+        "ts_code": "300082.TI"
+      },
+      "error": null,
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000009',)",
+        "('000012',)",
+        "('000066',)",
+        "('000070',)",
+        "('000425',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "stock_name",
+          "reference_field": "con_name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "ths_member",
+      "sample": "ths_mem_all",
+      "params": {
+        "ts_code": "300082.TI",
+        "con_code": "000009.SZ"
+      },
+      "error": null,
+      "note": "文档代码 300082 同标的未取回记录。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000009',)",
+        "('000012',)",
+        "('000066',)",
+        "('000070',)",
+        "('000425',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "stock_name",
+          "reference_field": "con_name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "同花顺行业成分股列表": [
+    {
+      "source": "Tushare",
+      "api": "ths_member",
+      "sample": "ths_mem2",
+      "params": {
+        "ts_code": "881157.TI"
+      },
+      "error": null,
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 50,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 20,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('601059',)",
+        "('601099',)",
+        "('601108',)",
+        "('601136',)",
+        "('601162',)"
+      ],
+      "fields": [
+        {
+          "field": "stock_name",
+          "reference_field": "con_name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "通达信板块成分股最新快照": [
+    {
+      "source": "Tushare",
+      "api": "tdx_member",
+      "sample": "tdx_mem",
+      "params": {
+        "ts_code": "881002.TDX",
+        "trade_date": "20261116"
+      },
+      "error": "权限拒绝",
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": true,
+      "ft_keys": 25,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 25,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000552',)",
+        "('000571',)",
+        "('000937',)",
+        "('000983',)",
+        "('002128',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "东方财富股票排名": [
+    {
+      "source": "Tushare",
+      "api": "dc_hot",
+      "sample": "dc_hot",
+      "params": {
+        "trade_date": "20261116",
+        "market": "A股市场",
+        "hot_type": "人气榜",
+        "is_new": "N"
+      },
+      "error": "权限拒绝",
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": false,
+      "ft_keys": 100,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 100,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000156',)",
+        "('000333',)",
+        "('000400',)",
+        "('000521',)",
+        "('000530',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "同花顺热榜": [
+    {
+      "source": "Tushare",
+      "api": "ths_hot",
+      "sample": "ths_hot",
+      "params": {
+        "trade_date": "20261116",
+        "market": "热股",
+        "is_new": "N"
+      },
+      "error": "权限拒绝",
+      "note": "同供应商代码；当前成份和榜单需对齐生效日或发布时点。",
+      "aligned_scope": false,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000530',)",
+        "('000678',)",
+        "('000831',)",
+        "('000995',)",
+        "('002086',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "基金列表": [
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_all",
+      "params": {
+        "market": "O",
+        "status": "L",
+        "limit": 15000
+      },
+      "error": null,
+      "note": "只对比基金代码、名称和已提供的成立日；份额后缀、简称规则和历史退市范围需另对齐。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 15000,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 15000,
+      "only_ft_examples": [
+        "('000001',)",
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [
+        "('000459',)",
+        "('001025',)",
+        "('001296',)",
+        "('002176',)",
+        "('002504',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_basic",
+      "params": {
+        "ts_code": "000001.OF",
+        "market": "O"
+      },
+      "error": null,
+      "note": "基金 000001，名称可能因份额类别后缀不同；仅成立日字段能直接解释。",
+      "aligned_scope": true,
+      "ft_keys": 5,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 4,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000001',)",
+              "华夏成长混合A",
+              "华夏成长"
+            ]
+          ]
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "基金基础信息": [
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_all",
+      "params": {
+        "market": "O",
+        "status": "L",
+        "limit": 15000
+      },
+      "error": null,
+      "note": "只对比基金代码、名称和已提供的成立日；份额后缀、简称规则和历史退市范围需另对齐。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 15000,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 15000,
+      "only_ft_examples": [
+        "('000001',)",
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [
+        "('000459',)",
+        "('001025',)",
+        "('001296',)",
+        "('002176',)",
+        "('002504',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_basic",
+      "params": {
+        "ts_code": "000001.OF",
+        "market": "O"
+      },
+      "error": null,
+      "note": "基金 000001，名称可能因份额类别后缀不同；仅成立日字段能直接解释。",
+      "aligned_scope": true,
+      "ft_keys": 5,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 4,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000001',)",
+              "华夏成长混合A",
+              "华夏成长"
+            ]
+          ]
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 1,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "基金支持标的": [
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_all",
+      "params": {
+        "market": "O",
+        "status": "L",
+        "limit": 15000
+      },
+      "error": null,
+      "note": "只对比基金代码、名称和已提供的成立日；份额后缀、简称规则和历史退市范围需另对齐。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 15000,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 15000,
+      "only_ft_examples": [
+        "('000001',)",
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [
+        "('000459',)",
+        "('001025',)",
+        "('001296',)",
+        "('002176',)",
+        "('002504',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_basic",
+      "params": {
+        "ts_code": "000001.OF",
+        "market": "O"
+      },
+      "error": null,
+      "note": "基金 000001，名称可能因份额类别后缀不同；仅成立日字段能直接解释。",
+      "aligned_scope": true,
+      "ft_keys": 5,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 4,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000001',)",
+              "华夏成长混合A",
+              "华夏成长"
+            ]
+          ]
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 1,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "基金分类": [
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_all",
+      "params": {
+        "market": "O",
+        "status": "L",
+        "limit": 15000
+      },
+      "error": null,
+      "note": "只对比基金代码、名称和已提供的成立日；份额后缀、简称规则和历史退市范围需另对齐。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 15000,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 15000,
+      "only_ft_examples": [
+        "('000001',)"
+      ],
+      "only_reference_examples": [
+        "('000459',)",
+        "('001025',)",
+        "('001296',)",
+        "('002176',)",
+        "('002504',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_basic",
+      "params": {
+        "ts_code": "000001.OF",
+        "market": "O"
+      },
+      "error": null,
+      "note": "基金 000001，名称可能因份额类别后缀不同；仅成立日字段能直接解释。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000001',)",
+              "华夏成长混合A",
+              "华夏成长"
+            ]
+          ]
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 1,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "基金新发": [
+    {
+      "source": "Tushare",
+      "api": "fund_basic",
+      "sample": "fund_all",
+      "params": {
+        "market": "O",
+        "status": "L",
+        "limit": 15000
+      },
+      "error": null,
+      "note": "只对比基金代码、名称和已提供的成立日；份额后缀、简称规则和历史退市范围需另对齐。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 15000,
+      "common": 23,
+      "ft_only": 7,
+      "reference_only": 14977,
+      "only_ft_examples": [
+        "('027687',)",
+        "('027688',)",
+        "('029084',)",
+        "('029085',)",
+        "('562710',)"
+      ],
+      "only_reference_examples": [
+        "('000459',)",
+        "('001025',)",
+        "('001296',)",
+        "('002176',)",
+        "('002504',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 23,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 22,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('027408',)",
+              "华夏价值发现混合发起式A",
+              "华夏价值发现混合-A"
+            ],
+            [
+              "('027409',)",
+              "华夏价值发现混合发起式C",
+              "华夏价值发现混合-C"
+            ],
+            [
+              "('027979',)",
+              "鹏扬多元睿盈六个月持有混合(FOF)A",
+              "鹏扬多元睿盈六个月持有期混合(FOF)-A"
+            ],
+            [
+              "('027980',)",
+              "鹏扬多元睿盈六个月持有混合(FOF)C",
+              "鹏扬多元睿盈六个月持有期混合(FOF)-C"
+            ],
+            [
+              "('028351',)",
+              "博时安慧臻选3个月持有期混合(FOF)A",
+              "博时安慧臻选3个月持有期混合(FOF)-A"
+            ]
+          ]
+        },
+        {
+          "field": "established_date",
+          "reference_field": "found_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 23,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "csrc_fund_new",
+      "sample": "fund_new",
+      "params": {
+        "start_date": "20260701",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "申报日期和最终成立日期属于不同生命周期，不能直接对照。",
+      "aligned_scope": false,
+      "ft_keys": 30,
+      "reference_keys": 1122,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 1122,
+      "only_ft_examples": [
+        "('中邮稳健甄选3个月持有期混合(FOF)A',)",
+        "('中邮稳健甄选3个月持有期混合(FOF)C',)",
+        "('中金聚合多元稳健3个月持有混合(FOF)A',)",
+        "('中金聚合多元稳健3个月持有混合(FOF)C',)",
+        "('先锋瑞盈增利债券发起A',)"
+      ],
+      "only_reference_examples": [
+        "('万家上证科创板成长交易型开放式指数证券投资基金发起式联接基金',)",
+        "('万家上证科创板芯片指数型发起式证券投资基金',)",
+        "('万家中证人工智能主题交易型开放式指数证券投资基金发起式联接基金',)",
+        "('万家中证新能源金属50交易型开放式指数证券投资基金',)",
+        "('万家中证港股通信息技术综合指数型证券投资基金',)"
+      ],
+      "fields": []
+    }
+  ],
+  "基金公司": [
+    {
+      "source": "Tushare",
+      "api": "fund_company",
+      "sample": "fund_company",
+      "params": {},
+      "error": null,
+      "note": "只核验基金管理人简称，基金数量按各自基金池计算。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 214,
+      "common": 18,
+      "ft_only": 12,
+      "reference_only": 196,
+      "only_ft_examples": [
+        "('万联资管',)",
+        "('上海证券',)",
+        "('东吴证券',)",
+        "('东方证券资管',)",
+        "('东海证券',)"
+      ],
+      "only_reference_examples": [
+        "('BMOGlobalAssetManagement',)",
+        "('DBPlatinumAdvisors',)",
+        "('ETFSecurities(HK)Limited',)",
+        "('PremiaPartners',)",
+        "('三星资产运用',)"
+      ],
+      "fields": []
+    }
+  ],
+  "基金总览": [
+    {
+      "source": "Tushare",
+      "api": "fund_nav",
+      "sample": "fund_nav",
+      "params": {
+        "ts_code": "000001.OF",
+        "start_date": "20261101",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "只尝试以基金代码定位。FtShare 样本缺净值交易日期，Tushare 多日值，不能直接拼接。",
+      "aligned_scope": false,
+      "ft_keys": 30,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 29,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000003',)",
+        "('000004',)",
+        "('000005',)",
+        "('000006',)",
+        "('000007',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "last_trade_day_unitnv",
+          "reference_field": "unit_nav",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 1,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "指数基础信息": [
+    {
+      "source": "Tushare",
+      "api": "index_basic",
+      "sample": "idx_csi",
+      "params": {
+        "market": "CSI"
+      },
+      "error": null,
+      "note": "只核对中证指数代码及简称，估值字段未验证。",
+      "aligned_scope": true,
+      "ft_keys": 99,
+      "reference_keys": 8000,
+      "common": 95,
+      "ft_only": 4,
+      "reference_only": 7905,
+      "only_ft_examples": [
+        "('CESA80',)",
+        "('H50042',)",
+        "('L11512',)",
+        "('L11641',)"
+      ],
+      "only_reference_examples": [
+        "('000012CNY030',)",
+        "('000013',)",
+        "('000124',)",
+        "('000140',)",
+        "('000171',)"
+      ],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 95,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 8,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000828',)",
+              "沪深300高贝塔",
+              "300高贝"
+            ],
+            [
+              "('000921',)",
+              "沪深300R价值",
+              "300R价值"
+            ],
+            [
+              "('930690',)",
+              "中证500硬件",
+              "500硬件"
+            ],
+            [
+              "('931478',)",
+              "苏州绿色发展(退市)",
+              "苏州绿色发展"
+            ],
+            [
+              "('931822',)",
+              "中证500金融",
+              "500金融"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/000300.SH",
+      "params": {
+        "stock_code": "000300.SH"
+      },
+      "error": null,
+      "note": "指数名称比对，不把QMT证券代码当成.CSI路由行情。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 1,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('000300',)"
+      ],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "InstrumentName",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "中证指数描述列表": [
+    {
+      "source": "Tushare",
+      "api": "index_basic",
+      "sample": "idx_basis",
+      "params": {
+        "market": "SSE"
+      },
+      "error": null,
+      "note": "仅上海指数代码及名称；中证定义文字未验。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 208,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 178,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('000011',)",
+        "('000012',)",
+        "('000022',)",
+        "('000023',)",
+        "('000038',)"
+      ],
+      "fields": [
+        {
+          "field": "index_name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 30,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 30,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('000001',)",
+              "上证综合指数",
+              "上证指数"
+            ],
+            [
+              "('000002',)",
+              "上证A股指数",
+              "A股指数"
+            ],
+            [
+              "('000003',)",
+              "上证B股指数",
+              "B股指数"
+            ],
+            [
+              "('000004',)",
+              "上证工业指数",
+              "工业指数"
+            ],
+            [
+              "('000005',)",
+              "上证商业指数",
+              "商业指数"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "指数权重列表": [
+    {
+      "source": "Tushare",
+      "api": "index_weight",
+      "sample": "idx_w",
+      "params": {
+        "index_code": "000300.SH",
+        "start_date": "20261001",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "同日同指数成份权重。",
+      "aligned_scope": true,
+      "ft_keys": 100,
+      "reference_keys": 300,
+      "common": 100,
+      "ft_only": 0,
+      "reference_only": 200,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('300750', '20261030')",
+        "('300760', '20261030')",
+        "('300803', '20261030')",
+        "('300832', '20261030')",
+        "('300866', '20261030')"
+      ],
+      "fields": [
+        {
+          "field": "weight",
+          "reference_field": "weight",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 100,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "index_weight",
+      "sample": "idx_w",
+      "params": {
+        "index_code": "000300.SH",
+        "start_date": "20261001",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "沪深300选同一截面，逐页读取。",
+      "aligned_scope": true,
+      "ft_keys": 300,
+      "reference_keys": 300,
+      "common": 300,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "weight",
+          "reference_field": "weight",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 300,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "申万指数历史分钟K线": [
+    {
+      "source": "Tushare",
+      "api": "sw_mins",
+      "sample": "sw_min",
+      "params": {
+        "ts_code": "801001.SI",
+        "freq": "1min",
+        "start_date": "2026-08-11 09:30:00",
+        "end_date": "2026-08-11 10:00:00"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 历史分钟行情。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('2026-08-1109:30:00',)",
+        "('2026-08-1109:31:00',)",
+        "('2026-08-1109:32:00',)",
+        "('2026-08-1109:33:00',)",
+        "('2026-08-1109:34:00',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富市场估值": [
+    {
+      "source": "Tushare",
+      "api": "index_dailybasic",
+      "sample": "idx_m",
+      "params": {
+        "ts_code": "000300.SH",
+        "start_date": "20261001",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "指数估值供应商可能有总体法及聚合差；不与全市场字段混用。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 28,
+      "common": 28,
+      "ft_only": 2,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20260929',)",
+        "('20260930',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "pe_ttm",
+          "reference_field": "pe_ttm",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 28,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 28,
+          "max_abs_diff": 20.0624,
+          "examples": [
+            [
+              "('20261008',)",
+              "33.2458",
+              "13.1834"
+            ],
+            [
+              "('20261009',)",
+              "33.235",
+              "13.191"
+            ],
+            [
+              "('20261012',)",
+              "32.2422",
+              "13.2208"
+            ],
+            [
+              "('20261013',)",
+              "32.0767",
+              "13.2175"
+            ],
+            [
+              "('20261014',)",
+              "31.2278",
+              "13.1357"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "温州民间融资综合利率指数日度": [
+    {
+      "source": "Tushare",
+      "api": "wz_index",
+      "sample": "wz",
+      "params": {
+        "start_date": "20260701",
+        "end_date": "20260731"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 23,
+      "reference_keys": 23,
+      "common": 23,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "comp_rate",
+          "reference_field": "comp_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 23,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 2,
+          "max_abs_diff": 2.04,
+          "examples": [
+            [
+              "('20260701',)",
+              "12.56",
+              "11.4"
+            ],
+            [
+              "('20260728',)",
+              "7.06",
+              "9.1"
+            ]
+          ]
+        },
+        {
+          "field": "center_rate",
+          "reference_field": "center_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 23,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "micro_rate",
+          "reference_field": "micro_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 23,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "m1_rate",
+          "reference_field": "m1_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 16,
+          "unavailable": 7,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.29,
+          "examples": [
+            [
+              "('20260728',)",
+              "6.16",
+              "6.45"
+            ]
+          ]
+        },
+        {
+          "field": "m3_rate",
+          "reference_field": "m3_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 15,
+          "unavailable": 8,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "m6_rate",
+          "reference_field": "m6_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 16,
+          "unavailable": 7,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "m12_rate",
+          "reference_field": "m12_rate",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 16,
+          "unavailable": 7,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "国际基准利率日度": [
+    {
+      "source": "Tushare",
+      "api": "libor",
+      "sample": "lib",
+      "params": {
+        "start_date": "20260701",
+        "end_date": "20260731",
+        "curr_type": "USD"
+      },
+      "error": null,
+      "note": "FtShare 2026 USD 取样，旧 LIBOR 已停，不能把不同基准的利率视为同名同口径。",
+      "aligned_scope": false,
+      "ft_keys": 19,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 19,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20260701',)",
+        "('20260702',)",
+        "('20260706',)",
+        "('20260707',)",
+        "('20260708',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "中债收益率曲线日度": [
+    {
+      "source": "Tushare",
+      "api": "yc_cb",
+      "sample": "bond",
+      "params": {
+        "ts_code": "1001.CB",
+        "curve_type": "0",
+        "start_date": "20260701",
+        "end_date": "20260731"
+      },
+      "error": "权限拒绝",
+      "note": "当前 Tushare 账号拒绝；默认 FtShare 样本是中短期票据 AAA，与国债曲线不可直接相比。",
+      "aligned_scope": false,
+      "ft_keys": 22,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 22,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20260701',)",
+        "('20260702',)",
+        "('20260703',)",
+        "('20260706',)",
+        "('20260707',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "东方财富美股日OHLC": [
+    {
+      "source": "Tushare",
+      "api": "us_daily",
+      "sample": "aapl",
+      "params": {
+        "ts_code": "AAPL",
+        "trade_date": "20261113"
+      },
+      "error": null,
+      "note": "FtShare 示例为 fqt=1 前复权，单日与原始价可诊断，前复权全序列需 us_daily_adj。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "us_daily_adj",
+      "sample": "aapl_adj",
+      "params": {
+        "ts_code": "AAPL",
+        "trade_date": "20261113"
+      },
+      "error": "权限拒绝",
+      "note": "同类复权查询权限测试。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20261113',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富美股列表": [
+    {
+      "source": "Tushare",
+      "api": "us_basic",
+      "sample": "us_basic",
+      "params": {
+        "classify": "EQ",
+        "exchange": "NAS",
+        "limit": 12000
+      },
+      "error": null,
+      "note": "标的名可对照，最新价格和热度等归属行情。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('AACG',)",
+        "('AACI',)",
+        "('AACIU',)",
+        "('AACO',)",
+        "('AACOU',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "us_basic",
+      "sample": "us_basic_exact",
+      "params": {
+        "ts_code": "AACG"
+      },
+      "error": null,
+      "note": "AACG 身份可复查；行情价格及排名无同口径说明。",
+      "aligned_scope": true,
+      "ft_keys": 5,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 4,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('AACI',)",
+        "('AACIU',)",
+        "('AACO',)",
+        "('AACOU',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "name",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0,
+          "examples": [
+            [
+              "('AACG',)",
+              "ATACreativityGlobalADR",
+              "ATACreativityGlobalSponsoredADR"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "美国经济指标": [
+    {
+      "source": "Tushare",
+      "api": "us_pmi",
+      "sample": "us_pmi",
+      "params": {
+        "start_date": "20240101",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "FtShare 为 ISM 制造业。只有确认 Tushare 指标发布方也是 ISM 后才可判差。",
+      "aligned_scope": false,
+      "ft_keys": 322,
+      "reference_keys": 34,
+      "common": 34,
+      "ft_only": 288,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('200001',)",
+        "('200002',)",
+        "('200003',)",
+        "('200004',)",
+        "('200005',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "current_value",
+          "reference_field": "value",
+          "tolerance": 0.051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 34,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "中国期货基础数据": [
+    {
+      "source": "Tushare",
+      "api": "fut_basic",
+      "sample": "fut_sh",
+      "params": {
+        "exchange": "SHFE",
+        "fut_type": "2"
+      },
+      "error": null,
+      "note": "仅 SHFE 铜合约；当前列表可能排除到期合约。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 40,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 40,
+      "only_ft_examples": [
+        "('CU2609',)"
+      ],
+      "only_reference_examples": [
+        "('AD',)",
+        "('ADL',)",
+        "('AG',)",
+        "('AGL',)",
+        "('AL',)"
+      ],
+      "fields": [
+        {
+          "field": "multiplier",
+          "reference_field": "multiplier",
+          "tolerance": 1e-05,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "list_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fut_basic",
+      "sample": "fut_one",
+      "params": {
+        "exchange": "SHFE",
+        "fut_type": "1",
+        "symbol": "CU2609"
+      },
+      "error": null,
+      "note": "SHFE 历史合约清单改用 fut_type=1。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 3613,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 3612,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('AD2511',)",
+        "('AD2512',)",
+        "('AD2601',)",
+        "('AD2602',)",
+        "('AD2603',)"
+      ],
+      "fields": [
+        {
+          "field": "multiplier",
+          "reference_field": "multiplier",
+          "tolerance": 1e-05,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 1,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "list_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "中国期货列表": [
+    {
+      "source": "Tushare",
+      "api": "fut_basic",
+      "sample": "fut_cn",
+      "params": {
+        "exchange": "CFFEX",
+        "fut_type": "2"
+      },
+      "error": null,
+      "note": "当前 CFFEX 与历史列表有时间差，代码重叠只能作旁证。",
+      "aligned_scope": false,
+      "ft_keys": 28,
+      "reference_keys": 36,
+      "common": 0,
+      "ft_only": 28,
+      "reference_only": 36,
+      "only_ft_examples": [
+        "('IC2608',)",
+        "('IC2609',)",
+        "('IC2612',)",
+        "('IC2703',)",
+        "('IF2608',)"
+      ],
+      "only_reference_examples": [
+        "('IC',)",
+        "('ICL',)",
+        "('ICL1',)",
+        "('ICL2',)",
+        "('ICL3',)"
+      ],
+      "fields": []
+    },
+    {
+      "source": "Tushare",
+      "api": "fut_basic",
+      "sample": "fut_cn1",
+      "params": {
+        "exchange": "CFFEX",
+        "fut_type": "1"
+      },
+      "error": null,
+      "note": "按上市至到期日期过滤 Tushare，覆盖范围仅 CFFEX 合约。",
+      "aligned_scope": true,
+      "ft_keys": 28,
+      "reference_keys": 696,
+      "common": 28,
+      "ft_only": 0,
+      "reference_only": 668,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('IC1505',)",
+        "('IC1506',)",
+        "('IC1507',)",
+        "('IC1508',)",
+        "('IC1509',)"
+      ],
+      "fields": []
+    }
+  ],
+  "期货合约涨跌停价": [
+    {
+      "source": "Tushare",
+      "api": "ft_limit",
+      "sample": "fut_limits",
+      "params": {
+        "ts_code": "A2609.DCE",
+        "trade_date": "20260721"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "up_limit",
+          "reference_field": "up_limit",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 5.0,
+          "examples": [
+            [
+              "('A2609', '20260721')",
+              "4975",
+              "4970.0"
+            ]
+          ]
+        },
+        {
+          "field": "down_limit",
+          "reference_field": "down_limit",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 5.0,
+          "examples": [
+            [
+              "('A2609', '20260721')",
+              "4413",
+              "4408.0"
+            ]
+          ]
+        },
+        {
+          "field": "m_ratio",
+          "reference_field": "m_ratio",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "南华期货指数日K线": [
+    {
+      "source": "Tushare",
+      "api": "fut_index_daily",
+      "sample": "fut_nh",
+      "params": {
+        "ts_code": "AD.NH",
+        "start_date": "20260820",
+        "end_date": "20260831"
+      },
+      "error": null,
+      "note": "代码 AD.NH 未取回记录；不能推定同系列全部无数据。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20260821',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fut_index_daily",
+      "sample": "nh_cu",
+      "params": {
+        "ts_code": "CU.NH",
+        "start_date": "20260820",
+        "end_date": "20260824"
+      },
+      "error": null,
+      "note": "同日南华沪铜指数 CU_NH 与 CU.NH。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 3,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 2,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20260820',)",
+        "('20260824',)"
+      ],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.0031,
+          "examples": [
+            [
+              "('20260821',)",
+              "8733.9700",
+              "8733.9731"
+            ]
+          ]
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.0009,
+          "examples": [
+            [
+              "('20260821',)",
+              "8855.7000",
+              "8855.7009"
+            ]
+          ]
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.0019,
+          "examples": [
+            [
+              "('20260821',)",
+              "8732.3300",
+              "8732.3281"
+            ]
+          ]
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 0.0037,
+          "examples": [
+            [
+              "('20260821',)",
+              "8843.3600",
+              "8843.3637"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "期货主要品种交易周报": [
+    {
+      "source": "Tushare",
+      "api": "fut_weekly_detail",
+      "sample": "fut_week",
+      "params": {
+        "start_week": "202628",
+        "end_week": "202630",
+        "prd": "AL,CU",
+        "exchange": "SHFE"
+      },
+      "error": null,
+      "note": "",
+      "aligned_scope": true,
+      "ft_keys": 2,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 2,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('202628', 'AL')",
+        "('202628', 'CU')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "vol",
+          "reference_field": "vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "amount",
+          "reference_field": "amount",
+          "tolerance": 0.011,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "mc_close",
+          "reference_field": "mc_close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "fut_weekly_detail",
+      "sample": "fut_week_any",
+      "params": {
+        "week": "202628"
+      },
+      "error": null,
+      "note": "现有账号查询同周返回空。",
+      "aligned_scope": true,
+      "ft_keys": 2,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 2,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('202628', 'AL')",
+        "('202628', 'CU')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "vol",
+          "reference_field": "vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股指期货与指数深度行情": [
+    {
+      "source": "Tushare",
+      "api": "fut_daily",
+      "sample": "fut_if",
+      "params": {
+        "trade_date": "20261030",
+        "exchange": "CFFEX"
+      },
+      "error": null,
+      "note": "只核验同日 IF 合约收盘价、成交量和持仓量，基差衍生列另验。",
+      "aligned_scope": true,
+      "ft_keys": 4,
+      "reference_keys": 64,
+      "common": 4,
+      "ft_only": 0,
+      "reference_only": 60,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('IC', '20261030')",
+        "('IC2611', '20261030')",
+        "('IC2612', '20261030')",
+        "('IC2703', '20261030')",
+        "('IC2706', '20261030')"
+      ],
+      "fields": [
+        {
+          "field": "price",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "volume",
+          "reference_field": "vol",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "open_interest",
+          "reference_field": "oi",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "上金所现货品种": [
+    {
+      "source": "Tushare",
+      "api": "sge_basic",
+      "sample": "au_basic",
+      "params": {},
+      "error": null,
+      "note": "Tushare 名录只有在售品种子集，部分合约历史上架日期不在字段中。",
+      "aligned_scope": true,
+      "ft_keys": 19,
+      "reference_keys": 12,
+      "common": 9,
+      "ft_only": 10,
+      "reference_only": 3,
+      "only_ft_examples": [
+        "('AG999',)",
+        "('AG9999',)",
+        "('AU50G',)",
+        "('AU995',)",
+        "('AU9995',)"
+      ],
+      "only_reference_examples": [
+        "('AU99',)",
+        "('IAU99',)",
+        "('PT99',)"
+      ],
+      "fields": [
+        {
+          "field": "listed_date",
+          "reference_field": "list_date",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 9,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "全市场公告列表": [
+    {
+      "source": "Tushare",
+      "api": "anns_d",
+      "sample": "allann",
+      "params": {
+        "ann_date": "20261116"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 公告镜像权限检查；招股书和定期报告要筛选公告类型。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('000055', '关于2026年限制性股票激励计划授予登记完成的公告')",
+        "('001359', '关于2026年股票期权与限制性股票激励计划首次授予股票期权登记完成的公告')",
+        "('002187', '股票交易异常波动公告')",
+        "('002340', '关于2024年限制性股票激励计划第二个解除限售期解除限售股份上市流通的提示性公告')",
+        "('002431', '关于公司启动庭外重组事项的公告')"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "招股书列表": [
+    {
+      "source": "Tushare",
+      "api": "anns_d",
+      "sample": "ipo_reports",
+      "params": {
+        "ts_code": "603448.SH",
+        "ann_date": "20260901"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 公告镜像权限检查；招股书和定期报告要筛选公告类型。",
+      "aligned_scope": true,
+      "ft_keys": 6,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 6,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('301699', '洛轴股份：首次公开发行股票并在创业板上市招股说明书')",
+        "('601091', '沈鼓集团首次公开发行股票并在主板上市招股意向书')",
+        "('601091', '沈鼓集团首次公开发行股票并在主板上市招股意向书提示性公告')",
+        "('601091', '沈鼓集团首次公开发行股票并在主板上市招股意向书附录')",
+        "('603448', '天博智能首次公开发行股票并在主板上市招股说明书')"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "报告公告列表": [
+    {
+      "source": "Tushare",
+      "api": "anns_d",
+      "sample": "ann600000",
+      "params": {
+        "ts_code": "600000.SH",
+        "ann_date": "20260828"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 公告镜像权限检查；招股书和定期报告要筛选公告类型。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "定期报告列表": [
+    {
+      "source": "Tushare",
+      "api": "anns_d",
+      "sample": "ann600000",
+      "params": {
+        "ts_code": "600000.SH",
+        "ann_date": "20260828"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 公告镜像权限检查；招股书和定期报告要筛选公告类型。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    },
+    {
+      "source": "Tushare",
+      "api": "disclosure_date",
+      "sample": "ann_dates",
+      "params": {
+        "ts_code": "000001.SZ",
+        "end_date": "20251231"
+      },
+      "error": null,
+      "note": "Tushare披露计划可访问；FtShare 免费定期报告列表持续返回403。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 1,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('000001',)"
+      ],
+      "fields": []
+    }
+  ],
+  "股东大会": [
+    {
+      "source": "Tushare",
+      "api": "anns_d",
+      "sample": "allann",
+      "params": {
+        "ann_date": "20261116"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 公告镜像权限检查；招股书和定期报告要筛选公告类型。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "百度财经日历": [
+    {
+      "source": "Tushare",
+      "api": "eco_cal",
+      "sample": "ecocal",
+      "params": {
+        "start_date": "20260617",
+        "end_date": "20260618"
+      },
+      "error": null,
+      "note": "同日仅精确事件名尝试；中英文标题、时区与覆盖不同，不能视作一一对应。",
+      "aligned_scope": false,
+      "ft_keys": 29,
+      "reference_keys": 97,
+      "common": 0,
+      "ft_only": 29,
+      "reference_only": 97,
+      "only_ft_examples": [
+        "('新西兰第一季度滚动年度经常账户收支(亿纽元)',)",
+        "('新西兰第一季度经常帐(亿纽元)',)",
+        "('新西兰第二季度西太平洋消费者信心指数',)",
+        "('美国6月15日COMEX白银库存-每日更新(百盎司)',)",
+        "('美国6月15日COMEX白银库存变动-每日(百盎司)',)"
+      ],
+      "only_reference_examples": [
+        "('CPIH(年度)',)",
+        "('亚特兰大联储GDPNow经济增长预测(第二季度)',)",
+        "('加拿大新屋价格指数月率(%)(月度)(五月)',)",
+        "('南非CPI年率(%)(年度)(五月)',)",
+        "('南非CPI月率(%)(月度)(五月)',)"
+      ],
+      "fields": []
+    }
+  ],
+  "华尔街见闻财经日历": [
+    {
+      "source": "Tushare",
+      "api": "eco_cal",
+      "sample": "ecocal",
+      "params": {
+        "start_date": "20260617",
+        "end_date": "20260618"
+      },
+      "error": null,
+      "note": "同日仅精确事件名尝试；中英文标题、时区与覆盖不同，不能视作一一对应。",
+      "aligned_scope": false,
+      "ft_keys": 30,
+      "reference_keys": 97,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 97,
+      "only_ft_examples": [
+        "('2026陆家嘴论坛将于6月17日至18日召开',)",
+        "('4月DCLG房价指数同比',)",
+        "('4月商业库存环比',)",
+        "('4月核心机械订单同比',)",
+        "('4月核心机械订单环比',)"
+      ],
+      "only_reference_examples": [
+        "('CPIH(年度)',)",
+        "('亚特兰大联储GDPNow经济增长预测(第二季度)',)",
+        "('加拿大新屋价格指数月率(%)(月度)(五月)',)",
+        "('南非CPI年率(%)(年度)(五月)',)",
+        "('南非CPI月率(%)(月度)(五月)',)"
+      ],
+      "fields": []
+    }
+  ],
+  "交易日历": [
+    {
+      "source": "Tushare",
+      "api": "hk_tradecal",
+      "sample": "hkcal",
+      "params": {
+        "start_date": "20250101",
+        "end_date": "20261113",
+        "is_open": "1"
+      },
+      "error": null,
+      "note": "香港交易日历；按开市日期集合比对。",
+      "aligned_scope": true,
+      "ft_keys": 460,
+      "reference_keys": 460,
+      "common": 460,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "股票基础信息": [
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/000001.SZ",
+      "params": {
+        "stock_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "证券名、上市日。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "InstrumentName",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "listing_date",
+          "reference_field": "OpenDate",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/600519.SH",
+      "params": {
+        "stock_code": "600519.SH"
+      },
+      "error": null,
+      "note": "证券名、上市日。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "name",
+          "reference_field": "InstrumentName",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "listing_date",
+          "reference_field": "OpenDate",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 1,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "A股行情列表": [
+    {
+      "source": "QMT",
+      "api": "tick",
+      "sample": "tick",
+      "params": {
+        "stock_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "2026-11-16 同日收盘快照，A 股列表内 000001 样本。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "close",
+          "reference_field": "lastPrice",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "rt_k",
+      "sample": "rtk",
+      "params": {
+        "ts_code": "000001.SZ"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 同时点实时权限探测。",
+      "aligned_scope": true,
+      "ft_keys": 0,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "股票列表": [
+    {
+      "source": "QMT",
+      "api": "sector_stocks",
+      "sample": "sector/沪深A股",
+      "params": {
+        "sector_name": "沪深A股"
+      },
+      "error": null,
+      "note": "当前市场前页代码身份样本，不判断全覆盖。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 5224,
+      "common": 30,
+      "ft_only": 0,
+      "reference_only": 5194,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('000049',)",
+        "('000050',)",
+        "('000055',)",
+        "('000056',)",
+        "('000058',)"
+      ],
+      "fields": []
+    }
+  ],
+  "股票分红记录": [
+    {
+      "source": "QMT",
+      "api": "dividends",
+      "sample": "dividends/000001.SZ",
+      "params": {
+        "stock_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "只对比外部事件经共同除权日的每股现金股利。",
+      "aligned_scope": true,
+      "ft_keys": 6,
+      "reference_keys": 30,
+      "common": 6,
+      "ft_only": 0,
+      "reference_only": 24,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('19910502',)",
+        "('19930524',)",
+        "('19940711',)",
+        "('19950925',)",
+        "('19960527',)"
+      ],
+      "fields": [
+        {
+          "field": "cash_dividend_ratio",
+          "reference_field": "interest",
+          "tolerance": 1.1e-05,
+          "unit_multiplier": 1,
+          "checked": 6,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "dividends",
+      "sample": "dividends/600519.SH",
+      "params": {
+        "stock_code": "600519.SH"
+      },
+      "error": null,
+      "note": "只对比外部事件经共同除权日的每股现金股利。",
+      "aligned_scope": true,
+      "ft_keys": 5,
+      "reference_keys": 30,
+      "common": 5,
+      "ft_only": 0,
+      "reference_only": 25,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20020725',)",
+        "('20030714',)",
+        "('20040701',)",
+        "('20050805',)",
+        "('20060519',)"
+      ],
+      "fields": [
+        {
+          "field": "cash_dividend_ratio",
+          "reference_field": "interest",
+          "tolerance": 1.1e-05,
+          "unit_multiplier": 1,
+          "checked": 5,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "东方财富ETF资金流": [
+    {
+      "source": "QMT",
+      "api": "market_data",
+      "sample": "fundbar",
+      "params": {
+        "stock_code": "159231.SZ",
+        "period": "1d",
+        "start_time": "20260921",
+        "end_time": "20260921",
+        "count": -1,
+        "dividend_type": "none",
+        "fill_data": "false"
+      },
+      "error": null,
+      "note": "仅同日标的收盘价；QMT 不提供东方财富大单口径。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "Tushare",
+      "api": "moneyflow_ind_dc",
+      "sample": "dc_ind",
+      "params": {
+        "trade_date": "20261116",
+        "content_type": "行业"
+      },
+      "error": null,
+      "note": "Tushare 板块资金流接口是板块粒度，不能当 ETF 单只资金流。",
+      "aligned_scope": false,
+      "ft_keys": 0,
+      "reference_keys": 1,
+      "common": 0,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "1"
+      ],
+      "fields": []
+    }
+  ],
+  "A股利润表": [
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "000001.SZ，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 4,
+      "reference_keys": 11,
+      "common": 4,
+      "ft_only": 0,
+      "reference_only": 7,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '20240420')",
+        "('20240630', '20240816')",
+        "('20240930', '20241019')",
+        "('20241231', '20250315')",
+        "('20250331', '20250419')"
+      ],
+      "fields": [
+        {
+          "field": "parcomp_n_profit",
+          "reference_field": "net_profit_excl_min_int_inc",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "600519.SH，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 4,
+      "reference_keys": 11,
+      "common": 4,
+      "ft_only": 0,
+      "reference_only": 7,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '20240427')",
+        "('20240630', '20240809')",
+        "('20240930', '20241026')",
+        "('20241231', '20250403')",
+        "('20250331', '20250430')"
+      ],
+      "fields": [
+        {
+          "field": "parcomp_n_profit",
+          "reference_field": "net_profit_excl_min_int_inc",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "A股资产负债表": [
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "000001.SZ，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 10,
+      "reference_keys": 11,
+      "common": 10,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20241231', '20250315')"
+      ],
+      "fields": [
+        {
+          "field": "t_assets",
+          "reference_field": "tot_assets",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 10,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "600519.SH，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 10,
+      "reference_keys": 11,
+      "common": 10,
+      "ft_only": 0,
+      "reference_only": 1,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20241231', '20250403')"
+      ],
+      "fields": [
+        {
+          "field": "t_assets",
+          "reference_field": "tot_assets",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 10,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "A股现金流量表": [
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "000001.SZ，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 4,
+      "reference_keys": 15,
+      "common": 4,
+      "ft_only": 0,
+      "reference_only": 11,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '20240420')",
+        "('20240630', '20240816')",
+        "('20240630', '20250823')",
+        "('20240930', '20241019')",
+        "('20240930', '20251025')"
+      ],
+      "fields": [
+        {
+          "field": "net_oper_cash_flow",
+          "reference_field": "net_cash_flows_oper_act",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "600519.SH，只比对同报告期与同版本披露日期。",
+      "aligned_scope": true,
+      "ft_keys": 4,
+      "reference_keys": 11,
+      "common": 4,
+      "ft_only": 0,
+      "reference_only": 7,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '20240427')",
+        "('20240630', '20240809')",
+        "('20240930', '20241026')",
+        "('20241231', '20250403')",
+        "('20250331', '20250430')"
+      ],
+      "fields": [
+        {
+          "field": "net_oper_cash_flow",
+          "reference_field": "net_cash_flows_oper_act",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 4,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "十大股东": [
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "FtShare 的 publish_date 字段样本为报告期末；按报告期比数额，不能把该日期作为公告日。",
+      "aligned_scope": true,
+      "ft_keys": 10,
+      "reference_keys": 110,
+      "common": 10,
+      "ft_only": 0,
+      "reference_only": 100,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '中国工商银行股份有限公司-华泰柏瑞沪深300交易型开放式指数证券投资基金')",
+        "('20240331', '中国平安人寿保险股份有限公司-传统-普通保险产品')",
+        "('20240331', '中国平安人寿保险股份有限公司-自有资金')",
+        "('20240331', '中国平安保险(集团)股份有限公司-集团本级-自有资金')",
+        "('20240331', '中国建设银行股份有限公司-易方达沪深300交易型开放式指数发起式证券投资基金')"
+      ],
+      "fields": [
+        {
+          "field": "shareholding",
+          "reference_field": "quantity",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 10,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "十大流通股东": [
+    {
+      "source": "QMT",
+      "api": "financial/query",
+      "sample": "finance",
+      "params": {},
+      "error": null,
+      "note": "FtShare 的 publish_date 字段样本为报告期末；按报告期比数额，不能把该日期作为公告日。",
+      "aligned_scope": true,
+      "ft_keys": 10,
+      "reference_keys": 110,
+      "common": 10,
+      "ft_only": 0,
+      "reference_only": 100,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331', '中国工商银行股份有限公司-华泰柏瑞沪深300交易型开放式指数证券投资基金')",
+        "('20240331', '中国平安人寿保险股份有限公司-传统-普通保险产品')",
+        "('20240331', '中国平安人寿保险股份有限公司-自有资金')",
+        "('20240331', '中国平安保险(集团)股份有限公司-集团本级-自有资金')",
+        "('20240331', '中国建设银行股份有限公司-易方达沪深300交易型开放式指数发起式证券投资基金')"
+      ],
+      "fields": [
+        {
+          "field": "shareholding",
+          "reference_field": "quantity",
+          "tolerance": 1,
+          "unit_multiplier": 1,
+          "checked": 10,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "市场行情快照": [
+    {
+      "source": "Tushare",
+      "api": "daily_info",
+      "sample": "sh_total",
+      "params": {
+        "trade_date": "20261116",
+        "ts_code": "SH"
+      },
+      "error": null,
+      "note": "daily_info 为分交易所统计；单日请求无数据，无法验证 FtShare 全市场涨跌分布。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "1"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "股权质押汇总": [
+    {
+      "source": "Tushare",
+      "api": "pledge_stat",
+      "sample": "pledge_all",
+      "params": {
+        "end_date": "20261113"
+      },
+      "error": null,
+      "note": "个股 Tushare 质押数可聚合；全市场比例仍缺一致分母。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "基金份额": [
+    {
+      "source": "Tushare",
+      "api": "fund_share",
+      "sample": "fund_share_exact",
+      "params": {
+        "ts_code": "000001.OF",
+        "start_date": "20240101",
+        "end_date": "20261116"
+      },
+      "error": null,
+      "note": "华夏成长按报告期；万份换算为份。",
+      "aligned_scope": true,
+      "ft_keys": 3,
+      "reference_keys": 9,
+      "common": 3,
+      "ft_only": 0,
+      "reference_only": 6,
+      "only_ft_examples": [],
+      "only_reference_examples": [
+        "('20240331',)",
+        "('20240630',)",
+        "('20240930',)",
+        "('20241231',)",
+        "('20250331',)"
+      ],
+      "fields": [
+        {
+          "field": "fund_share",
+          "reference_field": "fd_share",
+          "tolerance": 100,
+          "unit_multiplier": 10000,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0.28,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "期货仓单日报": [
+    {
+      "source": "Tushare",
+      "api": "fut_wsr",
+      "sample": "fut_wsr_any",
+      "params": {
+        "trade_date": "20260721",
+        "symbol": "CU"
+      },
+      "error": null,
+      "note": "同日同铜品种无记录。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('CU', '上海裕强')",
+        "('CU', '上港云仓安达')",
+        "('CU', '上港云仓常州')",
+        "('CU', '上港云仓闵行')",
+        "('CU', '世天威外高桥')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "vol",
+          "reference_field": "vol",
+          "tolerance": 0,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "股票资金流向": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow",
+      "sample": "money",
+      "params": {
+        "ts_code": "002396.SZ",
+        "trade_date": "20260828"
+      },
+      "error": null,
+      "note": "通用资金流和 FtShare 15:30 主力净流入口径不同，值不等同。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "net_inflow_main",
+          "reference_field": "net_mf_amount",
+          "tolerance": 1,
+          "unit_multiplier": 10000,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 1,
+          "max_abs_diff": 2215465265.22,
+          "examples": [
+            [
+              "1",
+              "759746565.22",
+              "-1455718700.00"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "北向资金交易": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_hsgt",
+      "sample": "north",
+      "params": {
+        "trade_date": "20260828"
+      },
+      "error": null,
+      "note": "FtShare 返回成交总额或买卖明细，Tushare 流向字段不提供同口径总成交和笔数。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "南向资金交易": [
+    {
+      "source": "Tushare",
+      "api": "moneyflow_hsgt",
+      "sample": "north",
+      "params": {
+        "trade_date": "20260828"
+      },
+      "error": null,
+      "note": "FtShare 返回成交总额或买卖明细，Tushare 流向字段不提供同口径总成交和笔数。",
+      "aligned_scope": false,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "深交所可转债协议成交": [
+    {
+      "source": "Tushare",
+      "api": "bond_blk_detail",
+      "sample": "bond_123247",
+      "params": {
+        "ts_code": "123247.SZ",
+        "trade_date": "20260831"
+      },
+      "error": null,
+      "note": "Tushare 深交所大宗逐笔按标的日汇总；可能与协议成交加盘后合计覆盖不同。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "turnover_10k_yuan",
+          "reference_field": "amount",
+          "tolerance": 0.05,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "深交所可转债定向成交": [
+    {
+      "source": "Tushare",
+      "api": "bond_blk_detail",
+      "sample": "bond_124024",
+      "params": {
+        "ts_code": "124024.SZ",
+        "trade_date": "20250912"
+      },
+      "error": null,
+      "note": "Tushare 深交所大宗逐笔按标的日汇总；可能与协议成交加盘后合计覆盖不同。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 1,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('124024', '20250912')"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "turnover_10k_yuan",
+          "reference_field": "amount",
+          "tolerance": 0.05,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "贵金属价格": [
+    {
+      "source": "Tushare",
+      "api": "fx_daily",
+      "sample": "precious_fx",
+      "params": {
+        "ts_code": "XAUUSD.FXCM",
+        "start_date": "20260615",
+        "end_date": "20260617"
+      },
+      "error": null,
+      "note": "XAUUSD 同日但源、买卖侧、区间收盘时点未知。保留差值，不能判定源错误。",
+      "aligned_scope": false,
+      "ft_keys": 3,
+      "reference_keys": 3,
+      "common": 3,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "value",
+          "reference_field": "bid_close",
+          "tolerance": 0.02,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 3,
+          "max_abs_diff": 74.16,
+          "examples": [
+            [
+              "('20260615',)",
+              "4309.56",
+              "4330.99"
+            ],
+            [
+              "('20260616',)",
+              "4330.98",
+              "4256.82"
+            ],
+            [
+              "('20260617',)",
+              "4258.77",
+              "4209.08"
+            ]
+          ]
+        },
+        {
+          "field": "value",
+          "reference_field": "ask_close",
+          "tolerance": 0.02,
+          "unit_multiplier": 1,
+          "checked": 3,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 3,
+          "max_abs_diff": 73.26,
+          "examples": [
+            [
+              "('20260615',)",
+              "4309.56",
+              "4331.89"
+            ],
+            [
+              "('20260616',)",
+              "4330.98",
+              "4257.72"
+            ],
+            [
+              "('20260617',)",
+              "4258.77",
+              "4209.98"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "单标的连续竞价成交量": [
+    {
+      "source": "Tushare",
+      "api": "rt_min_daily",
+      "sample": "minaday",
+      "params": {
+        "ts_code": "000001.SZ",
+        "freq": "1MIN"
+      },
+      "error": "权限拒绝",
+      "note": "Tushare 盘中分钟接口账号拒绝；该接口分钟线与去集合竞价口径需先核实。",
+      "aligned_scope": true,
+      "ft_keys": 30,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 30,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('1794792600000',)",
+        "('1794792660000',)",
+        "('1794792720000',)",
+        "('1794792780000',)",
+        "('1794792840000',)"
+      ],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "涨跌停价": [
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/000001.SZ",
+      "params": {
+        "stock_code": "000001.SZ"
+      },
+      "error": null,
+      "note": "当前交易日上下限与昨收。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "up_limit",
+          "reference_field": "UpStopPrice",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 1e-15,
+          "examples": []
+        },
+        {
+          "field": "down_limit",
+          "reference_field": "DownStopPrice",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "pre_close",
+          "reference_field": "PreClose",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/600519.SH",
+      "params": {
+        "stock_code": "600519.SH"
+      },
+      "error": null,
+      "note": "当前交易日上下限与昨收。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "up_limit",
+          "reference_field": "UpStopPrice",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "down_limit",
+          "reference_field": "DownStopPrice",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "pre_close",
+          "reference_field": "PreClose",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 1,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ],
+  "可转债列表": [
+    {
+      "source": "QMT",
+      "api": "instrument",
+      "sample": "instrument/127061.SZ",
+      "params": {
+        "stock_code": "127061.SZ"
+      },
+      "error": null,
+      "note": "只核验单只转债代码；单券 instrument 不能验证名录覆盖和正股映射。",
+      "aligned_scope": true,
+      "ft_keys": 1,
+      "reference_keys": 1,
+      "common": 1,
+      "ft_only": 0,
+      "reference_only": 0,
+      "only_ft_examples": [],
+      "only_reference_examples": [],
+      "fields": []
+    }
+  ],
+  "期货合约历史K线": [
+    {
+      "source": "QMT",
+      "api": "market_data",
+      "sample": "future",
+      "params": {
+        "stock_code": "a2611.DF",
+        "period": "1d",
+        "start_time": "20261008",
+        "end_time": "20261009",
+        "count": -1,
+        "dividend_type": "none",
+        "fill_data": "false"
+      },
+      "error": "HTTP Error 422: Unprocessable Content",
+      "note": "本机8002 对标准迅投期货后缀 a2611.DF 返回422，无法取得同口径行情。",
+      "aligned_scope": true,
+      "ft_keys": 2,
+      "reference_keys": 0,
+      "common": 0,
+      "ft_only": 2,
+      "reference_only": 0,
+      "only_ft_examples": [
+        "('20261008',)",
+        "('20261009',)"
+      ],
+      "only_reference_examples": [],
+      "fields": [
+        {
+          "field": "open",
+          "reference_field": "open",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "high",
+          "reference_field": "high",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "low",
+          "reference_field": "low",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        },
+        {
+          "field": "close",
+          "reference_field": "close",
+          "tolerance": 0.00051,
+          "unit_multiplier": 1,
+          "checked": 0,
+          "unavailable": 0,
+          "ambiguous": 0,
+          "mismatches": 0,
+          "max_abs_diff": 0,
+          "examples": []
+        }
+      ]
+    }
+  ]
+}

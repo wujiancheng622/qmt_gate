@@ -1,0 +1,828 @@
+{
+  "CPI": {
+    "ft_rows": 30,
+    "tu_rows": 30,
+    "keys_overlap": 30,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "national_cpi": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      },
+      "national_yoy": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0167,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      },
+      "national_mom": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0099,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      }
+    }
+  },
+  "PPI": {
+    "ft_rows": 30,
+    "tu_rows": 30,
+    "keys_overlap": 30,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "yoy": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      },
+      "mom": {
+        "checked": 27,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 3,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      }
+    }
+  },
+  "货币供应": {
+    "ft_rows": 30,
+    "tu_rows": 30,
+    "keys_overlap": 30,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "m0_current": {
+        "checked": 30,
+        "diff": 6,
+        "max_abs": 44.8,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.1,
+        "examples": [
+          [
+            "202408",
+            "119472.5700",
+            "119500.0"
+          ],
+          [
+            "202505",
+            "131258.5200",
+            "131300.0"
+          ],
+          [
+            "202507",
+            "132844.8000",
+            "132800.0"
+          ],
+          [
+            "202602",
+            "151436.4100",
+            "151400.0"
+          ],
+          [
+            "202603",
+            "147082.8100",
+            "147100.0"
+          ]
+        ]
+      },
+      "m1_current": {
+        "checked": 30,
+        "diff": 12,
+        "max_abs": 428559.48,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.1,
+        "examples": [
+          [
+            "202405",
+            "1064391.0000",
+            "646842.47"
+          ],
+          [
+            "202406",
+            "1089170.0000",
+            "660610.52"
+          ],
+          [
+            "202407",
+            "1051800.0000",
+            "632296.54"
+          ],
+          [
+            "202408",
+            "1049684.0000",
+            "630200.0"
+          ],
+          [
+            "202409",
+            "1055410.0000",
+            "628236.54"
+          ]
+        ]
+      },
+      "m2_current": {
+        "checked": 30,
+        "diff": 6,
+        "max_abs": 40.09,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.1,
+        "examples": [
+          [
+            "202408",
+            "3050461.2700",
+            "3050500.0"
+          ],
+          [
+            "202505",
+            "3257838.1100",
+            "3257800.0"
+          ],
+          [
+            "202507",
+            "3299429.0600",
+            "3299400.0"
+          ],
+          [
+            "202602",
+            "3492159.9100",
+            "3492200.0"
+          ],
+          [
+            "202603",
+            "3538636.5300",
+            "3538600.0"
+          ]
+        ]
+      },
+      "m0_yoy": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0472,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      },
+      "m1_yoy": {
+        "checked": 30,
+        "diff": 7,
+        "max_abs": 4.3,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": [
+          [
+            "202405",
+            "-0.8000",
+            "-4.2"
+          ],
+          [
+            "202406",
+            "-1.7000",
+            "-5.0"
+          ],
+          [
+            "202407",
+            "-2.6000",
+            "-6.6"
+          ],
+          [
+            "202408",
+            "-3.0000",
+            "-7.3"
+          ],
+          [
+            "202409",
+            "-3.3000",
+            "-7.4"
+          ]
+        ]
+      },
+      "m2_yoy": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.047,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      }
+    }
+  },
+  "GDP": {
+    "ft_rows": 27,
+    "tu_rows": 27,
+    "keys_overlap": 27,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "gdp": {
+        "checked": 27,
+        "diff": 3,
+        "max_abs": 1017.3,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.51,
+        "examples": [
+          [
+            "2024Q2",
+            "633599.4000",
+            "633110.6"
+          ],
+          [
+            "2024Q3",
+            "975357.4000",
+            "974553.8"
+          ],
+          [
+            "2024Q4",
+            "1349083.5000",
+            "1348066.2"
+          ]
+        ]
+      },
+      "gdp_yoy": {
+        "checked": 27,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.051,
+        "examples": []
+      },
+      "primary": {
+        "checked": 27,
+        "diff": 6,
+        "max_abs": 221.9,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.51,
+        "examples": [
+          [
+            "2024Q2",
+            "30468.8000",
+            "30533.1"
+          ],
+          [
+            "2024Q3",
+            "57363.6000",
+            "57497.5"
+          ],
+          [
+            "2024Q4",
+            "91413.9000",
+            "91635.8"
+          ],
+          [
+            "2025Q1",
+            "11712.8000",
+            "11729.8"
+          ],
+          [
+            "2025Q2",
+            "31171.8000",
+            "31234.8"
+          ]
+        ]
+      },
+      "secondary": {
+        "checked": 27,
+        "diff": 6,
+        "max_abs": 1781.7,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.51,
+        "examples": [
+          [
+            "2024Q2",
+            "233253.0000",
+            "232427.0"
+          ],
+          [
+            "2024Q3",
+            "356492.0000",
+            "355237.3"
+          ],
+          [
+            "2024Q4",
+            "492087.1000",
+            "490305.4"
+          ],
+          [
+            "2025Q1",
+            "111902.9000",
+            "111549.3"
+          ],
+          [
+            "2025Q2",
+            "239050.2000",
+            "238262.6"
+          ]
+        ]
+      },
+      "tertiary": {
+        "checked": 27,
+        "diff": 6,
+        "max_abs": 542.4,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.51,
+        "examples": [
+          [
+            "2024Q2",
+            "369877.5000",
+            "370150.5"
+          ],
+          [
+            "2024Q3",
+            "561501.8000",
+            "561819.0"
+          ],
+          [
+            "2024Q4",
+            "765582.5000",
+            "766124.9"
+          ],
+          [
+            "2025Q1",
+            "195142.3000",
+            "195187.3"
+          ],
+          [
+            "2025Q2",
+            "390313.8000",
+            "390364.3"
+          ]
+        ]
+      }
+    }
+  },
+  "SHIBOR日度利率": {
+    "ft_rows": 23,
+    "tu_rows": 23,
+    "keys_overlap": 23,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "on_rate": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "w1": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "w2": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "m1": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "m3": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "m6": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "m9": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "y1": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      }
+    }
+  },
+  "LPR": {
+    "ft_rows": 84,
+    "tu_rows": 84,
+    "keys_overlap": 84,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "lpr_1y": {
+        "checked": 84,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      },
+      "lpr_5y": {
+        "checked": 84,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      }
+    }
+  },
+  "交易所融资融券汇总日度": {
+    "ft_rows": 23,
+    "tu_rows": 23,
+    "keys_overlap": 23,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {
+      "rzye": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "rzmre": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "rzche": {
+        "checked": 23,
+        "diff": 23,
+        "max_abs": 73649548.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": [
+          [
+            "20260701",
+            "192728931916.0",
+            "192691809092.0"
+          ],
+          [
+            "20260702",
+            "163921688601.0",
+            "163900786681.0"
+          ],
+          [
+            "20260703",
+            "157212437719.0",
+            "157179008289.0"
+          ],
+          [
+            "20260706",
+            "146079696260.0",
+            "146046122064.0"
+          ],
+          [
+            "20260707",
+            "121933711984.0",
+            "121905946237.0"
+          ]
+        ]
+      },
+      "rqyl": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "rqylje": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "rqmcl": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "rzrqjyzl": {
+        "checked": 23,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      }
+    }
+  },
+  "融资融券明细": {
+    "ft_rows": 30,
+    "tu_rows": 4444,
+    "keys_overlap": 30,
+    "ft_only": [],
+    "tu_only": [
+      "000001.SZ",
+      "000002.SZ",
+      "000006.SZ",
+      "000008.SZ",
+      "000009.SZ",
+      "000012.SZ",
+      "000021.SZ",
+      "000025.SZ"
+    ],
+    "fields": {
+      "margin_trading_balance": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "margin_trading_buying_amount": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "margin_trading_repayment_amount": {
+        "checked": 30,
+        "diff": 1,
+        "max_abs": 52605762.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": [
+          [
+            "301689.SZ",
+            "11567761",
+            "64173523.0"
+          ]
+        ]
+      },
+      "securities_lending_balance_volume": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "securities_lending_selling_volume": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      },
+      "total_balance": {
+        "checked": 30,
+        "diff": 0,
+        "max_abs": 0.4,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 1.0,
+        "examples": []
+      }
+    }
+  },
+  "停牌列表": {
+    "ft_rows": 10,
+    "tu_rows": 10,
+    "keys_overlap": 10,
+    "ft_only": [],
+    "tu_only": [],
+    "fields": {}
+  },
+  "龙虎榜总览": {
+    "ft_rows": 30,
+    "tu_rows": 105,
+    "keys_overlap": 24,
+    "ft_only": [],
+    "tu_only": [
+      "000007.SZ",
+      "000010.SZ",
+      "000029.SZ",
+      "000078.SZ",
+      "000632.SZ",
+      "000672.SZ",
+      "000677.SZ",
+      "001211.SZ"
+    ],
+    "fields": {
+      "close": {
+        "checked": 24,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.00051,
+        "examples": []
+      },
+      "change_rate": {
+        "checked": 24,
+        "diff": 0,
+        "max_abs": 4.9897750516e-07,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 5.1e-05,
+        "examples": []
+      }
+    }
+  },
+  "股票曾用名": {
+    "ft_rows": 6,
+    "tu_rows": 6,
+    "keys_overlap": 5,
+    "ft_only": [
+      [
+        "自仪股份",
+        null,
+        "20010507"
+      ]
+    ],
+    "tu_only": [
+      [
+        "自仪股份",
+        "19940324",
+        "20010507"
+      ]
+    ],
+    "fields": {}
+  },
+  "股东人数": {
+    "ft_rows": 30,
+    "tu_rows": 5500,
+    "keys_overlap": 0,
+    "ft_only": [
+      [
+        "920876.BJ",
+        "20260930",
+        "20261029"
+      ],
+      [
+        "920879.BJ",
+        "20260930",
+        "20261028"
+      ],
+      [
+        "920885.BJ",
+        "20260930",
+        "20261027"
+      ],
+      [
+        "920892.BJ",
+        "20260930",
+        "20261030"
+      ],
+      [
+        "920895.BJ",
+        "20260930",
+        "20261029"
+      ],
+      [
+        "920896.BJ",
+        "20260930",
+        "20261022"
+      ],
+      [
+        "920906.BJ",
+        "20260930",
+        "20261028"
+      ],
+      [
+        "920914.BJ",
+        "20260930",
+        "20261023"
+      ]
+    ],
+    "tu_only": [
+      [
+        "000002.SZ",
+        "20260731",
+        "20260828"
+      ],
+      [
+        "000008.SZ",
+        "20260731",
+        "20260806"
+      ],
+      [
+        "000008.SZ",
+        "20260731",
+        "20260813"
+      ],
+      [
+        "000008.SZ",
+        "20260810",
+        "20260817"
+      ],
+      [
+        "000008.SZ",
+        "20260820",
+        "20260826"
+      ],
+      [
+        "000008.SZ",
+        "20260831",
+        "20260907"
+      ],
+      [
+        "000008.SZ",
+        "20260910",
+        "20260916"
+      ],
+      [
+        "000008.SZ",
+        "20260920",
+        "20260922"
+      ]
+    ],
+    "fields": {
+      "holder_num": {
+        "checked": 0,
+        "diff": 0,
+        "max_abs": 0.0,
+        "missing": 0,
+        "ambiguous": 0,
+        "tolerance": 0.0,
+        "examples": []
+      }
+    }
+  }
+}
