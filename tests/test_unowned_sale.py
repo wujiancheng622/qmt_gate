@@ -3,7 +3,7 @@
 import pytest
 from test_shared_execution_offline import FakeBroker, _broker_order, _broker_trade, make_coordinator  # noqa: F401
 
-from qmt_bridge.app.services.shared_account import OPERATOR
+from qmt_bridge.app.services.shared_account import OPERATOR, SharedAccountLedger
 from qmt_bridge.app.services.shared_execution import AccountBlocked, SharedOrderCoordinator, StrategyOrder
 
 
@@ -28,8 +28,8 @@ def _order(sender, strategy, request, security, quantity, direction=24, price="8
 
 def _row(ledger, security):
     with ledger._transaction() as db:
-        r = db.execute("SELECT owner,quantity,sellable FROM instruments WHERE security=?", (security,)).fetchone()
-    return tuple(r) if r else None
+        r = ledger._instrument(db, security)
+    return (r["owner"], r["quantity"], r["sellable"]) if r else None
 
 
 def _transfers(ledger, prefix):
@@ -114,7 +114,8 @@ def test_the_operator_stays_away_from_a_strategys_holding(make_coordinator):  # 
     with pytest.raises(AccountBlocked):
         _order(sender, OPERATOR, "x2", "600036.SH", 100, direction=23, price="42.00")
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('159915.SZ','ETF','UNASSIGNED',300,300,1)")   # blocked by the operator
+        SharedAccountLedger._put_exclusive(db, "159915.SZ", "ETF", "UNASSIGNED", 300, 300)
+        db.execute("UPDATE instruments SET blocked=1 WHERE security=?", ("159915.SZ",))   # blocked by the operator
     with pytest.raises(AccountBlocked):
         _order(sender, OPERATOR, "x3", "159915.SZ", 100)
     with pytest.raises(AccountBlocked):                           # nothing held at all
@@ -142,7 +143,7 @@ def test_an_unfilled_sale_hands_the_holding_back_too(make_coordinator):  # noqa:
 def test_the_quantity_noted_on_an_unowned_row_does_not_matter(make_coordinator):  # noqa: F811
     ledger, broker, sender = _sender(make_coordinator, {"118027.SH": 10})
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('118027.SH','ETF','UNASSIGNED',0,0,0)")      # stale note: bought more by hand
+        SharedAccountLedger._put_exclusive(db, "118027.SH", "ETF", "UNASSIGNED", 0, 0)      # stale note: bought more by hand
     _order(sender, OPERATOR, "n1", "118027.SH", 10)
     assert _row(ledger, "118027.SH") == (OPERATOR, 10, 0)         # lent at the broker's quantity, all reserved
 
@@ -151,7 +152,7 @@ def test_a_hand_buy_into_a_row_a_strategy_emptied_is_unowned_and_freezes_nothing
     """110081 on 2026-11-09: policy adopted and sold it (row policy/0), then 10 bonds were bought by hand."""
     ledger, broker, sender = _sender(make_coordinator, {"110081.SH": 10})
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('110081.SH','ETF','policy',0,0,0)")
+        SharedAccountLedger._put_exclusive(db, "110081.SH", "ETF", "policy", 0, 0)
     cash = _cash(ledger)
     intent = _order(sender, OPERATOR, "h1", "110081.SH", 10)      # the reconcile before the order frees the row
     assert not ledger.view("policy")["blocked"]

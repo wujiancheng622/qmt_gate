@@ -141,7 +141,7 @@ def test_receivable_mode_waits_for_confirmation(setup):
 def test_etf_dividend_is_always_receivable_and_unassigned_is_only_recorded(setup):
     ledger, broker, coordinator = setup()
     with _db(ledger) as db:
-        db.execute("UPDATE instruments SET quantity=1000 WHERE security='510300.SH'")
+        db.execute("UPDATE strategy_positions SET quantity=1000 WHERE security='510300.SH'")
     etf = record(ledger, "510300.SH", cash="0.123")
     assert etf["cash_state"] == "RECEIVABLE" and etf["cash_cents"] == 12300
     unassigned = record(ledger, "513300.SH", cash="0.1")
@@ -173,7 +173,7 @@ def test_bonus_shares_booked_when_broker_surplus_fits(setup):
     assert ledger.view("policy")["positions"][0]["quantity"] == 1000
     broker.extra["600036.SH"] = 300
     snap = coordinator.account_snapshot("policy")
-    assert snap["positions"][0] == {"security": "600036.SH", "quantity": 1300, "sellable": 1300, "blocked": False}
+    assert {k: snap["positions"][0][k] for k in ("security", "quantity", "sellable", "blocked")} == {"security": "600036.SH", "quantity": 1300, "sellable": 1300, "blocked": False}
     assert snap["blocked"] is False
     assert ledger.corporate_action_list()[0]["shares_booked"] == 300
 
@@ -201,7 +201,7 @@ def test_bonus_shares_that_do_not_fit_lock_only_that_security(setup):
     booked = ledger.book_corporate_shares("600036.SH:" + TODAY, 500, "broker statement shows 500 bonus shares credited",
                                           broker.get_positions())
     assert booked["shares_booked"] == 500 and booked["state"] == "DONE"
-    assert ledger.view("policy")["positions"][0] == {"security": "600036.SH", "quantity": 1500, "sellable": 1000, "blocked": False}
+    assert {k: ledger.view("policy")["positions"][0][k] for k in ("security", "quantity", "sellable", "blocked")} == {"security": "600036.SH", "quantity": 1500, "sellable": 1000, "blocked": False}
 
 
 def test_unexplained_surplus_still_blocks_the_whole_ledger(setup):
@@ -251,7 +251,8 @@ def test_close_and_reverse(setup):
     assert reversed_["state"] == "REVERSED" and cash(ledger) == D("500000")
     ledger.register_security("601888.SH", "STOCK", "policy")
     with _db(ledger) as db:
-        db.execute("UPDATE instruments SET quantity=100,sellable=100 WHERE security='601888.SH'")
+        db.execute("UPDATE strategy_positions SET quantity=100 WHERE security='601888.SH'")
+        db.execute("UPDATE instruments SET sellable=100 WHERE security='601888.SH'")
     owed = ledger.record_corporate_action("601888.SH", TODAY, YESTERDAY, D("1"), D(0), D(0), source="QMT_FACTOR",
                                           evidence=EVIDENCE, cash_mode="receivable")
     with pytest.raises(AccountBlocked):
@@ -276,7 +277,7 @@ def _fill(db, intent_id, side, day, qty, security="600036.SH", strategy="policy"
                 time.time(), intent_id))
     db.execute("INSERT INTO fills(trade_day,exchange,broker_order_id,broker_trade_id,intent_id,quantity,amount_cents) "
                "VALUES(?,?,?,?,?,?,?)", (day, security[-2:], intent_id, "t", intent_id, qty, qty * 4000))
-    db.execute("UPDATE instruments SET quantity=quantity+? WHERE security=?", (qty if side == "BUY" else -qty, security))
+    db.execute("UPDATE strategy_positions SET quantity=quantity+? WHERE security=?", (qty if side == "BUY" else -qty, security))
 
 
 def _tax(ledger, intent_id):
@@ -333,7 +334,7 @@ def test_sell_close_books_tax_once_and_etf_is_exempt(setup):
     ledger.settle(intent, 500)                                       # a repeated close books nothing more
     assert cash(ledger) == before - D(500 - booked) / 100
     with _db(ledger) as db:
-        db.execute("UPDATE instruments SET quantity=1000 WHERE security='510300.SH'")
+        db.execute("UPDATE strategy_positions SET quantity=1000 WHERE security='510300.SH'")
     record(ledger, "510300.SH", cash="0.1")
     with _db(ledger) as db:
         db.row_factory = sqlite3.Row

@@ -133,7 +133,12 @@ def corporate_action_notice(state: dict, now: datetime) -> None:
         try:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='corporate_actions'").fetchone():
                 continue
-            rows = db.execute("SELECT * FROM corporate_actions WHERE state IN ('OPEN','MANUAL') ORDER BY ex_date").fetchall()
+            rows = [dict(r) for r in db.execute("SELECT * FROM corporate_actions WHERE state IN ('OPEN','MANUAL') ORDER BY ex_date")]
+            for row in rows:
+                if row["owner"] == "__SHARED__":
+                    row["allocations"] = [dict(a) for a in db.execute(
+                        "SELECT strategy_id,entitled_qty,cash_cents FROM corporate_action_allocations WHERE event_id=?",
+                        (row["event_id"],))]
         finally:
             db.close()
         for e in rows:
@@ -146,12 +151,17 @@ def corporate_action_notice(state: dict, now: datetime) -> None:
                 what.append(f"现金 {e['entitled_qty']}股×{e['cash_per_share']}元 = {e['cash_cents'] / 100:.2f}元（{e['cash_state']}）")
             if Decimal(e["shares_expected"]) > 0 and e["shares_booked"] is None:
                 what.append(f"送转股应得 {e['shares_expected']} 股，尚未到账")
+            for a in e.get("allocations", []):
+                what.append(f"{a['strategy_id']}：登记日 {a['entitled_qty']}份，应收 {a['cash_cents']/100:.2f}元")
             ask = ""
             if e["state"] == "OPEN" and e["cash_state"] == "RECEIVABLE":
-                ask = f"\n  请核对后在 Claude 窗口回复：同意入账 {e['event_id']}（{label}）"
+                ask = f"\n  请核对后确认入账 {e['event_id']}（{label}）"
+                if e["owner"] == "__SHARED__":
+                    ask += "，并提供实际到账总额"
             elif e["state"] == "MANUAL":
                 ask = "\n  这个事件需要人工决定，请在 Claude 窗口里处理。"
-            lines.append(f"- {label} {e['event_id']} 归属 {e['owner']}，登记日 {e['record_date']}\n  "
+            owner_label = "共享策略" if e["owner"] == "__SHARED__" else e["owner"]
+            lines.append(f"- {label} {e['event_id']} 归属 {owner_label}，登记日 {e['record_date']}\n  "
                          + "；".join(what) + (f"\n  备注：{e['note']}" if e["note"] else "") + ask)
     del seen[:-500]
     if lines:

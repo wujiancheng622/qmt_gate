@@ -355,7 +355,8 @@ def _sell_400_booked(page):
     assert page.counter.pos["600036.SH"] == 600
 
 
-def test_cached_broker_older_than_the_ledger_is_rechecked_not_red(page):
+def test_cached_broker_older_than_the_ledger_is_rechecked_not_red(page, monkeypatch):
+    _trade_on(monkeypatch)  # Keep the unrelated trading-status alert independent of the real clock.
     _sell_400_booked(page)
     row = next(r for r in page.client.get("/api/v1/ops/reconcile").json()["positions"]
                if r["security"] == "600036.SH")

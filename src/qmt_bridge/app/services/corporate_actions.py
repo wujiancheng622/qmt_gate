@@ -136,7 +136,7 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
                        "(SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||i.intent_id) "
                        "ORDER BY f.trade_day,i.created_at,f.rowid", (security,)).fetchall()
     first_day = db.execute("SELECT MIN(day) FROM intents").fetchone()[0]
-    held = db.execute("SELECT quantity FROM instruments WHERE security=?", (security,)).fetchone()[0]
+    held = db.execute("SELECT COALESCE(SUM(quantity),0) FROM strategy_positions WHERE security=?", (security,)).fetchone()[0]
     net_fills = sum(f["quantity"] if f["side"] == "BUY" else -f["quantity"] for f in fills)
     opening = held - net_fills - sum(e["shares_booked"] or 0 for e in events)
     lots: list[list] = []   # [acquired, quantity, taxable income collected by these shares, in yuan]

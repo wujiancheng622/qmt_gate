@@ -276,7 +276,7 @@ def test_bonus_shares_are_not_booked_to_an_owner_who_was_not_entitled(gateway):
     sql(ledger, "UPDATE instruments SET owner='stock_b' WHERE security='600036.SH'")   # an owner change from before
     counter.pos["600036.SH"] = 100                                                     # policy's bonus arrives
     gw.account_snapshot("policy")
-    assert sql(ledger, "SELECT quantity,blocked FROM instruments WHERE security='600036.SH'") == [(0, 1)]
+    assert sql(ledger, "SELECT (SELECT SUM(quantity) FROM strategy_positions WHERE security=i.security),blocked FROM instruments i WHERE security='600036.SH'") == [(0, 1)]
     assert ledger.view("policy")["blocked"] is False                                   # locked alone
 
 

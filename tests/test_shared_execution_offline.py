@@ -738,8 +738,9 @@ def test_adopt_holding_hands_hand_bought_shares_to_a_strategy_without_cash(make_
     ledger, _, sender = make_coordinator(HoldingBroker({"159915.SZ": 20000, "000001.SZ": 500, "513300.SH": 300}))
     cash = ledger.view("policy")["accounting_cash"]
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('159915.SZ','ETF','UNASSIGNED',19000,0,0)")  # stale after hand trades
-        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',300,300,1)")
+        SharedAccountLedger._put_exclusive(db, "159915.SZ", "ETF", "UNASSIGNED", 19000, 0)  # stale after hand trades
+        SharedAccountLedger._put_exclusive(db, "513300.SH", "ETF", "UNASSIGNED", 300, 300)
+        db.execute("UPDATE instruments SET blocked=1 WHERE security=?", ("513300.SH",))
     with pytest.raises(AccountBlocked, match="differ"):
         sender.adopt_holding("policy", "159915.SZ", 19000)
     with pytest.raises(AccountBlocked):
@@ -791,7 +792,7 @@ def test_a_held_security_refuses_the_other_strategy_until_sold_out(make_coordina
 def test_shares_the_ledger_does_not_know_block_a_claim(make_coordinator):
     ledger, broker, sender = make_coordinator(HoldingBroker({"000001.SZ": 500, "513300.SH": 300}))
     with ledger._transaction() as db:
-        db.execute("INSERT INTO instruments VALUES('513300.SH','ETF','UNASSIGNED',300,300,0)")
+        SharedAccountLedger._put_exclusive(db, "513300.SH", "ETF", "UNASSIGNED", 300, 300)
     for code in ("000001.SZ", "513300.SH"):
         with pytest.raises(AdmissionRejected, match="belongs to another"):
             sender.submit("policy", StrategyOrder("hand-" + code, code, 100, 23, "4.00", "5"))

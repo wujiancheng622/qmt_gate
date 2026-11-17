@@ -7,6 +7,15 @@ from qmt_bridge.app.services.shared_execution import StrategyOrder
 from qmt_bridge.app.services.shared_account import AccountBlocked
 
 
+@pytest.fixture(autouse=True)
+def fixed_trading_date(monkeypatch):
+    # The calendar/session fixture is 2026-11-09; tick timestamps must use it too.
+    # Keep time advancing so successive broker observations remain ordered.
+    anchor = datetime(2026,11,9,10,35,tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
+    started = time.monotonic()
+    monkeypatch.setattr(time, "time", lambda: anchor + time.monotonic() - started)
+
+
 class Resumed(FakeBroker):
     status=48
     live=13

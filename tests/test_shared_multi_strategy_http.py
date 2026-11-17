@@ -1,0 +1,314 @@
+"""Shared ETF order lifecycles through the real HTTP routes and a fake counter."""
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from decimal import Decimal
+from functools import partial
+from threading import Barrier
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from test_shared_review_fixes import ACCOUNT, Counter
+
+from qmt_bridge.app.routers import api
+from qmt_bridge.app.services.shared_account import OpeningHolding, SharedAccountLedger
+from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator
+
+ETF = "510300.SH"
+OTHER_ETF = "510500.SH"
+TOKENS = {"v12": "offline-v12-strategy-token", "other": "offline-other-strategy-token"}
+
+
+class SharedCounter(Counter):
+    connected = True
+    write_ready = True
+
+    def __init__(self):
+        super().__init__(3_000_000, {ETF: 1_000})
+        self.available = {}
+        self.position_override = None
+        self.lose_next_ack = False
+        self.cancels = []
+
+    def get_positions(self):
+        if self.position_override is not None:
+            return self.position_override
+        rows = super().get_positions()
+        for row in rows:
+            code = row["stock_code"]
+            if code in self.available:
+                row["can_use_volume"] = self.available[code]
+        return rows
+
+    def submit_order(self, request):
+        order_id = super().submit_order(request)
+        if self.lose_next_ack:
+            self.lose_next_ack = False
+            raise TimeoutError("counter accepted the order but the response was lost")
+        return order_id
+
+    def cancel_order(self, order_id):
+        self.cancels.append(order_id)
+        return 0  # Transport acknowledgment. Test advances the order to terminal separately.
+
+    def partial_sale(self, quantity):
+        order = self.orders[-1]
+        assert order["side"] == "SELL" and 0 < quantity < order["order_volume"]
+        code = order["stock_code"]
+        gross = quantity * round(order["price"] * 100)
+        order.update(traded_volume=quantity, order_status=55)
+        self.trades.append({
+            **{k: order[k] for k in ("order_id", "order_remark", "stock_code", "side", "order_type")},
+            "traded_id": f"part-{order['order_id']}", "traded_time": int(time.time()),
+            "traded_volume": quantity, "traded_price": order["price"],
+            "traded_amount": gross / 100, "commission": 5,
+        })
+        self.pos[code] -= quantity
+        self.cash += gross - 500
+
+
+def build_shared_http(tmp_path, monkeypatch, tokens):
+    first, second = tokens
+    book = SharedAccountLedger(tmp_path / "book.sqlite3", ACCOUNT)
+    book.initialize({first: 1_000_000}, 3_000_000,
+                    (OpeningHolding(ETF, first, 1_000, 1_000, "ETF"),),
+                    observed_at=time.time() - 1, trading_enabled=True)
+    counter = SharedCounter()
+    book.enable_shared_strategy(
+        first, [ETF], {ETF: {"quantity": 1_000, "cost_cents": 390_000, "source": "opening cost"}},
+        counter.get_positions(), "test shared activation",
+    )
+    book.add_strategy(second, "ETF", 1_000_000, "test allocation", position_mode="shared")
+    book.register_shared_security(OTHER_ETF, 0, "test independent instrument")
+    monkeypatch.setattr(api, "qmt_service", counter)
+    monkeypatch.setattr(api, "SharedOrderCoordinator", partial(
+        SharedOrderCoordinator, require_market_session=False, fee_rule=True,
+        market_clock=lambda: datetime.now(ZoneInfo("Asia/Shanghai")).replace(hour=10, minute=0),
+    ))
+    monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_DB", str(book.path))
+    monkeypatch.setattr(api.settings, "ACCOUNT_ID", ACCOUNT)
+    monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_TOKENS", tokens)
+    monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_MODE", "enforced")
+    monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_ORDER_WRITES_ENABLED", True)
+    monkeypatch.setattr(api.settings, "TRADING_ENABLED", True)
+    return book, counter
+
+
+@pytest.fixture
+def shared_http(tmp_path, monkeypatch):
+    return build_shared_http(tmp_path, monkeypatch, TOKENS)
+
+
+def gateway():
+    # Only the HTTP router is mounted. Application startup cannot open a native connection.
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api/v1")
+    return TestClient(app)
+
+
+def call(client, strategy, suffix="", *, method="GET", body=None, status=200):
+    response = client.request(method, f"/api/v1/strategy-accounts/{strategy}{suffix}",
+                              headers={"X-Strategy-Token": TOKENS[strategy]}, json=body)
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def request(rid, quantity, *, side=24, code=ETF, price="4.00"):
+    return {"request_id": rid, "volume": quantity, "direction": side,
+            "stock_code": code, "limit_price": price, "fee_ceiling": "30"}
+
+
+def submit(client, strategy, body, status=202):
+    return call(client, strategy, "/orders", method="POST", body=body, status=status)
+
+
+def refresh(client, strategy, intent_id, status=200):
+    return call(client, strategy, f"/orders/{intent_id}/refresh", method="POST", status=status)
+
+
+def new_second_holder(client, counter):
+    order = submit(client, "other", request("opening", 1_000, side=23, price="4.10"))
+    counter.fill(500)
+    assert refresh(client, "other", order["intent_id"])["reason"] == "FINAL_FEE_RULE"
+
+
+def test_shared_partial_sell_cancel_waits_for_counter_and_keeps_costs_separate(shared_http):
+    book, counter = shared_http
+    with gateway() as client:
+        new_second_holder(client, counter)
+        counter.available[ETF] = 1_000
+        v12 = call(client, "v12")
+        other = call(client, "other")
+        for view, cost in ((v12, 3900), (other, 4100)):
+            row = view["positions"][0]
+            assert row["quantity"] == row["sellable"] == 1_000
+            assert row["account_quantity"] == row["broker_quantity"] == 2_000
+            assert Decimal(row["cost_amount"]) == cost
+            assert Decimal(view["market_value"]) == 4_000
+
+        sale = submit(client, "v12", request("sell", 800))["intent_id"]
+        counter.available[ETF] = 200
+        assert call(client, "other")["positions"][0]["symbol_busy"] is True
+        assert call(client, "other")["positions"][0]["sellable"] == 0
+        other_request = request("blocked-sell", 600)
+        refusal = submit(client, "other", other_request, 409)["detail"]
+        assert refusal["submission_outcome"] == "NOT_SUBMITTED"
+        assert refusal["reason"].startswith("SHARED_SYMBOL_BUSY")
+        assert refresh(client, "other", sale, 409)["detail"] == "another strategy owns this order"
+        call(client, "other", f"/orders/{sale}", status=404)
+        call(client, "other", f"/orders/{sale}/cancel", method="POST", status=409)
+        assert counter.cancels == []
+
+        counter.partial_sale(400)
+        # The second strategy must not publish a new NAV from skewed holdings.
+        pending = call(client, "other", status=409)["detail"]
+        assert pending == "pending snapshot quantity requires execution reconciliation before valuation"
+        assert book.view("v12")["blocked"] is False
+        assert refresh(client, "v12", sale)["filled"] == 400
+        event = call(client, "v12", "/events")
+        assert {(t["intent_id"], t["traded_volume"]) for t in event["trades"]} == {(sale, 400)}
+        assert all(t["intent_id"] != sale for t in call(client, "other", "/events")["trades"])
+
+        cancel = call(client, "v12", f"/orders/{sale}/cancel", method="POST")
+        assert cancel["status"] == "CANCEL_PENDING" and cancel["confirmed"] is False
+        assert counter.cancels == [counter.orders[-1]["order_id"]]
+        assert book.view("other")["positions"][0]["account_sellable"] == 200
+        counter.orders[-1]["order_status"] = 53
+        counter.available[ETF] = 600
+        counter.position_override = [{
+            "account_id": ACCOUNT, "stock_code": ETF, "volume": 2_000,
+            "can_use_volume": 600, "market_value": 8_000,
+        }]
+        assert refresh(client, "v12", sale)["reason"] == "BROKER_POSITION_PENDING"
+        assert book.view("other")["positions"][0]["account_sellable"] == 200
+        counter.position_override = None
+        assert refresh(client, "v12", sale)["reason"] == "FINAL_FEE_RULE"
+        assert refresh(client, "v12", sale)["reason"] == "ALREADY_SETTLED"
+
+        again = submit(client, "other", other_request)
+        assert again["submission_outcome"] == "NOT_SUBMITTED" and again["intent_id"] == refusal["intent_id"]
+        assert len(counter.calls) == 2
+        shortage = submit(client, "other", request("exceeds-pool", 700), 409)["detail"]
+        assert shortage["reason"].startswith("SHARED_SELLABLE_INSUFFICIENT")
+        oversell = submit(client, "other", request("exceeds-own", 1_100), 409)["detail"]
+        assert oversell["reason"] == "strategy owned shares insufficient"
+
+        second_sale = submit(client, "other", request("new-sell", 600))["intent_id"]
+        counter.fill(500)
+        counter.available[ETF] = 0
+        assert refresh(client, "other", second_sale)["state"] == "DONE"
+        a, b = call(client, "v12"), call(client, "other")
+        assert Decimal(a["accounting_cash"]) == 11_595
+        assert Decimal(b["accounting_cash"]) == 8_290
+        assert [(r["quantity"], Decimal(r["cost_amount"])) for r in a["positions"]] == [(600, 2340)]
+        assert [(r["quantity"], Decimal(r["cost_amount"])) for r in b["positions"]] == [(400, 1640)]
+        for view in (a, b):
+            row = view["positions"][0]
+            assert row["broker_quantity"] == row["account_quantity"] == 1_000
+            assert row["sellable"] == 0 and row["symbol_busy"] is False
+
+
+def test_missing_ack_keeps_same_symbol_locked_across_gateway_recreation(shared_http):
+    book, counter = shared_http
+    first_request = request("same-id", 100, side=23)
+    with gateway() as client:
+        counter.lose_next_ack = True
+        first = submit(client, "v12", first_request)
+        assert first["status"] == "UNKNOWN" and "provisional_order_id" not in first
+        intent_id = first["intent_id"]
+        assert len(counter.calls) == 1
+    with gateway() as client:
+        replay = submit(client, "v12", first_request)
+        assert replay["intent_id"] == intent_id and replay["sent_again"] is False
+        refusal = submit(client, "other", first_request, 409)["detail"]
+        assert refusal["intent_id"] != intent_id
+        assert refusal["submission_outcome"] == "NOT_SUBMITTED"
+        assert refusal["reason"].startswith("SHARED_SYMBOL_BUSY")
+        assert len(counter.calls) == 1
+
+        # An independent ETF can proceed while the first order remains unresolved.
+        different = submit(client, "other", request("different-etf", 100, side=23, code=OTHER_ETF))
+        assert different["intent_id"] != intent_id and len(counter.calls) == 2
+        counter.fill(500)
+        refresh(client, "other", different["intent_id"])
+        assert call(client, "v12", "/intents")["intents"][0]["intent_id"] == intent_id
+
+        counter.orders.reverse()
+        counter.fill(500)
+        counter.orders.reverse()
+        result = refresh(client, "v12", intent_id)
+        assert result["state"] == "DONE" and result["filled"] == 100
+        assert submit(client, "v12", first_request)["intent_id"] == intent_id
+        assert submit(client, "other", first_request)["status"] == "REJECTED"
+        assert len(counter.calls) == 2
+        a, b = book.view("v12"), book.view("other")
+        assert Decimal(a["accounting_cash"]) == Decimal(b["accounting_cash"]) == 9_595
+        assert {p["security"]: p["quantity"] for p in a["positions"]} == {ETF: 1_100}
+        assert {p["security"]: p["quantity"] for p in b["positions"]} == {OTHER_ETF: 100}
+
+
+def test_simultaneous_two_strategy_http_orders_dispatch_only_one(shared_http):
+    book, counter = shared_http
+    start = Barrier(2, timeout=5)
+    body = request("race", 100, side=23)
+
+    def post(strategy):
+        with gateway() as client:
+            start.wait()
+            return client.post(f"/api/v1/strategy-accounts/{strategy}/orders",
+                               headers={"X-Strategy-Token": TOKENS[strategy]}, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        replies = list(executor.map(post, TOKENS))
+    assert sorted(r.status_code for r in replies) == [202, 409]
+    refused = next(r.json()["detail"] for r in replies if r.status_code == 409)
+    assert refused["submission_outcome"] == "NOT_SUBMITTED"
+    assert refused["reason"].startswith("SHARED_SYMBOL_BUSY")
+    assert len(counter.calls) == 1
+    accepted = book.pending_intents(counter.calls[0].strategy_id)
+    assert len(accepted) == 1 and accepted[0]["request_id"] == "race"
+
+
+def test_shared_weighted_cost_rounds_per_sale_and_closes_to_zero(shared_http):
+    book, counter = shared_http
+    with gateway() as client:
+        new_second_holder(client, counter)
+        purchase = submit(client, "v12", request("add", 300, side=23, price="4.11"))["intent_id"]
+        counter.fill(500)
+        assert refresh(client, "v12", purchase)["state"] == "DONE"
+        for qty, removed, left in ((100, 39_485, 473_815), (300, 118_454, 355_361), (900, 355_361, 0)):
+            sale = submit(client, "v12", request(f"sell-{qty}", qty))["intent_id"]
+            counter.fill(500)
+            assert refresh(client, "v12", sale)["state"] == "DONE"
+            with book.read_only() as db:
+                assert db.execute("SELECT cost_removed_cents FROM fills WHERE intent_id=?",
+                                  (sale,)).fetchone()[0] == removed
+            view = call(client, "v12")
+            assert Decimal(view["positions"][0]["cost_amount"]) * 100 == left
+
+        a, b = call(client, "v12"), call(client, "other")
+        assert a["positions"][0]["quantity"] == 0
+        assert Decimal(a["accounting_cash"]) == 13_947
+        assert b["positions"][0]["quantity"] == b["positions"][0]["broker_quantity"] == 1_000
+        assert Decimal(b["positions"][0]["cost_amount"]) == 4_100
+        assert Decimal(b["accounting_cash"]) == 5_895
+
+
+def test_confirmed_shared_discrepancy_halts_another_etf_without_reassigning_shares(shared_http):
+    book, counter = shared_http
+    with gateway() as client:
+        new_second_holder(client, counter)
+        counter.pos[ETF] += 100  # No working order could explain this external change.
+        error = call(client, "v12", status=409)["detail"]
+        assert error == "broker/strategy owned shares differ; manual reconciliation needed"
+        refusal = submit(client, "other", request("different", 100, side=23, code=OTHER_ETF), 409)
+        assert refusal["detail"]["submission_outcome"] == "NOT_SUBMITTED"
+        assert len(counter.calls) == 1
+        for sid in ("v12", "other"):
+            view = book.view(sid)
+            assert view["blocked"] is True
+            position = view["positions"][0]
+            assert position["quantity"] == 1_000 and position["account_quantity"] == 2_000
+            assert position["blocked"] is True

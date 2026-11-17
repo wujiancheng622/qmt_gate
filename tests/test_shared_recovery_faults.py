@@ -25,7 +25,7 @@ def test_sqlite_failure_after_fill_insert_rolls_back_all_economics_and_material(
     _broker_trade(broker)
     order.update(order_status=56,traded_volume=100)
     with closing(sqlite3.connect(ledger.path)) as db:
-        db.execute("CREATE TRIGGER reject_position_update BEFORE UPDATE ON instruments BEGIN SELECT RAISE(ABORT,'injected storage failure'); END")
+        db.execute("CREATE TRIGGER reject_position_update BEFORE UPDATE ON strategy_positions BEGIN SELECT RAISE(ABORT,'injected storage failure'); END")
     with pytest.raises(sqlite3.IntegrityError,match="injected storage failure"):
         sender.refresh("etf_probe",intent)
     assert ledger.view("etf_probe") == before

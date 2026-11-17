@@ -29,7 +29,7 @@ CHILD_STATUS = {48: "未报", 49: "待报", 50: "已报", 51: "已报待撤", 52
                 55: "部成", 56: "已成", 57: "废单", 255: "未知"}
 FEE_STATUS = {"CONFIRMED": "已最终确认", "BUDGET_EXCEEDED": "超出预算，待核",
               "LEGACY_BOOKED_UNKNOWN": "旧记录，记账金额未知", "UNCONFIRMED": "未确认"}
-TRANSFER_KIND = {"add-strategy": "新增策略拨款", "claim": "首次买入占用证券", "reassign": "证券改归属",
+TRANSFER_KIND = {"share-enable":"启用共享与成本基线","share-register":"登记共享 ETF","add-strategy": "新增策略拨款", "claim": "首次买入占用证券", "reassign": "证券改归属",
                  "adopt": "领养手动持仓", "free": "手工买入，空行放回无归属",
                  "op-fund": "策略外买入预支", "op-ret": "策略外买卖了结归还",
                  "usale": "卖出策略外持仓（借用，旧）", "usale-ret": "策略外持仓回款交还（旧）",
@@ -98,9 +98,8 @@ def strategy_funds(db: sqlite3.Connection, strategy: str, cash_cents: int) -> di
     uncleared = SharedAccountLedger._unsettled_sale_proceeds(db, strategy)
     sale_fees = SharedAccountLedger._sale_fee_reserve(db, strategy)
     buy_fees = SharedAccountLedger._buy_fee_reserve(db, strategy)
-    receivable = db.execute(
-        "SELECT COALESCE(SUM(cash_cents),0) FROM corporate_actions WHERE owner=? AND state='OPEN' "
-        "AND cash_state='RECEIVABLE'", (strategy,)).fetchone()[0] if _has_table(db, "corporate_actions") else 0
+    receivable = sum(r["cash_cents"] for r in SharedAccountLedger._strategy_corporate_rows(db,strategy)
+                     if r["state"]=="OPEN" and r["cash_state"]=="RECEIVABLE")
     return {
         "accounting_cash": amount(cash_cents),
         "reserved_cash": amount(held + sale_fees + buy_fees),
@@ -117,11 +116,19 @@ def strategy_positions(db: sqlite3.Connection, strategy: str) -> list[dict]:
     """Held securities, plus an empty one only while it really is occupied (design 3.2)."""
     has_ca = _has_table(db, "corporate_actions")
     result = []
-    for r in db.execute("SELECT * FROM instruments WHERE owner=? ORDER BY security", (strategy,)):
-        working = db.execute("SELECT COUNT(*) FROM intents WHERE security=? AND state!='DONE'",
-                             (r["security"],)).fetchone()[0]
-        row = {"security": r["security"], "asset_type": r["asset_type"], "quantity": r["quantity"],
-               "sellable": r["sellable"], "blocked": bool(r["blocked"]), "working_orders": working}
+    for r in SharedAccountLedger._strategy_position_rows(db,strategy):
+        working = db.execute("SELECT COUNT(*) FROM intents WHERE security=? AND strategy_id=? "
+                             "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')", (r["security"],strategy)).fetchone()[0]
+        busy = r["position_mode"]=="shared" and SharedAccountLedger._security_execution_pending(db,r["security"])
+        occupying = db.execute("SELECT strategy_id,intent_id FROM intents WHERE security=? "
+                               "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') ORDER BY created_at LIMIT 1",
+                               (r["security"],)).fetchone()
+        row = {"security":r["security"],"asset_type":r["asset_type"],"quantity":r["quantity"],
+               "position_mode":r["position_mode"],"account_quantity":r["account_quantity"],
+               "account_sellable":r["account_sellable"],"sellable":0 if busy else min(r["quantity"],r["account_sellable"]),
+               "symbol_busy":busy,"busy_owner":occupying["strategy_id"] if busy and occupying else None,
+               "cost_amount":amount(r["cost_cents"]) if r["cost_cents"] is not None else None,
+               "blocked":bool(r["blocked"]),"working_orders":working}
         if r["quantity"] > 0:
             result.append({**row, "kind": "HELD"})
             continue
@@ -145,17 +152,17 @@ def strategies(db: sqlite3.Connection, day: str) -> list[dict]:
         counts = db.execute(
             "SELECT COUNT(*) AS total, "
             "COALESCE(SUM(day=?),0) AS today, "
-            "COALESCE(SUM(state!='DONE'),0) AS working, "
+            "COALESCE(SUM(state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')),0) AS working, "
             "COALESCE(SUM(state IN ('PREPARED','DISPATCHING','UNKNOWN')),0) AS uncertain, "
             "MAX(created_at) AS last_order FROM intents WHERE strategy_id=?", (day, sid)).fetchone()
         fills_today = db.execute("SELECT COUNT(*) FROM fills f JOIN intents i ON i.intent_id=f.intent_id "
                                  "WHERE i.strategy_id=? AND f.trade_day=?", (sid, day)).fetchone()[0]
         fees_open = db.execute("SELECT COUNT(*) FROM fee_accounting f JOIN intents i ON i.intent_id=f.intent_id "
                                "WHERE i.strategy_id=? AND f.final_cents IS NULL", (sid,)).fetchone()[0]
-        ca_open = db.execute("SELECT COUNT(*) FROM corporate_actions WHERE owner=? AND state IN ('OPEN','MANUAL')",
-                             (sid,)).fetchone()[0] if _has_table(db, "corporate_actions") else 0
+        ca_open = len({r["event_id"] for r in SharedAccountLedger._strategy_corporate_rows(db,sid)
+                       if r["state"] in ("OPEN","MANUAL")})
         rows.append({
-            "strategy_id": sid, "asset_type": s["asset_type"], **strategy_funds(db, sid, s["cash_cents"]),
+            "strategy_id":sid,"asset_type":s["asset_type"],"position_mode":s["position_mode"], **strategy_funds(db, sid, s["cash_cents"]),
             "positions": strategy_positions(db, sid),
             "orders_total": counts["total"], "orders_today": counts["today"], "fills_today": fills_today,
             "working_orders": counts["working"], "uncertain_orders": counts["uncertain"],
@@ -166,7 +173,7 @@ def strategies(db: sqlite3.Connection, day: str) -> list[dict]:
 
 def unowned_holdings(db: sqlite3.Connection) -> list[dict]:
     """Ledger rows that belong to no strategy; holdings the ledger does not know are added by the caller."""
-    return [{"security": r["security"], "quantity": r["quantity"], "registered": True}
+    return [{"security":r["security"],"quantity":r["unassigned_quantity"],"registered":True}
             for r in db.execute("SELECT * FROM instruments WHERE owner='UNASSIGNED' ORDER BY security")]
 
 
@@ -178,9 +185,13 @@ def instruments(db: sqlite3.Connection) -> list[dict]:
     for f in db.execute("SELECT security,intent_id,state,filled FROM intents WHERE state!='DONE' ORDER BY intent_id"):
         flight.setdefault(f["security"], []).append((f["intent_id"], f["state"], f["filled"]))
     rows = []
-    for r in db.execute("SELECT * FROM instruments ORDER BY security"):
+    for r in SharedAccountLedger._instrument_rows(db):
         mine = flight.get(r["security"], [])
-        rows.append({"security": r["security"], "owner": r["owner"], "quantity": r["quantity"],
+        owners = [{"strategy_id":p["strategy_id"],"quantity":p["quantity"],
+                   "cost_amount":amount(p["cost_cents"]) if p["cost_cents"] is not None else None}
+                  for p in db.execute("SELECT * FROM strategy_positions WHERE security=? ORDER BY strategy_id",(r["security"],))]
+        rows.append({"security":r["security"],"owner":r["owner"],"quantity":r["quantity"],
+                     "position_mode":r["position_mode"],"owners":owners,
                      "sellable": r["sellable"], "blocked": bool(r["blocked"]),
                      "working": any(state != "SELL_SETTLEMENT_PENDING" for _, state, _ in mine), "inflight": mine,
                      "bonus_due": bool(has_ca and SharedAccountLedger._bonus_shares_due(db, r["security"]))})
@@ -192,14 +203,16 @@ def fingerprint(instrument_rows: list[dict], codes) -> tuple:
     change touched them in between (PRAGMA data_version cannot tell that across two connections)."""
     wanted = set(codes)
     return tuple((r["security"], r["owner"], r["quantity"], r["sellable"], r["blocked"],
-                  tuple(tuple(f) for f in r["inflight"])) for r in instrument_rows if r["security"] in wanted)
+                  tuple(tuple(f) for f in r["inflight"]),r.get("position_mode","exclusive"),
+                  tuple((p["strategy_id"],p["quantity"],p["cost_amount"]) for p in r.get("owners",[])))
+                 for r in instrument_rows if r["security"] in wanted)
 
 
 def manual_candidate(row: dict, broker_quantity: int) -> bool:
     """The ledger's own rule for a hand buy (reconcile_positions, 2026-11-09): a strategy's row holding nothing,
     unlocked, with nothing in flight and no bonus shares due, while the broker holds shares. The ledger hands such a
     row back to UNASSIGNED at its next reconcile; until then the page only calls it a suspected hand buy."""
-    return (row["owner"] != "UNASSIGNED" and row["quantity"] == 0 and broker_quantity > 0 and not row["blocked"]
+    return (row.get("position_mode","exclusive") == "exclusive" and row["owner"] != "UNASSIGNED" and row["quantity"] == 0 and broker_quantity > 0 and not row["blocked"]
             and not row["working"] and not row["bonus_due"])
 
 
@@ -447,20 +460,27 @@ def journal(db: sqlite3.Connection, *, strategy: str | None = None, kind: str | 
 
 
 def corporate_actions(db: sqlite3.Connection, owner: str | None = None) -> list[dict]:
-    if not _has_table(db, "corporate_actions"):
-        return []
-    since = (datetime.now(SH) - timedelta(days=30)).strftime("%Y%m%d")
-    sql = "SELECT * FROM corporate_actions WHERE (ex_date>=? OR state IN ('OPEN','MANUAL'))"
-    args: list = [since]
+    since = (datetime.now(SH)-timedelta(days=30)).strftime("%Y%m%d")
     if owner:
-        sql += " AND owner=?"; args.append(owner)
-    return [{"event_id": r["event_id"], "security": r["security"], "owner": r["owner"], "ex_date": r["ex_date"],
-             "record_date": r["record_date"], "entitled_qty": r["entitled_qty"], "cash_per_share": r["cash_per_share"],
-             "cash": amount(r["cash_cents"]), "cash_state": r["cash_state"],
-             "cash_state_label": CA_CASH_STATE.get(r["cash_state"], r["cash_state"]),
-             "shares_expected": r["shares_expected"], "shares_booked": r["shares_booked"], "state": r["state"],
-             "note": r["note"]}
-            for r in db.execute(sql + " ORDER BY ex_date DESC,security", args)]
+        rows = SharedAccountLedger._strategy_corporate_rows(db,owner)
+    else:
+        rows = [dict(r) for r in db.execute("SELECT * FROM corporate_actions")]
+    result = []
+    for r in rows:
+        if r["ex_date"]<since and r["state"] not in ("OPEN","MANUAL"):
+            continue
+        allocations = []
+        if not owner and r["owner"]=="__SHARED__":
+            allocations = [{"strategy_id":a["strategy_id"],"entitled_qty":a["entitled_qty"],"cash":amount(a["cash_cents"])}
+                           for a in db.execute("SELECT * FROM corporate_action_allocations WHERE event_id=? ORDER BY strategy_id",
+                                               (r["event_id"],))]
+        result.append({"event_id":r["event_id"],"security":r["security"],"owner":r["owner"],
+                       "ex_date":r["ex_date"],"record_date":r["record_date"],"entitled_qty":r["entitled_qty"],
+                       "cash_per_share":r["cash_per_share"],"cash":amount(r["cash_cents"]),"cash_state":r["cash_state"],
+                       "cash_state_label":CA_CASH_STATE.get(r["cash_state"],r["cash_state"]),
+                       "shares_expected":r["shares_expected"],"shares_booked":r["shares_booked"],
+                       "state":r["state"],"note":r["note"],"allocations":allocations})
+    return sorted(result,key=lambda r:(r["ex_date"],r["security"]),reverse=True)
 
 
 # Known cash moves between the strategies and the cash no strategy owns, by transfer prefix: +1 handed to a strategy
@@ -498,11 +518,18 @@ def value_positions(positions: list[dict], broker: dict[str, dict] | None, confi
     out = []
     for p in positions:
         row = dict(p)
+        shared = p.get("position_mode") == "shared"
+        if shared:
+            cost_amount = Decimal(p["cost_amount"]) if p.get("cost_amount") is not None else None
+            row["cost_source"] = "STRATEGY_LEDGER"
+            row["cost_price"] = (str((cost_amount/p["quantity"]).quantize(Decimal("0.000001")))
+                                 if cost_amount is not None and p["quantity"] else None)
         actual = broker.get(p["security"]) if broker is not None else None
         if broker is not None:
             row["broker_quantity"] = actual["volume"] if actual else 0
             row["broker_sellable"] = actual["can_use_volume"] if actual else 0
-            differs = row["broker_quantity"] != p["quantity"] and not p["working_orders"]
+            differs = (row["broker_quantity"] != p.get("account_quantity",p["quantity"])
+                       and not p["working_orders"] and not p.get("symbol_busy"))
             row["mismatch"] = differs and confirmed
             row["mismatch_pending"] = differs and not confirmed
         if p["quantity"] > 0:
@@ -510,10 +537,13 @@ def value_positions(positions: list[dict], broker: dict[str, dict] | None, confi
         if actual and actual.get("volume") and p["quantity"] > 0:
             mark = Decimal(str(actual["market_value"])) / actual["volume"]
             value = (mark * p["quantity"]).quantize(Decimal("0.01"))
-            cost = Decimal(str(actual.get("open_price") or 0))
-            row.update(price=str(mark.quantize(Decimal("0.001"))), market_value=str(value),
-                       cost_price=str(cost.quantize(Decimal("0.001"))),
-                       unrealized=str(((mark - cost) * p["quantity"]).quantize(Decimal("0.01"))) if cost else None)
+            row.update(price=str(mark.quantize(Decimal("0.001"))),market_value=str(value))
+            if shared:
+                row["unrealized"] = str((value-cost_amount).quantize(Decimal("0.01"))) if cost_amount is not None else None
+            else:
+                cost = Decimal(str(actual.get("open_price") or 0))
+                row.update(cost_price=str(cost.quantize(Decimal("0.001"))),cost_source="BROKER_POSITION",
+                           unrealized=str(((mark-cost)*p["quantity"]).quantize(Decimal("0.01"))) if cost else None)
             total += value
             valued += 1
         out.append(row)
@@ -540,7 +570,9 @@ def reconcile(instrument_rows: list[dict], broker_positions: list[dict], confirm
         owned = r is not None and r["owner"] != "UNASSIGNED"
         row = {"security": code, "owner": r["owner"] if owned else None, "registered": r is not None,
                "broker_quantity": bq, "broker_sellable": bs,
-               "ledger_quantity": r["quantity"] if r else None, "ledger_sellable": r["sellable"] if r else None}
+               "ledger_quantity":r["quantity"] if r else None,"ledger_sellable":r["sellable"] if r else None,
+               "position_mode":r.get("position_mode","exclusive") if r else "exclusive",
+               "owners":r.get("owners",[]) if r else [],"symbol_busy":bool(r and r["working"])}
         if not owned:
             row.update(diff=None, verdict="不归策略（不比较）")
         else:
@@ -644,9 +676,13 @@ def pending_items(*, ctrl: dict, trading: dict, strategy_rows: list[dict], confi
             add("yellow", f"{r['security']} 账本归 {r['owner']} 但为 0 股，柜台有 {r['broker_quantity']} 股：疑似手工持仓",
                 "按账本规则，这种空行会在对账时放回无归属；请确认是否为手工买入", r["owner"], r["security"])
     for e in ca:
-        if e["state"] in ("OPEN", "MANUAL"):
-            add("yellow", f"{e['owner']} 的 {e['security']} 分红送转待处理（{e['state']}，{e['cash_state_label']}）",
-                "应收分红没确认到账，或需要人工判断", e["owner"], e["security"])
+        if e["state"] in ("OPEN","MANUAL"):
+            shared = e["owner"]=="__SHARED__"
+            label = "共享策略" if shared else e["owner"]
+            add("yellow",f"{label} 的 {e['security']} 分红送转待处理（{e['state']}，{e['cash_state_label']}）",
+                "应收分红没确认到账，或需要人工判断",None if shared else e["owner"],e["security"])
+            if shared:
+                items[-1]["allocations"] = e.get("allocations",[])
     held = [u for u in unowned if not u.get("repo") and not u.get("pending")]
     if held:
         add("gray", f"有 {len(held)} 只不归策略管的持仓", "网关不会动它们；想交给某个策略管要人工领养")

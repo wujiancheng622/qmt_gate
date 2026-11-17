@@ -295,7 +295,8 @@ def test_temporary_broker_fill_ahead_of_local_replay_does_not_falsely_freeze(led
 
 def _owner(ledger, security):
     with ledger._transaction() as db:
-        return tuple(db.execute("SELECT owner,quantity,blocked FROM instruments WHERE security=?", (security,)).fetchone())
+        r = ledger._instrument(db, security)
+        return r["owner"], r["quantity"], r["blocked"]
 
 
 def test_shares_bought_by_hand_into_a_row_a_strategy_emptied_are_released_not_frozen(ledger):

@@ -17,12 +17,12 @@ import sqlite3
 import sys
 import urllib.request
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from qmt_bridge.app.services.shared_account import SharedAccountLedger, amount  # noqa: E402
+from qmt_bridge.app.services.shared_account import SharedAccountLedger, amount, to_cents  # noqa: E402
 
 GATEWAYS = {"sim": (8001, ROOT / "data" / "shared_account.sqlite3"),
             "real": (8003, ROOT / "data" / "real_rw" / "shared_account.sqlite3")}
@@ -55,7 +55,7 @@ def open_ledger(path):
 def backup(path, label):
     folder = path.parent / "ca_backups"
     folder.mkdir(exist_ok=True)
-    target = folder / f"{path.stem}_{datetime.now():%Y%m%d_%H%M%S}_{label}.sqlite3"
+    target = folder / f"{path.stem}_{datetime.now():%Y%m%d_%H%M%S_%f}_{label}.sqlite3"
     src, dst = sqlite3.connect(path), sqlite3.connect(target)
     try:
         src.backup(dst)
@@ -72,6 +72,8 @@ def describe(e):
         booked = "未到账" if e["shares_booked"] is None else f"已入账 {e['shares_booked']} 股"
         text += f"\n    送股 {e['bonus_per_share']} 转增 {e['gift_per_share']} /股 → 应得 {e['shares_expected']} 股（{booked}）"
     text += f"\n    状态：{STATE_TEXT.get(e['state'], e['state'])}"
+    for row in e.get("allocations", []):
+        text += f"\n    {row['strategy_id']}：登记日 {row['entitled_qty']} 份，分配 {amount(row['cash_cents'])} 元"
     if e["note"]:
         text += f"\n    备注：{e['note']}"
     return text
@@ -95,6 +97,7 @@ def main():
     ap.add_argument("--gw", choices=list(GATEWAYS), default="real")
     ap.add_argument("--evidence", default="")
     ap.add_argument("--not-paid", action="store_true")
+    ap.add_argument("--actual-cash", help="shared dividend actual received yuan")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--ledger", type=Path, help="work on this ledger file instead (e.g. a copy)")
@@ -120,21 +123,30 @@ def main():
         sys.exit(f"没有这个事件或它已不在待处理列表：{a.event_id}")
     print(describe(e))
     if a.command == "check" or a.command == "confirm":
-        expected = (Decimal(e["entitled_qty"]) * Decimal(e["cash_per_share"])).quantize(Decimal("0.01"))
+        expected = (Decimal(e["entitled_qty"]) * Decimal(e["cash_per_share"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         print(f"    复算：{e['entitled_qty']} 股 × {e['cash_per_share']} 元 = {expected} 元")
         print("    现金差值报告（分红到账时差值会上跳约这个金额；已入账的分红不会再让差值变化）：")
-        for r in drift_since(a.gw, e["ex_date"]):
+        for r in (drift_since(a.gw, e["ex_date"]) if a.ledger is None else []):
             print(f"      {r['at']}  差值 {r['diff']}  变化 {r['change']}")
         if a.command == "check":
             return
     if len(a.evidence.strip()) < 20:
         sys.exit("--evidence 至少 20 个字：写清楚依据（到账核对结果、公告编号、用户同意的时间）")
+    actual = to_cents(a.actual_cash) if a.actual_cash is not None else None
+    if a.command == "confirm" and e["owner"] == "__SHARED__":
+        if actual is None or actual <= 0:
+            sys.exit("共享分红确认需 --actual-cash 实收总额")
+        weights = {r["strategy_id"]:r["entitled_qty"] for r in e["allocations"]}
+        allocation = ledger._allocate_cash(actual,weights)
+        print(f"实收 {amount(actual)} 元；与原应收差额 {amount(actual-e['cash_cents'])} 元")
+        for sid,cents in allocation.items():
+            print(f"    {sid}: {amount(cents)} 元")
     if not a.yes:
         print("（预演：加 --yes 才会写入账本）")
         return
     backup(path, a.command)
     if a.command == "confirm":
-        result = ledger.confirm_dividend_paid(a.event_id, a.evidence)
+        result = ledger.confirm_dividend_paid(a.event_id, a.evidence, actual_cash_cents=actual)
     elif a.command == "book":
         if a.shares is None:
             sys.exit("book 需要股数")

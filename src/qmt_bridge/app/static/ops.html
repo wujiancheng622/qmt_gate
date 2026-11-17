@@ -77,6 +77,7 @@ const comm=v=>v===null||v===undefined||v===""?"—":isFinite(Number(v))?String(N
 const side=s=>s==="BUY"?'<span class="buy">买</span>':s==="SELL"?'<span class="sell">卖</span>':'<span class="muted">未知</span>';
 const pnl=v=>v===null||v===undefined?"—":`<span class="${Number(v)>=0?"up":"down"}">${money(v)}</span>`;
 const chip=(t,c)=>`<span class="chip ${c}">${esc(t)}</span>`;
+const modeTag=s=>chip(s.position_mode==="shared"?"共享":"独占","c-gray");
 const lvl={red:"红",yellow:"黄",gray:"提示"};
 const RECHECK={stable:"发现股数差异，已用新的柜台数据复查，账本期间未变",changed:"发现股数差异，复查期间账本有变动，暂标待复核",
  throttled:"发现股数差异，刚复查过，本次未再查，暂标待复核",failed:"发现股数差异，复查柜台失败，暂标待复核"};
@@ -141,7 +142,7 @@ function viewOverview(o){const a=o.account,as=a.assets,ctl=a.control,pi=o.positi
  <div class="card"><div class="k">不归策略管的持仓</div><div class="v">${a.unowned_count} 只</div><div class="note">${a.unowned_value==null?"柜台市值未知（柜台持仓查不到）":`柜台市值 ${money(a.unowned_value)}`}${Number(a.repo_value)?`<br>另有逆回购借出 ${money(a.repo_value)}（按面值，取自 QMT 持仓表）${a.other_assets!=null&&a.other_assets<0?'<br><span class="warn">今晚 QMT 持仓表里可能还留着已到期的逆回购，以券商 App 或次日为准</span>':""}`:""}${a.unowned_pending?`<br><span class="warn">另有 ${a.unowned_pending} 只疑似手工持仓待确认</span>`:""}</div></div>
  </div>
  <div class="box"><h2>策略</h2><table id="st"><thead><tr><th>状态</th><th>策略</th><th class="n">账本现金</th><th class="n">可用现金</th><th class="n">冻结</th><th class="n">持仓市值 <span class="tag">估算</span></th><th class="n">估算权益</th><th class="n">持仓只数</th><th class="n">今日委托/成交</th><th class="n">在途</th><th>提醒</th><th>最近活动</th></tr></thead><tbody>
- ${rows.map(s=>`<tr class="click" onclick="go(['strategy','${esc(s.strategy_id)}'])"><td data-v="${order[s.status]}">${statusCell(s)}</td><td><b>${esc(s.strategy_id)}</b><span class="tag">${s.asset_type}</span></td>
+ ${rows.map(s=>`<tr class="click" onclick="go(['strategy','${esc(s.strategy_id)}'])"><td data-v="${order[s.status]}">${statusCell(s)}</td><td><b>${esc(s.strategy_id)}</b><span class="tag">${s.asset_type}</span> ${modeTag(s)}</td>
  <td class="n">${money(s.accounting_cash)}</td><td class="n">${money(s.available_cash)}</td>
  <td class="n" title="挂单预留 ${s.reserved_orders} / 卖出费用预留 ${s.reserved_sale_fees} / 买入费用预留 ${s.reserved_buy_fees}">${money(s.reserved_cash)}</td>
  <td class="n">${valueCell(s)}</td><td class="n">${s.equity!=null?money(s.equity):"—"}</td><td class="n">${s.held_count}</td>
@@ -163,7 +164,7 @@ function hkBox(hk){if(hk.error)return `<div class="box"><h2>港股通持仓</h2>
  ${hk.positions.map(h=>`<tr><td>${sec(h.security)}</td><td>${h.channel==="HUGANGTONG"?"沪港通":"深港通"}</td><td class="n">${qty(h.quantity)} / ${qty(h.sellable)}</td><td class="n">${money(h.market_value)}</td></tr>`).join("")}</tbody></table>`:""}
  <div class="note">${state}</div><div class="note">你手动持有，不进账本，网关不碰。市值是柜台给的港币原值；人民币口径只在"其他资产（残差）"里，两者不互相印证。</div></div>`}
 
-function itemHtml(p){return `<div class="item ${p.level}">${chip(lvl[p.level],"c-"+p.level)} ${esc(p.text)}${p.strategy?` · <a href="#/strategy/${encodeURIComponent(p.strategy)}">${esc(p.strategy)}</a>`:""}<div class="h">${esc(p.hint)}</div></div>`}
+function itemHtml(p){return `<div class="item ${p.level}">${chip(lvl[p.level],"c-"+p.level)} ${esc(p.text)}${p.strategy?` · <a href="#/strategy/${encodeURIComponent(p.strategy)}">${esc(p.strategy)}</a>`:""}<div class="h">${esc(p.hint)}</div>${p.allocations?.length?`<details><summary>分红分配明细</summary>${p.allocations.map(a=>`<div>${esc(a.strategy_id)}：登记日 ${qty(a.entitled_qty)} 份 · ${money(a.cash)} 元</div>`).join("")}</details>`:""}</div>`}
 
 function viewPending(o){const g=l=>o.pending.filter(p=>p.level===l);
  const imp=[...g("red"),...g("yellow")];
@@ -171,11 +172,12 @@ function viewPending(o){const g=l=>o.pending.filter(p=>p.level===l);
  <div class="box"><h2>提示</h2>${g("gray").length?g("gray").map(itemHtml).join(""):'<div class="muted">无</div>'}<div class="note">这里只能看。要处理的事项仍走命令行（如 scripts/ca_tool.py）或找 AI 窗口。</div></div>`}
 
 function posTable(s){if(!s.positions.length)return '<div class="muted">没有持仓</div>';
- return `<table id="pt"><thead><tr><th>证券</th><th class="n">账本股数/可卖</th><th class="n">柜台股数/可卖</th><th class="n">柜台成本价</th><th class="n">市价</th><th class="n">市值</th><th class="n">浮动盈亏 <span class="tag">柜台口径</span></th><th>状态</th></tr></thead><tbody>
+ const shared=s.position_mode==="shared";
+ return `<table id="pt"><thead><tr><th>证券</th><th class="n">${shared?"本策略份额 / 可申请卖出":"账本股数 / 可卖"}</th><th class="n">柜台总量 / 公共可卖</th><th class="n">${shared?"成交均价（不含费）":"柜台成本价"}</th><th class="n">本策略成本</th><th class="n">市价</th><th class="n">市值</th><th class="n">${shared?"浮动价差（未扣费用）":'浮动盈亏 <span class="tag">柜台口径</span>'}</th><th>状态</th></tr></thead><tbody>
  ${s.positions.map(p=>`<tr class="${p.mismatch?"mis":""}"><td>${sec(p.security)}</td><td class="n">${qty(p.quantity)} / ${qty(p.sellable)}</td>
- <td class="n">${p.broker_quantity===undefined?"—":`${qty(p.broker_quantity)} / ${qty(p.broker_sellable)}`}</td><td class="n">${money(p.cost_price,3)}</td><td class="n">${money(p.price,3)}</td><td class="n">${money(p.market_value)}</td><td class="n">${pnl(p.unrealized)}</td>
- <td>${p.kind==="OCCUPIED"?chip("占用中（0 股）："+p.reason,"c-gray"):p.blocked?chip("锁定","c-red"):p.mismatch?chip(`差 ${p.broker_quantity-p.quantity} 股`,"c-red"):p.mismatch_pending?chip(`差 ${p.broker_quantity-p.quantity} 股，待复核`,"c-yellow"):p.working_orders?chip("有在途单","c-yellow"):p.broker_quantity!==undefined&&p.quantity>0&&p.market_value===undefined?chip("柜台没有估值","c-yellow"):chip("正常","c-on")}</td></tr>`).join("")}
- </tbody></table>`}
+ <td class="n">${p.broker_quantity===undefined?"—":`${qty(p.broker_quantity)} / ${qty(p.broker_sellable)}`}</td><td class="n">${shared&&p.cost_amount==null?"待核实":money(p.cost_price,3)}</td><td class="n">${shared?money(p.cost_amount):"—"}</td><td class="n">${money(p.price,3)}</td><td class="n">${money(p.market_value)}</td><td class="n">${pnl(p.unrealized)}</td>
+ <td>${p.kind==="OCCUPIED"?chip("占用中（0 股）："+p.reason,"c-gray"):p.blocked?chip("锁定","c-red"):p.mismatch?chip(`差 ${p.broker_quantity-(p.account_quantity??p.quantity)} 股`,"c-red"):p.mismatch_pending?chip(`差 ${p.broker_quantity-(p.account_quantity??p.quantity)} 股，待复核`,"c-yellow"):p.symbol_busy?chip("标的忙："+(p.busy_owner||"其他执行"),"c-yellow"):p.working_orders?chip("本策略有在途单","c-yellow"):p.broker_quantity!==undefined&&p.quantity>0&&p.market_value===undefined?chip("柜台没有估值","c-yellow"):p.broker_quantity===undefined?chip("柜台未核实","c-gray"):chip("正常","c-on")}</td></tr>`).join("")}
+ </tbody></table>${shared?'<div class="note">可申请卖出上限引用公共额度，提交时重新校验；多个策略之间不可相加。成交均价与浮动价差不含费用，手续费和分红分别记账。</div>':""}`}
 // A strategy's holdings value, only when every held position has a broker mark.
 function valueCell(s){if(s.market_value!=null)return money(s.market_value);const v=s.valuation;
  return v&&v.held&&v.partial!=null?`—<div class="sub" style="font-size:12px">已估 ${v.valued}/${v.held} 只，小计 ${money(v.partial)}</div>`:"—"}
@@ -193,7 +195,7 @@ function viewStrategy(d,tab){const s=d.strategy,id=s.strategy_id;const a=s.activ
  <div>估算权益</div><div>${s.equity!=null?money(s.equity):"—"} <span class="sub">${s.equity!=null?"账本现金 + 持仓市值":"有持仓没拿到柜台估值，不给总数"}</span></div></div>`;
  if(tab==="positions")body=posTable(s);
  if(tab==="journal")body=`<h3>流水</h3>${journalTable(d.journal.items)}<h3>分红送转（近 30 天及未结）</h3>${caTable(d.corporate_actions)}`;
- return `<div class="box"><h2>${esc(id)} <span class="tag">${s.asset_type}</span> ${statusCell(s)} ${flags(s)}</h2>
+ return `<div class="box"><h2>${esc(id)} <span class="tag">${s.asset_type}</span> ${modeTag(s)} ${statusCell(s)} ${flags(s)}</h2>
  <div class="sub">最近活动：${activityText(s)} · 今日调用 ${a.calls_today||0} 次（4xx ${a.client_errors_today||0}，5xx ${a.server_errors_today||0}）</div>
  <div class="tabs">${tabs.map(([k,t])=>`<a href="#/strategy/${encodeURIComponent(id)}/${k}" class="${tab===k?"on":""}">${t}</a>`).join("")}</div>
  <div id="sbody">${body}</div></div>`}
@@ -255,8 +257,8 @@ function tradesTable(d){if(!d.trades.length)return '<div class="muted">这段时
 function tradeSummary(d){if(!d.summary.length)return"";return `<table style="margin-top:10px"><thead><tr><th>策略</th><th class="n">笔数</th><th class="n">买入金额</th><th class="n">卖出金额</th></tr></thead><tbody>${d.summary.map(s=>`<tr><td>${esc(s.strategy_id)}</td><td class="n">${s.count}</td><td class="n">${money(s.buy_amount)}</td><td class="n">${money(s.sell_amount)}</td></tr>`).join("")}</tbody></table>`}
 
 function viewReconcile(r){const pi=r.positions_info;
- return `<div class="box"><h2>持仓对账</h2>${r.positions?`<table id="rt"><thead><tr><th>证券</th><th>归属</th><th class="n">柜台股数/可卖</th><th class="n">账本股数/可卖</th><th class="n">差额</th><th>结论</th></tr></thead><tbody>
- ${r.positions.map(p=>`<tr class="${p.verdict==="有差额"?"mis":""}"><td>${sec(p.security)}</td><td>${p.owner?esc(p.owner):`<span class="sub">不归策略（${p.registered?"账本有登记":"账本没登记"}）</span>`}</td>
+ return `<div class="box"><h2>持仓对账</h2>${r.positions?`<table id="rt"><thead><tr><th>证券</th><th>归属</th><th class="n">柜台股数/可卖</th><th class="n">账本合计 / 剩余可卖</th><th class="n">差额</th><th>结论</th></tr></thead><tbody>
+ ${r.positions.map(p=>`<tr class="${p.verdict==="有差额"?"mis":""}"><td>${sec(p.security)}</td><td>${p.position_mode==="shared"?`<details><summary>共享（${(p.owners||[]).length} 个策略）</summary>${(p.owners||[]).map(o=>`<div><a href="#/strategy/${encodeURIComponent(o.strategy_id)}/positions">${esc(o.strategy_id)}</a>：${qty(o.quantity)} 份 · 成本 ${money(o.cost_amount)}</div>`).join("")}</details>`:p.owner?esc(p.owner):`<span class="sub">不归策略（${p.registered?"账本有登记":"账本没登记"}）</span>`}</td>
  <td class="n">${qty(p.broker_quantity)} / ${qty(p.broker_sellable)}</td><td class="n">${p.ledger_quantity==null?"—":`${qty(p.ledger_quantity)} / ${qty(p.ledger_sellable)}`}</td><td class="n">${p.diff==null?"—":p.diff}</td>
  <td>${chip(p.verdict,p.verdict==="一致"?"c-on":p.verdict==="有差额"||p.verdict==="锁定"?"c-red":p.verdict==="待复核"||p.verdict.startsWith("疑似")?"c-yellow":"c-gray")}${p.note?`<div class="sub" style="font-size:12px">${esc(p.note)}</div>`:""}</td></tr>`).join("")}</tbody></table><div class="note">柜台持仓查询于 ${ts(pi.at)}${RECHECK[pi.recheck]?`；${RECHECK[pi.recheck]}`:""}</div>`:`<div class="err">柜台持仓查不到：${esc(pi.error)}</div>`}</div>
  <div class="box"><h2>现金</h2>${r.cash?`<div class="kv"><div>柜台现金 <span class="tag">柜台</span></div><div>${money(r.cash.broker_cash)} <span class="sub">查询于 ${ts(r.assets_at)}</span></div>
@@ -282,9 +284,9 @@ async function render(){const seq=++renderSeq,hash=location.hash,live=()=>seq===
   else if(page==="orders"){const d=await api("/orders?"+r.q);if(!live())return;m.innerHTML=`<div class="box"><h2>委托</h2><div class="note" style="margin:-4px 0 8px">只含经网关下的单；在 QMT 客户端或券商 App 里手工下的单不在这里（持仓对账照样会核对它们的股数）。</div>${orderFilters(r.q,last.strategies.map(s=>s.strategy_id))}<div class="note">${d.day_from?`${dayf(d.day_from)} 起${d.day_to?" 至 "+dayf(d.day_to):""}（默认最近 5 个有委托的交易日）`:"全部未了结委托，不限日期"}。点一行看详情。</div>${ordersTable(d)}${pager(d,r.q,100)}</div>`;const t=document.getElementById("ot");if(t)sortable(t)}
   else if(page==="trades"){const d=await api("/trades?"+r.q);if(!live())return;m.innerHTML=`<div class="box"><h2>成交</h2><div class="note" style="margin:-4px 0 8px">只含经网关下的单；在 QMT 客户端或券商 App 里手工下的单不在这里（持仓对账照样会核对它们的股数）。</div>${orderFilters(r.q,last.strategies.map(s=>s.strategy_id)).replace(/<select name="status">[\s\S]*?<\/select>\s*<select name="side">[\s\S]*?<\/select>/,"")}<div class="note">${dayf(d.day_from)} 起</div>${tradesTable(d)}${pager(d,r.q,200)}${tradeSummary(d)}</div>`;const t=document.getElementById("tt");if(t)sortable(t)}
   else if(page==="reconcile"){const d=await api("/reconcile");if(!live())return;m.innerHTML=viewReconcile(d);const t=document.getElementById("rt");if(t)sortable(t)}
-  else if(page==="journal"){const d=await api("/journal?"+r.q);if(!live())return;const kinds=[...new Set(["add-strategy","claim","reassign","adopt","expire","void-lost","ca-cash","ca-reverse","retire","other"])];
+  else if(page==="journal"){const d=await api("/journal?"+r.q);if(!live())return;const kinds=[...new Set(["add-strategy","share-enable","share-register","claim","reassign","adopt","expire","void-lost","ca-cash","ca-reverse","retire","other"])];
    m.innerHTML=`<div class="box"><h2>流水</h2><form class="filters" onsubmit="return applyFilters(this)"><select name="strategy"><option value="">全部策略</option>${last.strategies.map(s=>`<option ${r.q.get("strategy")===s.strategy_id?"selected":""}>${esc(s.strategy_id)}</option>`).join("")}</select>
-   <select name="kind"><option value="">全部类型</option>${kinds.map(k=>`<option value="${k}" ${r.q.get("kind")===k?"selected":""}>${{"add-strategy":"新增策略拨款",claim:"首次买入占用证券",reassign:"证券改归属",adopt:"领养手动持仓",expire:"隔日委托人工关闭","void-lost":"柜台丢单冲回","ca-cash":"分红到账","ca-reverse":"分红送转冲销",retire:"策略清退",other:"人工操作"}[k]}</option>`).join("")}</select><button>查询</button></form>${journalTable(d.items)}${pager(d,r.q,200)}</div>`}
+   <select name="kind"><option value="">全部类型</option>${kinds.map(k=>`<option value="${k}" ${r.q.get("kind")===k?"selected":""}>${{"add-strategy":"新增策略拨款","share-enable":"启用共享与成本基线","share-register":"登记共享ETF",claim:"首次买入占用证券",reassign:"证券改归属",adopt:"领养手动持仓",expire:"隔日委托人工关闭","void-lost":"柜台丢单冲回","ca-cash":"分红到账","ca-reverse":"分红送转冲销",retire:"策略清退",other:"人工操作"}[k]}</option>`).join("")}</select><button>查询</button></form>${journalTable(d.items)}${pager(d,r.q,200)}</div>`}
   else m.innerHTML='<div class="err">没有这个页面</div>';
  }catch(e){if(live())m.innerHTML=`<div class="err">读取失败：${esc(e.message)}</div>`}}
 

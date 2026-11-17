@@ -424,6 +424,15 @@ class SharedOrderCoordinator:
         held = next((p["volume"] for p in positions if p["stock_code"] == request.stock_code), 0)
         native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
         broker_sellable = None
+        strategy_view = self.ledger.view(strategy)
+        shared = strategy_view["position_mode"] == "shared"
+        with self.ledger.read_only() as db:
+            registered = db.execute("SELECT position_mode FROM instruments WHERE security=?",
+                                    (request.stock_code,)).fetchone()
+        if registered and registered["position_mode"] != strategy_view["position_mode"]:
+            raise AccountBlocked("POSITION_MODE_CONFLICT: strategy and security modes differ")
+        if shared and registered is None:
+            raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the ETF before submitting")
         if strategy == OPERATOR:
             # Orders of no strategy (user, 2026-11-09) trade what belongs to no strategy, by the broker's numbers;
             # reserve() refuses a security a strategy holds.
@@ -431,11 +440,20 @@ class SharedOrderCoordinator:
             if type(broker_sellable) is not int or (side == "SELL" and broker_sellable < request.volume):
                 raise AccountBlocked("broker position/sellable evidence is not ready for sell")
         elif side == "SELL":
-            owned = next((p for p in self.ledger.view(strategy)['positions']
-                          if p['security'] == request.stock_code), None)
-            if (native is None or owned is None or native['volume'] != owned['quantity']
-                    or type(native.get('can_use_volume')) is not int
-                    or native['can_use_volume'] < request.volume):
+            owned = next((p for p in strategy_view["positions"] if p["security"] == request.stock_code), None)
+            if shared:
+                if owned is None or request.volume > owned["quantity"]:
+                    raise AccountBlocked("strategy owned shares insufficient")
+                if owned["symbol_busy"]:
+                    raise AccountBlocked("SHARED_SYMBOL_BUSY: security has unfinished execution; not sent")
+                if (native is None or native["volume"] != owned["account_quantity"]
+                        or type(native.get("can_use_volume")) is not int):
+                    raise AccountBlocked("broker position/sellable evidence is not ready for sell")
+                if native["can_use_volume"] < request.volume:
+                    raise AccountBlocked("SHARED_SELLABLE_INSUFFICIENT: shared sellable allowance insufficient")
+            elif (native is None or owned is None or native["volume"] != owned["quantity"]
+                  or type(native.get("can_use_volume")) is not int
+                  or native["can_use_volume"] < request.volume):
                 raise AccountBlocked("broker position/sellable evidence is not ready for sell")
 
         # A new broker observation may lower, never naively increase, the
@@ -605,19 +623,20 @@ class SharedOrderCoordinator:
             expected = sum(x[4] for x in ours)
             if result["filled"] != expected:
                 return {**result, "reason": "ORDER_TRADE_MISMATCH"}
-            # Broker positions may lag the order/trade queries. Keep this
-            # execution pending (rather than permanently declaring an external
-            # inventory break) until the current target position also agrees.
-            final_positions = self._check_broker_identity_and_positions(reconcile=False)
-            final_qty = next((r["volume"] for r in final_positions
-                              if r["stock_code"] == intent["security"]), 0)
-            ledger_qty = next(r["quantity"] for r in self.ledger.view(strategy)["positions"]
-                              if r["security"] == intent["security"])
-            if final_qty != ledger_qty:
-                return {**result, "reason": "BROKER_POSITION_PENDING"}
-            if intent["side"] == "SELL":
-                self.ledger.close_sell_execution(intent_id)
-                result = {**self.ledger.intent_view(intent_id), "reconciled": False}
+            # A settled sale may no longer have a current position row after
+            # mode activation. Its shares were already checked and released;
+            # late fees must not depend on who holds the security today.
+            if result["state"] != "SELL_SETTLEMENT_PENDING":
+                final_positions = self._check_broker_identity_and_positions(reconcile=False)
+                final_qty = next((r["volume"] for r in final_positions
+                                  if r["stock_code"] == intent["security"]), 0)
+                with self.ledger.read_only() as db:
+                    ledger_qty = self.ledger._total_quantity(db, intent["security"])
+                if final_qty != ledger_qty:
+                    return {**result, "reason": "BROKER_POSITION_PENDING"}
+                if intent["side"] == "SELL":
+                    self.ledger.close_sell_execution(intent_id)
+                    result = {**self.ledger.intent_view(intent_id), "reconciled": False}
             total_fee = rounded_broker_fee_cents(total_fee_raw)
             rule_final = self.fee_rule and bool(result['filled'])
             if rule_final:
@@ -625,7 +644,10 @@ class SharedOrderCoordinator:
                                                  self.ledger.fill_gross_cents(intent_id)), True
             if result['filled'] and (not known_fee or total_fee <= 0):
                 if intent['side'] == 'BUY':
-                    self.ledger.retain_closed_buy_fee_budget(intent_id)
+                    if self.ledger.view(strategy)["position_mode"] == "shared":
+                        self.ledger.close_native_execution(intent_id, 0, fee_observed=False)
+                    else:
+                        self.ledger.retain_closed_buy_fee_budget(intent_id)
                 return {**self.ledger.intent_view(intent_id), 'reconciled': False,
                         'reason': 'BROKER_FEE_UNKNOWN'}
             # Stock SELLS with actual fills may also incur taxes absent
@@ -727,10 +749,11 @@ class SharedOrderCoordinator:
             qty = owned["quantity"]
             actual = rows.get(owned["security"])
             broker_qty = actual.get("volume", 0) if actual is not None else 0
+            owned["broker_quantity"] = broker_qty
             # A security locked alone (corporate-action shares not yet reconciled) must not hide the rest of the
             # account: value the ledger's shares at the broker's per-share mark.
             locked_alone = owned["blocked"] and not snapshot["blocked"] and broker_qty > 0
-            if broker_qty != qty and not locked_alone:
+            if broker_qty != owned["account_quantity"] and not locked_alone:
                 raise AccountBlocked("pending snapshot quantity requires execution reconciliation before valuation")
             if qty <= 0:
                 continue
