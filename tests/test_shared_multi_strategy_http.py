@@ -296,6 +296,54 @@ def test_shared_weighted_cost_rounds_per_sale_and_closes_to_zero(shared_http):
         assert Decimal(b["accounting_cash"]) == 5_895
 
 
+def test_registered_etf_stays_shared_after_both_strategies_close(shared_http, monkeypatch):
+    book, counter = shared_http
+    book.add_strategy("policy", "STOCK", 100_000, "test allocation")
+    monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_TOKENS", {**TOKENS, "policy": "offline-policy-token"})
+
+    def buy(client, strategy, request_id, price):
+        order = submit(client, strategy, request(request_id, 100, side=23, code=OTHER_ETF, price=price))
+        counter.available[OTHER_ETF] = 0  # Same-day shares are not yet sellable at the counter.
+        counter.fill()
+        assert refresh(client, strategy, order["intent_id"])["state"] == "DONE"
+        row, = [p for p in call(client, strategy)["positions"] if p["security"] == OTHER_ETF]
+        assert row["quantity"] == 100 and row["sellable"] == 0
+        assert Decimal(row["cost_amount"]) == 100 * Decimal(price)
+
+    with gateway() as client:
+        buy(client, "v12", "first-buy", "4.00")
+        buy(client, "other", "first-buy", "4.10")
+        for strategy in TOKENS:
+            shortage = submit(client, strategy, request("sell-today", 100, code=OTHER_ETF), 409)["detail"]
+            assert shortage["reason"].startswith("SHARED_SELLABLE_INSUFFICIENT")
+            assert shortage["submission_outcome"] == "NOT_SUBMITTED"
+        assert len(counter.calls) == 2
+
+        # After the counter makes the shares sellable, each owner can close only its own lot.
+        counter.available[OTHER_ETF] = 200
+        for strategy, remaining in (("v12", 100), ("other", 0)):
+            order = submit(client, strategy, request("close", 100, code=OTHER_ETF))
+            counter.fill()
+            counter.available[OTHER_ETF] = remaining
+            assert refresh(client, strategy, order["intent_id"])["state"] == "DONE"
+            row, = [p for p in call(client, strategy)["positions"] if p["security"] == OTHER_ETF]
+            assert (row["quantity"], Decimal(row["cost_amount"])) == (0, 0)
+            assert row["account_quantity"] == row["broker_quantity"] == remaining
+
+    # A new app instance must keep the now-flat security's registration and block exclusive entry.
+    with gateway() as client:
+        refusal = client.post(
+            "/api/v1/strategy-accounts/policy/orders", headers={"X-Strategy-Token": "offline-policy-token"},
+            json=request("claim-flat", 100, side=23, code=OTHER_ETF),
+        )
+        detail = refusal.json()["detail"]
+        assert refusal.status_code == 409 and detail["submission_outcome"] == "NOT_SUBMITTED"
+        assert detail["reason"].startswith("POSITION_MODE_CONFLICT")
+        assert len(counter.calls) == 4
+        buy(client, "other", "reopen", "4.20")
+        assert not book.view("other")["blocked"]
+
+
 def test_confirmed_shared_discrepancy_halts_another_etf_without_reassigning_shares(shared_http):
     book, counter = shared_http
     with gateway() as client:
