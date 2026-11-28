@@ -34,6 +34,7 @@ class StrategyOrder:
     fee_ceiling: str
     order_remark: str = ""
     send_price: str | None = None
+    reference_price: str | None = None
 
 
 # One order is admitted at a time: concurrent submits invalidate each other's optimistic broker-cash observation
@@ -281,9 +282,19 @@ class SharedOrderCoordinator:
         price, send_price = number(request.limit_price), number(intended)
         if price != send_price:
             raise ValueError("execution price must match the immutable request")
-        return json.dumps([request.stock_code, request.volume, int(request.direction),
-                           price, send_price, number(request.fee_ceiling), remark],
-                          separators=(",", ":"))
+        identity = [request.stock_code, request.volume, int(request.direction),
+                    price, send_price, number(request.fee_ceiling), remark]
+        if request.reference_price is not None:
+            try:
+                reference = Decimal(request.reference_price)
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError("reference_price must be a positive decimal price") from exc
+            if (not reference.is_finite() or reference <= 0
+                    or not -8 <= reference.adjusted() <= 11):
+                raise ValueError("reference_price must be a positive decimal price between 1e-8 and 1e12 (exclusive upper bound)")
+            # Preserve the existing identity for callers that omit the reference.
+            identity.append(format(reference.normalize(), "f"))
+        return json.dumps(identity, separators=(",", ":"))
 
     @staticmethod
     def _replay_response(original: dict) -> dict:

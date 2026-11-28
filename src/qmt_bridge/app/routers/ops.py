@@ -9,7 +9,9 @@ the shared account on. Design: docs/analysis/gateway-dashboard-design-20261108.m
 from __future__ import annotations
 
 import asyncio
+import csv
 from decimal import Decimal
+from io import StringIO
 import json
 import logging
 import math
@@ -17,7 +19,7 @@ from pathlib import Path
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..core.config import settings
 from ..services import ops_activity, ops_view
@@ -369,12 +371,41 @@ async def order(intent_id: str):
 
 @router.get("/trades")
 async def trades(strategy: str | None = None, day_from: str | None = None, day_to: str | None = None,
-                 security: str | None = None, limit: int = 200, offset: int = 0):
+                 security: str | None = None, side: str | None = None, limit: int = 200, offset: int = 0):
     result = await _read(lambda db: ops_view.trades(db, strategy=strategy or None, day_from=day_from or None,
-                                                    day_to=day_to or None, security=security or None,
+                                                    day_to=day_to or None, security=security or None, side=side,
                                                     limit=limit, offset=offset))
+    result["csv_available"] = True
     result["names"] = _names_for(t["security"] for t in result["trades"])
     return ops_view.sanitize(result)
+
+
+@router.get("/trades.csv")
+async def trades_csv(strategy: str | None = None, day_from: str | None = None, day_to: str | None = None,
+                     security: str | None = None, side: str | None = None):
+    def export(db):
+        result = ops_view.trades(db, strategy=strategy or None, day_from=day_from or None,
+                                 day_to=day_to or None, security=security or None, side=side, limit=None)
+        fields = ("gateway_port", "trade_day", "traded_time", "strategy_id", "security", "side", "quantity",
+                  "submitted_price", "execution_price", "execution_price_source", "submitted_price_delta",
+                  "reference_price", "reference_price_source", "price_delta", "slippage_bps", "slippage_amount",
+                  "amount", "commission_raw", "intent_id", "request_id", "exchange", "broker_order_id", "broker_trade_id")
+        identifiers = ("strategy_id", "security", "intent_id", "request_id", "exchange", "broker_order_id", "broker_trade_id")
+        output = StringIO()
+        writer = csv.DictWriter(output, fields, extrasaction="ignore")
+        writer.writeheader()
+        for row in result["trades"]:
+            for key in identifiers:
+                value = row[key]
+                if value and value.lstrip(" ").startswith(("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")):
+                    row[key] = "'" + value
+            writer.writerow({"gateway_port": settings.PORT, **row})
+        return output.getvalue().encode("utf-8-sig")
+
+    data = await _read(export)
+    return Response(data, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="qmt-trades-{settings.PORT}.csv"',
+                             "Cache-Control": "no-store"})
 
 
 @router.get("/journal")

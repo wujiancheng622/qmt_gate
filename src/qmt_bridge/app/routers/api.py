@@ -229,6 +229,7 @@ class StrategyOrderPayload(BaseModel):
     fee_ceiling: str
     order_remark: str = Field("", max_length=128)
     send_price: str | None = None
+    reference_price: str | None = Field(None, max_length=32)
 
 
 class HoldingAdoptionPayload(BaseModel):
@@ -338,6 +339,7 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
         volume=payload.volume, direction=payload.direction,
         limit_price=payload.limit_price, fee_ceiling=payload.fee_ceiling,
         order_remark=payload.order_remark, send_price=payload.send_price,
+        reference_price=payload.reference_price,
     )
     coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
     existing = await _call_api(coordinator.lookup_request, strategy_id, request)

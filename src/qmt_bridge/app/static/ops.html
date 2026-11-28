@@ -208,12 +208,12 @@ function journalTable(items){if(!items.length)return '<div class="muted">无</di
  return `<table><thead><tr><th>时间</th><th>类型</th><th>从</th><th>到</th><th class="n">金额</th><th>原因</th></tr></thead><tbody>
  ${items.map(t=>`<tr><td style="white-space:nowrap">${ts(t.created_at)}</td><td style="white-space:nowrap">${esc(t.kind_label)}</td><td>${esc(t.source)}</td><td>${esc(t.destination)}</td><td class="n">${Number(t.amount)?money(t.amount):'<span class="muted">—</span>'}</td><td class="sub">${esc(t.reason)}</td></tr>`).join("")}</tbody></table>`}
 
-function orderFilters(q,strategies,fixed){const v=k=>esc(q.get(k)||"");
+function orderFilters(q,strategies,fixed,trades=false,showSide=true){const v=k=>esc(q.get(k)||"");
  return `<form class="filters" onsubmit="return applyFilters(this)">
  ${fixed?`<input type="hidden" name="strategy" value="${esc(fixed)}">`:`<select name="strategy"><option value="">全部策略</option>${strategies.map(s=>`<option ${q.get("strategy")===s?"selected":""}>${esc(s)}</option>`).join("")}</select>`}
  <input name="day_from" placeholder="起始日 20261101" value="${v("day_from")}" size="12"><input name="day_to" placeholder="结束日" value="${v("day_to")}" size="10">
- <select name="status">${[["all","全部状态"],["open","未了结"],["done","已了结"]].map(([k,t])=>`<option value="${k}" ${q.get("status")===k?"selected":""}>${t}</option>`).join("")}</select>
- <select name="side"><option value="">买和卖</option><option value="BUY" ${q.get("side")==="BUY"?"selected":""}>买</option><option value="SELL" ${q.get("side")==="SELL"?"selected":""}>卖</option></select>
+ ${trades?"":`<select name="status">${[["all","全部状态"],["open","未了结"],["done","已了结"]].map(([k,t])=>`<option value="${k}" ${q.get("status")===k?"selected":""}>${t}</option>`).join("")}</select>`}
+ ${showSide?`<select name="side"><option value="">买和卖</option><option value="BUY" ${q.get("side")==="BUY"?"selected":""}>买</option><option value="SELL" ${q.get("side")==="SELL"?"selected":""}>卖</option></select>`:""}
  <input name="security" placeholder="证券代码" value="${v("security")}" size="10"><button>查询</button></form>`}
 window.applyFilters=function(f){const q=new URLSearchParams();for(const [k,v] of new FormData(f))if(v&&!(k==="status"&&v==="all"))q.set(k,v);
  const r=route();go(r.parts,q);return false};
@@ -238,11 +238,11 @@ function orderDetail(o){const sub=o.submission;
  <div>剩余冻结</div><div>${money(o.remaining_reserve)}</div>
  <div>发送情况（采样时）</div><div>${esc(o.dispatch_label)}</div>
  <div>成交确认</div><div>${esc(o.fill_label)}</div>
- ${sub?`<div>提交内容</div><div>限价 ${esc(sub.limit_price)} · 送单价 ${esc(sub.send_price)} · 费用上限 ${esc(sub.fee_ceiling)} · 方向码 ${esc(sub.direction)}</div>`:""}
+ ${sub?`<div>提交内容</div><div>限价 ${esc(sub.limit_price)} · 送单价 ${esc(sub.send_price)}${sub.reference_price?` · 策略计划价 ${esc(sub.reference_price)}`:""} · 费用上限 ${esc(sub.fee_ceiling)} · 方向码 ${esc(sub.direction)}</div>`:""}
  ${o.local_rejection?`<div>网关拒绝原因</div><div class="bad">${esc(o.local_rejection)}</div>`:""}
  <div>费用</div><div>${esc(o.fee_status_label)} · 已记账 ${money(o.booked_fee)} · 最终 ${money(o.final_fee)}${o.fee_source_id?` · 来源 ${esc(o.fee_source_id)}`:""}</div></div>
  <h3>柜台子单</h3>${o.children.length?`<table><thead><tr><th>交易日</th><th>交易所</th><th>柜台单号</th><th class="n">委托量</th><th>柜台状态</th><th class="n">柜台报成交</th></tr></thead><tbody>${o.children.map(c=>`<tr><td>${dayf(c.trade_day)}</td><td>${esc(c.exchange)}</td><td>${esc(c.broker_order_id)}</td><td class="n">${qty(c.quantity)}</td><td>${c.status} ${esc(c.status_label)}</td><td class="n">${qty(c.reported_filled)}</td></tr>`).join("")}</tbody></table>`:`<div class="muted">${esc(o.dispatch_label)}</div>`}
- <h3>成交明细</h3>${o.fills.length?`<table><thead><tr><th>时间</th><th>成交编号</th><th class="n">数量</th><th class="n">均价</th><th class="n">金额</th><th class="n">柜台佣金</th></tr></thead><tbody>${o.fills.map(f=>`<tr><td>${ts(f.traded_time)}</td><td>${esc(f.broker_trade_id)}</td><td class="n">${qty(f.quantity)}</td><td class="n">${esc(f.price)}</td><td class="n">${money(f.amount)}</td><td class="n">${comm(f.commission_raw)}</td></tr>`).join("")}</tbody></table><div class="note">柜台佣金是回报里的数，实盘以交割单为准。</div>`:`<div class="muted">${esc(o.fill_label)}</div>`}
+ <h3>成交明细</h3>${o.fills.length?`<table><thead><tr><th>时间</th><th>成交编号</th><th class="n">数量</th><th class="n">成交价</th><th class="n">滑点 bp</th><th class="n">金额</th><th class="n">柜台佣金</th></tr></thead><tbody>${o.fills.map(f=>`<tr><td>${ts(f.traded_time)}</td><td>${esc(f.broker_trade_id)}</td><td class="n">${qty(f.quantity)}</td><td class="n">${executionPrice(f)}</td><td class="n">${slippage(f.slippage_bps,2)}</td><td class="n">${money(f.amount)}</td><td class="n">${comm(f.commission_raw)}</td></tr>`).join("")}</tbody></table><div class="note">滑点为正表示买贵或卖便宜，为负表示成交更有利。柜台佣金以实盘交割单为准。</div>`:`<div class="muted">${esc(o.fill_label)}</div>`}
  ${o.related_transfers.length?`<h3>相关人工处理</h3>${o.related_transfers.map(t=>`<div>${ts(t.created_at)} ${esc(t.transfer_id)} ${money(t.amount)} <span class="sub">${esc(t.reason)}</span></div>`).join("")}`:""}
  <details><summary>柜台原始回报（已去掉账户号）</summary><pre>${esc(JSON.stringify({children:o.children.map(c=>c.broker_event),fills:o.fills.map(f=>f.broker_event)},null,1))}</pre></details>`}
 
@@ -250,9 +250,18 @@ function pager(d,q,size){const off=Number(q.get("offset")||0);if(d.total<=size)r
  const link=o=>{const n=new URLSearchParams(q);n.set("offset",o);return "#/"+route().parts.map(encodeURIComponent).join("/")+"?"+n};
  return `<div class="note">共 ${d.total} 条，第 ${off+1}–${Math.min(off+size,d.total)} 条 ${off>0?`<a href="${link(Math.max(0,off-size))}">上一页</a>`:""} ${off+size<d.total?`<a href="${link(off+size)}">下一页</a>`:""}</div>`}
 
+function executionPrice(t){const price=esc(t.execution_price??t.price??"—");return t.execution_price_source==="amount_per_unit"
+ ?`<span title="按成交金额除以数量估算">≈${price}</span>`:price}
+function slippage(v,d){if(v==null)return"—";const n=Number(v);
+ return `<span class="${n>0?"bad":n<0?"ok":"sub"}">${n>0?"+":""}${money(v,d)}</span>`}
+function tradeControls(d,q,strategies,fixed){const filters=new URLSearchParams(q);
+ filters.delete("offset");filters.set("day_from",d.day_from);if(fixed)filters.set("strategy",fixed);
+ const exportLink=d.csv_available?` · <a href="/api/v1/ops/trades.csv?${esc(filters)}" download>导出筛选结果 CSV</a>`:"";
+ return orderFilters(q,strategies,fixed,true,!!d.csv_available)+`<div class="note">${esc(d.day_from)} 起${d.day_to?" 至 "+esc(d.day_to):""}${exportLink}</div>
+ ${d.csv_available?'<div class="note">以策略计划价或委托价为基准。滑点为正表示买贵或卖便宜，为负表示成交更有利，金额不含费用。缺基准时显示 —。</div>':""}`}
 function tradesTable(d){if(!d.trades.length)return '<div class="muted">这段时间没有成交</div>';
- return `<table id="tt"><thead><tr><th>时间</th><th>策略</th><th>证券</th><th>方向</th><th class="n">数量</th><th class="n">均价</th><th class="n">金额</th><th>柜台单号</th><th>成交编号</th><th class="n">柜台佣金</th></tr></thead><tbody>
- ${d.trades.map(t=>`<tr><td data-v="${t.traded_time||0}">${t.traded_time?ts(t.traded_time):dayf(t.trade_day)}</td><td>${esc(t.strategy_id)}</td><td>${sec(t.security)}</td><td>${side(t.side)}</td><td class="n">${qty(t.quantity)}</td><td class="n">${esc(t.price)}</td><td class="n">${money(t.amount)}</td><td>${esc(t.broker_order_id)}</td><td>${esc(t.broker_trade_id)}</td><td class="n">${comm(t.commission_raw)}</td></tr>`).join("")}
+ return `<table id="tt"><thead><tr><th>时间</th><th>策略</th><th>证券</th><th>方向</th><th class="n">数量</th><th class="n">委托价</th><th class="n">基准价</th><th class="n">成交价</th><th class="n">滑点 bp</th><th class="n">滑点金额</th><th class="n">成交金额</th><th>柜台单号</th><th>成交编号</th><th class="n">柜台佣金</th></tr></thead><tbody>
+ ${d.trades.map(t=>`<tr><td data-v="${t.traded_time||0}">${t.traded_time?ts(t.traded_time):dayf(t.trade_day)}</td><td>${esc(t.strategy_id)}</td><td>${sec(t.security)}</td><td>${side(t.side)}</td><td class="n">${qty(t.quantity)}</td><td class="n">${esc(t.submitted_price??"—")}</td><td class="n">${esc(t.reference_price??"—")}${t.reference_price_source==="strategy_reference"?'<div class="sub">策略计划价</div>':""}</td><td class="n" data-v="${esc(t.execution_price)}">${executionPrice(t)}</td><td class="n" data-v="${esc(t.slippage_bps)}">${slippage(t.slippage_bps,2)}</td><td class="n">${slippage(t.slippage_amount,2)}</td><td class="n">${money(t.amount)}</td><td>${esc(t.broker_order_id)}</td><td>${esc(t.broker_trade_id)}</td><td class="n">${comm(t.commission_raw)}</td></tr>`).join("")}
  </tbody></table>`}
 function tradeSummary(d){if(!d.summary.length)return"";return `<table style="margin-top:10px"><thead><tr><th>策略</th><th class="n">笔数</th><th class="n">买入金额</th><th class="n">卖出金额</th></tr></thead><tbody>${d.summary.map(s=>`<tr><td>${esc(s.strategy_id)}</td><td class="n">${s.count}</td><td class="n">${money(s.buy_amount)}</td><td class="n">${money(s.sell_amount)}</td></tr>`).join("")}</tbody></table>`}
 
@@ -279,10 +288,10 @@ async function render(){const seq=++renderSeq,hash=location.hash,live=()=>seq===
   else if(page==="strategy"){const d=await api("/strategies/"+encodeURIComponent(arg));if(!live())return;const tb=tab||"funds";m.innerHTML=viewStrategy(d,tb);
    if(tb==="orders"||tb==="trades"){const q=r.q;const sb=document.getElementById("sbody");
     if(tb==="orders"){const d2=await api("/orders?"+new URLSearchParams({...Object.fromEntries(q),strategy:arg}));if(!live())return;sb.innerHTML=orderFilters(q,[],arg)+`<div class="note">${d2.day_from?dayf(d2.day_from)+" 起":"不限日期"}</div>`+ordersTable(d2)+pager(d2,q,100)}
-    else{const d2=await api("/trades?"+new URLSearchParams({...Object.fromEntries(q),strategy:arg}));if(!live())return;sb.innerHTML=`<div class="note">${dayf(d2.day_from)} 起</div>`+tradesTable(d2)+tradeSummary(d2)+pager(d2,q,200)}}
-   const t=document.getElementById("pt")||document.getElementById("ot");if(t)sortable(t)}
+    else{const d2=await api("/trades?"+new URLSearchParams({...Object.fromEntries(q),strategy:arg}));if(!live())return;sb.innerHTML=tradeControls(d2,q,[],arg)+tradesTable(d2)+tradeSummary(d2)+pager(d2,q,200)}}
+   const t=document.getElementById("pt")||document.getElementById("ot")||document.getElementById("tt");if(t)sortable(t)}
   else if(page==="orders"){const d=await api("/orders?"+r.q);if(!live())return;m.innerHTML=`<div class="box"><h2>委托</h2><div class="note" style="margin:-4px 0 8px">只含经网关下的单；在 QMT 客户端或券商 App 里手工下的单不在这里（持仓对账照样会核对它们的股数）。</div>${orderFilters(r.q,last.strategies.map(s=>s.strategy_id))}<div class="note">${d.day_from?`${dayf(d.day_from)} 起${d.day_to?" 至 "+dayf(d.day_to):""}（默认最近 5 个有委托的交易日）`:"全部未了结委托，不限日期"}。点一行看详情。</div>${ordersTable(d)}${pager(d,r.q,100)}</div>`;const t=document.getElementById("ot");if(t)sortable(t)}
-  else if(page==="trades"){const d=await api("/trades?"+r.q);if(!live())return;m.innerHTML=`<div class="box"><h2>成交</h2><div class="note" style="margin:-4px 0 8px">只含经网关下的单；在 QMT 客户端或券商 App 里手工下的单不在这里（持仓对账照样会核对它们的股数）。</div>${orderFilters(r.q,last.strategies.map(s=>s.strategy_id)).replace(/<select name="status">[\s\S]*?<\/select>\s*<select name="side">[\s\S]*?<\/select>/,"")}<div class="note">${dayf(d.day_from)} 起</div>${tradesTable(d)}${pager(d,r.q,200)}${tradeSummary(d)}</div>`;const t=document.getElementById("tt");if(t)sortable(t)}
+  else if(page==="trades"){const d=await api("/trades?"+r.q);if(!live())return;m.innerHTML=`<div class="box"><h2>成交</h2><div class="note">仅含网关账本已确认的成交。</div>${tradeControls(d,r.q,last.strategies.map(s=>s.strategy_id))}${tradesTable(d)}${pager(d,r.q,200)}${tradeSummary(d)}</div>`;const t=document.getElementById("tt");if(t)sortable(t)}
   else if(page==="reconcile"){const d=await api("/reconcile");if(!live())return;m.innerHTML=viewReconcile(d);const t=document.getElementById("rt");if(t)sortable(t)}
   else if(page==="journal"){const d=await api("/journal?"+r.q);if(!live())return;const kinds=[...new Set(["add-strategy","share-enable","share-register","claim","reassign","adopt","expire","void-lost","ca-cash","ca-reverse","retire","other"])];
    m.innerHTML=`<div class="box"><h2>流水</h2><form class="filters" onsubmit="return applyFilters(this)"><select name="strategy"><option value="">全部策略</option>${last.strategies.map(s=>`<option ${r.q.get("strategy")===s.strategy_id?"selected":""}>${esc(s.strategy_id)}</option>`).join("")}</select>

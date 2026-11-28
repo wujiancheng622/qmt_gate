@@ -144,6 +144,25 @@ print(res.order_id)
 字段与委托类似，另有 `traded_price` / `traded_volume` / `traded_amount` /
 `traded_time`（Unix 秒）。`side`、`direction`、`strategy_name` 的说明同上。
 
+### 策略成交价格偏差
+
+本机看板与 `GET /api/v1/ops/trades`、`GET /api/v1/ops/trades.csv` 使用网关账本中仍有效的成交。一笔委托分多次成交时，每次成交各有一行。人工冲回的成交保留在委托详情中，滑点留空。两盘各读自己的账本，CSV 包含 `gateway_port`、策略、交易日、委托及成交编号。
+
+接口接受 `strategy`、`day_from`、`day_to`、`side`（`BUY` 或 `SELL`）与 `security` 筛选。日期格式为 `YYYYMMDD`。省略起始日时，默认显示符合筛选条件的最近 5 个有成交的交易日，结束日也参与筛选。CSV 导出整个筛选范围。
+
+策略可在 `POST /api/v1/strategy-accounts/{strategy_id}/orders` 的原请求里传可选的 `reference_price` 字符串，例如 `"4.100"`。它随订单记录，可填写回测使用的参考价或策略产生信号时的计划价。带同一 `request_id` 重试时应保留同一个参考值。字段只用于事后分析，委托价格仍由原下单字段决定。
+
+| 字段 | 口径 |
+|---|---|
+| `submitted_price` | 网关保存的送单限价，市价单或缺少原始委托价时为空 |
+| `execution_price` | 柜台逐笔成交价。旧记录缺少原始成交价时用成交金额除以数量，`execution_price_source` 标记来源 |
+| `reference_price` | 有策略计划价时取计划价（`strategy_reference`），否则用送单限价（`submitted_price`）。历史订单也按此口径计算，市价单缺计划价时留空 |
+| `submitted_price_delta` / `price_delta` | 成交价分别减委托价和基准价，单位为元每股或每份 |
+| `slippage_bps` | 买入以成交价减基准价，卖出以基准价减成交价。再除以基准价并乘 10,000 |
+| `slippage_amount` | 上述按买卖方向取符号的价差乘成交数量，单位为元，不含费用 |
+
+滑点为正表示买贵或卖便宜，负值表示买便宜或卖贵。统计一个策略的总体滑点时，可将各笔 `slippage_amount` 加总，除以对应的基准成交额之和（`reference_price × quantity`），再乘 10,000 得到基准金额加权的 bp。比较回测时使用与回测相同的参考价口径。
+
 ### 查询资产 (Query Assets)
 - **GET** `/assets`
 - **SDK 方法**: `client.get_assets()`

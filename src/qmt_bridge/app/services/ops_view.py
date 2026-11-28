@@ -9,7 +9,7 @@ caller; nothing here talks to QMT. Design: docs/analysis/gateway-dashboard-desig
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import sqlite3
 import time
@@ -20,6 +20,8 @@ from .shared_account import SharedAccountLedger, amount
 SH = ZoneInfo("Asia/Shanghai")
 TERMINAL_CHILD = (53, 54, 56, 57)
 UNSETTLED_SUBMIT = ("PREPARED", "DISPATCHING", "UNKNOWN")
+# The original fill rows survive a counter rollback for audit purposes.
+_NOT_VOIDED_FILL = "NOT EXISTS (SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||f.intent_id)"
 
 STATE_LABEL = {
     "PREPARED": "已登记未发出", "DISPATCHING": "发送中", "UNKNOWN": "结果不确定", "ACTIVE": "柜台在途",
@@ -67,6 +69,47 @@ def _json(text):
 def _body(row) -> dict:
     body = _json(row["request_body"])
     return body if isinstance(body, dict) else {}
+
+
+def _positive_price(value) -> Decimal | None:
+    try:
+        price = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return price if price.is_finite() and price > 0 else None
+
+
+def _fill_prices(fill, event: dict, submission, side: str) -> dict:
+    quantity = fill["quantity"]
+    execution = _positive_price(event.get("traded_price"))
+    execution_source = "broker_trade" if execution is not None else None
+    if execution is None and quantity > 0:
+        execution = Decimal(fill["amount_cents"]) / 100 / quantity
+        execution_source = "amount_per_unit"
+    if execution is not None:
+        # Suppress float tails on broker prices while preserving sub-cent ticks.
+        execution = execution.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP).normalize()
+
+    submitted = planned = None
+    if isinstance(submission, list) and len(submission) >= 7:
+        submitted = _positive_price(submission[4])
+        if len(submission) >= 8:
+            planned = _positive_price(submission[7])
+    reference = planned if planned is not None else submitted
+    reference_source = "strategy_reference" if planned is not None else "submitted_price" if submitted is not None else None
+    price_delta = execution - reference if execution is not None and reference is not None else None
+    submitted_delta = execution - submitted if execution is not None and submitted is not None else None
+    bps = slippage = None
+    if price_delta is not None and side in ("BUY", "SELL"):
+        adverse = price_delta if side == "BUY" else -price_delta
+        bps = (adverse / reference * 10000).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        slippage = (adverse * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    values = {"execution_price": execution, "submitted_price": submitted,
+              "reference_price": reference, "price_delta": price_delta,
+              "submitted_price_delta": submitted_delta, "slippage_bps": bps, "slippage_amount": slippage}
+    return {**{k: format(abs(v) if v.is_zero() else v, "f") if v is not None else None for k, v in values.items()},
+            "execution_price_source": execution_source, "reference_price_source": reference_source}
 
 
 def _has_table(db: sqlite3.Connection, name: str) -> bool:
@@ -156,7 +199,8 @@ def strategies(db: sqlite3.Connection, day: str) -> list[dict]:
             "COALESCE(SUM(state IN ('PREPARED','DISPATCHING','UNKNOWN')),0) AS uncertain, "
             "MAX(created_at) AS last_order FROM intents WHERE strategy_id=?", (day, sid)).fetchone()
         fills_today = db.execute("SELECT COUNT(*) FROM fills f JOIN intents i ON i.intent_id=f.intent_id "
-                                 "WHERE i.strategy_id=? AND f.trade_day=?", (sid, day)).fetchone()[0]
+                                 "WHERE i.strategy_id=? AND f.trade_day=? AND " + _NOT_VOIDED_FILL,
+                                 (sid, day)).fetchone()[0]
         fees_open = db.execute("SELECT COUNT(*) FROM fee_accounting f JOIN intents i ON i.intent_id=f.intent_id "
                                "WHERE i.strategy_id=? AND f.final_cents IS NULL", (sid,)).fetchone()[0]
         ca_open = len({r["event_id"] for r in SharedAccountLedger._strategy_corporate_rows(db,sid)
@@ -318,7 +362,8 @@ def _order_row(row, body: dict, children: list[dict], by_hand: str | None) -> di
         "price_cap": amount(row["price_cap_cents"]), "fee_cap": amount(row["fee_cap_cents"]),
         "remaining_reserve": amount(row["remaining_reserve"]), "state": row["state"],
         "state_label": STATE_LABEL.get(row["state"], row["state"]),
-        "dispatch": dispatch, "dispatch_label": dispatch_label, "fill_label": fill_status(row),
+        "dispatch": dispatch, "dispatch_label": dispatch_label,
+        "fill_label": "原成交已冲回" if by_hand == "void-lost" else fill_status(row),
         "provisional_ack": row["provisional_ack"], "child_set_verified": bool(row["child_set_verified"]),
         "result": order_result(row, body, statuses, by_hand), "local_rejection": body.get("local_rejection"),
         "trade_day": row["day"], "created_at": row["created_at"], "order_remark": row["order_remark"],
@@ -368,6 +413,9 @@ def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
     if row is None:
         return None
     body = _body(row)
+    submission = _json(body.get("submission"))
+    by_hand = _settled_by_hand(db, [intent_id]).get(intent_id)
+    benchmark_submission = None if by_hand == "void-lost" else submission
     children = []
     for c in db.execute("SELECT * FROM children WHERE intent_id=? ORDER BY broker_order_id", (intent_id,)):
         children.append({"trade_day": c["trade_day"], "exchange": c["exchange"],
@@ -383,9 +431,7 @@ def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
                       "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
                       if f["quantity"] else None,
                       "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
-                      "broker_event": event or None})
-    submission = _json(body.get("submission"))
-    by_hand = _settled_by_hand(db, [intent_id]).get(intent_id)
+                      "broker_event": event or None, **_fill_prices(f, event, benchmark_submission, row["side"])})
     related = [{"transfer_id": t["transfer_id"], "reason": t["reason"], "created_at": t["created_at"],
                 "amount": signed_amount(t["amount_cents"])}
                for t in db.execute("SELECT * FROM transfers WHERE transfer_id IN (?,?)",
@@ -394,7 +440,7 @@ def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
         **_order_row(row, body, children, by_hand),
         "submission": ({"stock_code": submission[0], "volume": submission[1], "direction": submission[2],
                         "limit_price": submission[3], "send_price": submission[4], "fee_ceiling": submission[5],
-                        "order_remark": submission[6]}
+                        "order_remark": submission[6], "reference_price": submission[7] if len(submission) >= 8 else None}
                        if isinstance(submission, list) and len(submission) >= 7 else None),
         "booked_fee": None if row["booked_cents"] is None else amount(row["booked_cents"]),
         "final_fee": None if row["final_cents"] is None else amount(row["final_cents"]),
@@ -404,19 +450,21 @@ def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
 
 
 def trades(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str | None = None,
-           day_to: str | None = None, security: str | None = None, limit: int = 200, offset: int = 0) -> dict:
-    if not day_from:
-        days = [r[0] for r in db.execute("SELECT DISTINCT f.trade_day FROM fills f JOIN intents i ON "
-                                          "i.intent_id=f.intent_id" + (" WHERE i.strategy_id=?" if strategy else "") +
-                                          " ORDER BY f.trade_day DESC LIMIT 5", (strategy,) if strategy else ())]
-        day_from = days[-1] if days else today()
-    where, args = ["f.trade_day BETWEEN ? AND ?"], [day_from, day_to or "99999999"]
+           day_to: str | None = None, security: str | None = None, side: str | None = None,
+           limit: int | None = 200, offset: int = 0) -> dict:
+    where, args = ["f.trade_day <= ?", _NOT_VOIDED_FILL], [day_to or "99999999"]
     if strategy:
         where.append("i.strategy_id=?"); args.append(strategy)
+    if side in ("BUY", "SELL"):
+        where.append("i.side=?"); args.append(side)
     if security:
         where.append("i.security LIKE ?"); args.append(security.strip().upper() + "%")
-    clause = " WHERE " + " AND ".join(where)
-    base = " FROM fills f JOIN intents i ON i.intent_id=f.intent_id" + clause
+    base = " FROM fills f JOIN intents i ON i.intent_id=f.intent_id WHERE " + " AND ".join(where)
+    if not day_from:
+        days = db.execute("SELECT DISTINCT f.trade_day" + base + " ORDER BY f.trade_day DESC LIMIT 5", args).fetchall()
+        day_from = days[-1][0] if days else day_to or today()
+    base += " AND f.trade_day >= ?"
+    args.append(day_from)
     total = db.execute("SELECT COUNT(*)" + base, args).fetchone()[0]
     summary = [{"strategy_id": r["strategy_id"], "count": r["n"], "buy_amount": amount(r["buy"]),
                 "sell_amount": amount(r["sell"])} for r in db.execute(
@@ -424,17 +472,22 @@ def trades(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str
         " COALESCE(SUM(CASE WHEN i.side='SELL' THEN f.amount_cents END),0) AS sell" + base +
         " GROUP BY i.strategy_id ORDER BY i.strategy_id", args)]
     rows = []
-    for f in db.execute("SELECT f.*,i.strategy_id,i.security,i.side" + base +
-                        " ORDER BY f.trade_day DESC,f.rowid DESC LIMIT ? OFFSET ?",
-                        args + [max(1, min(limit, 500)), max(0, offset)]):
+    query = ("SELECT f.*,i.strategy_id,i.security,i.side,i.request_id,i.request_body" + base +
+             " ORDER BY f.trade_day DESC,f.rowid DESC")
+    if limit is not None:
+        query += " LIMIT ? OFFSET ?"
+        args.extend((max(1, min(limit, 500)), max(0, offset)))
+    for f in db.execute(query, args):
         event = _json(f["event_json"]) or {}
+        submission = _json(_body(f).get("submission"))
         rows.append({"trade_day": f["trade_day"], "strategy_id": f["strategy_id"], "security": f["security"],
                      "side": f["side"], "quantity": f["quantity"], "amount": amount(f["amount_cents"]),
                      "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
                      if f["quantity"] else None,
                      "broker_order_id": f["broker_order_id"], "broker_trade_id": f["broker_trade_id"],
                      "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
-                     "intent_id": f["intent_id"]})
+                     "intent_id": f["intent_id"], "request_id": f["request_id"], "exchange": f["exchange"],
+                     **_fill_prices(f, event, submission, f["side"])})
     return {"total": total, "day_from": day_from, "day_to": day_to, "summary": summary, "trades": rows}
 
 

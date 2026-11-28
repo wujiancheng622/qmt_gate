@@ -3,7 +3,10 @@
 Real temp ledgers driven through the real coordinator and the fake counter of test_shared_review_fixes; the page's
 routes are mounted on a bare FastAPI app with QMT calls patched, so nothing reaches a live account.
 """
+import csv
 from decimal import Decimal
+from io import StringIO
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
@@ -15,7 +18,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from qmt_bridge.app.core.config import settings
-from qmt_bridge.app.routers import ops
+from qmt_bridge.app.routers import api, ops
 from qmt_bridge.app.services import ops_activity, ops_view
 from qmt_bridge.app.services.qmt_handler import qmt_service
 from qmt_bridge.app.services.shared_account import OpeningHolding, SharedAccountLedger
@@ -60,6 +63,7 @@ def page(monkeypatch):
                             raising=False)
         monkeypatch.setattr(ops, "_cache", ops._BrokerCache())
         app = FastAPI()
+        app.include_router(api.router, prefix="/api/v1")
         app.include_router(ops.router, prefix="/api/v1/ops")
         app.include_router(ops.page_router)
         with TestClient(app) as client:
@@ -86,7 +90,7 @@ def test_every_endpoint_leaves_the_ledger_file_untouched(page):
     before = page.path.read_bytes()
     intent = page.client.get("/api/v1/ops/orders").json()["orders"][0]["intent_id"]
     for url in ("/api/v1/ops/overview", "/api/v1/ops/strategies/policy", "/api/v1/ops/orders?status=open",
-                f"/api/v1/ops/orders/{intent}", "/api/v1/ops/trades", "/api/v1/ops/journal",
+                f"/api/v1/ops/orders/{intent}", "/api/v1/ops/trades", "/api/v1/ops/trades.csv", "/api/v1/ops/journal",
                 "/api/v1/ops/reconcile", "/ops/"):
         assert page.client.get(url).status_code == 200, url
     assert page.path.read_bytes() == before
@@ -101,6 +105,138 @@ def test_read_only_connection_cannot_write(page):
 def test_only_get_routes():
     methods = {m for r in ops.router.routes + ops.page_router.routes for m in r.methods}
     assert methods <= {"GET", "HEAD"}
+
+
+def test_fill_slippage_uses_submit_price_or_optional_strategy_reference(page, monkeypatch):
+    monkeypatch.setattr(api, "SharedOrderCoordinator", lambda *a, **kw: page.gw)
+    monkeypatch.setattr(settings, "SHARED_ACCOUNT_ORDER_WRITES_ENABLED", True)
+    monkeypatch.setattr(settings, "TRADING_ENABLED", True)
+    url = "/api/v1/strategy-accounts/policy/orders"
+    headers = {"X-Strategy-Token": TOKEN}
+    body = {"request_id": "＝1+2", "stock_code": "600036.SH", "volume": 200,
+            "direction": 24, "limit_price": "4.00", "fee_ceiling": "30", "reference_price": "4.10"}
+    invalid = page.client.post(url, json={**body, "reference_price": "NaN"}, headers=headers)
+    assert invalid.status_code == 422, invalid.text
+    sale = page.client.post(url, json=body, headers=headers)
+    assert sale.status_code == 202, sale.text
+    intent = sale.json()["intent_id"]
+    replay = page.client.post(url, json={**body, "reference_price": "4.1000"}, headers=headers)
+    assert replay.json()["intent_id"] == intent
+    changed = page.client.post(url, json={**body, "reference_price": "4.11"}, headers=headers)
+    assert changed.status_code == 409, changed.text
+    assert [req.price for req in page.counter.calls] == [4.0]
+
+    buy = page.gw.submit("etf_r5", order("buy-limit", "510300.SH", 100, 23, "4.005"))["intent_id"]
+    legacy = page.gw.submit("policy", order("buy-old", "601988.SH", 100, 23, "4"))["intent_id"]
+    today = ops_view.today()
+    for iid, broker_order, prices in zip((intent, buy, legacy), page.counter.orders,
+                                          (("4.05", "4.12"), ("4.003",), ())):
+        oid = broker_order["order_id"]
+        page.ledger.bind_child(iid, today, "SH", oid, broker_order["order_volume"])
+        fills = [{**broker_order, "traded_id": f"{oid}-{n}", "traded_time": int(time.time()),
+                  "traded_volume": 100, "traded_price": price, "traded_amount": str(Decimal(price) * 100),
+                  "commission": "0.50"} for n, price in enumerate(prices)]
+        page.ledger.record_broker_fills(iid, fills)
+        page.ledger.record_broker_fills(iid, fills)  # The same broker observations produce no duplicate rows.
+    page.ledger.fill(today, "SH", page.counter.orders[-1]["order_id"], "legacy-fill", 100, 39900)
+
+    result = page.client.get("/api/v1/ops/trades").json()
+    assert result["csv_available"] and result["total"] == 4
+    rows = {r["broker_trade_id"]: r for r in result["trades"]}
+    losing_sale, winning_sale = rows["701-0"], rows["701-1"]
+    assert losing_sale["reference_price_source"] == "strategy_reference"
+    assert losing_sale["request_id"] == body["request_id"]
+    assert losing_sale["submitted_price_delta"] == "0.05"
+    assert losing_sale["price_delta"] == "-0.05"
+    assert (losing_sale["slippage_bps"], losing_sale["slippage_amount"]) == ("121.9512", "5.00")
+    assert (winning_sale["slippage_bps"], winning_sale["slippage_amount"]) == ("-48.7805", "-2.00")
+    assert rows["702-0"]["execution_price"] == "4.003"
+    assert rows["702-0"]["reference_price_source"] == "submitted_price"
+    assert rows["702-0"]["slippage_amount"] == "-0.20"
+    assert rows["legacy-fill"]["execution_price_source"] == "amount_per_unit"
+    assert rows["legacy-fill"]["execution_price"] == "3.99"
+    assert page.client.get(f"/api/v1/ops/orders/{intent}").json()["fills"][0]["slippage_amount"] == "5.00"
+
+    before = page.path.read_bytes()
+    query = "strategy=policy&side=SELL&security=600036&limit=1&offset=1"
+    paged = page.client.get(f"/api/v1/ops/trades?{query}").json()
+    assert paged["total"] == 2 and len(paged["trades"]) == 1
+    export = page.client.get(f"/api/v1/ops/trades.csv?{query}")
+    assert export.status_code == 200 and export.headers["cache-control"] == "no-store"
+    assert export.content.startswith(b"\xef\xbb\xbf")
+    exported = list(csv.DictReader(StringIO(export.content.decode("utf-8-sig"))))
+    assert {r["broker_trade_id"]: r["slippage_amount"] for r in exported} == {"701-0": "5.00", "701-1": "-2.00"}
+    assert {r["request_id"] for r in exported} == {"'" + body["request_id"]}
+    assert ACCOUNT not in export.text and TOKEN not in export.text
+    assert page.path.read_bytes() == before
+
+
+def test_trades_without_confirmed_submission_price_do_not_use_reserve_price(page):
+    today = ops_view.today()
+    for iid, security, market, reference in (("market", "601988.SH", True, None),
+                                             ("old", "601398.SH", False, None),
+                                             ("with-plan", "601288.SH", True, "4")):
+        payload = [security, 100, 23, "0", "0", "30", ""]
+        if reference:
+            payload.append(reference)
+        page.ledger.reserve("policy", iid, security, "BUY", 100, 450, 500, intent_id=iid,
+                            trade_day=today, submission=json.dumps(payload) if market else None, broker_held=0)
+        assert page.ledger.claim_dispatch(iid)
+        page.ledger.bind_child(iid, today, "SH", iid, 100)
+        page.ledger.fill(today, "SH", iid, iid, 100, 40100)
+    rows = {row["intent_id"]: row for row in page.client.get("/api/v1/ops/trades").json()["trades"]}
+    assert len(rows) == 3
+    for row in (rows["market"], rows["old"]):
+        assert row["execution_price"] == "4.01"
+        assert row["submitted_price"] is None and row["reference_price"] is None
+        assert row["slippage_amount"] is None and row["slippage_bps"] is None
+    planned = rows["with-plan"]
+    assert planned["submitted_price"] is None and planned["reference_price"] == "4"
+    assert planned["slippage_amount"] == "1.00" and planned["slippage_bps"] == "25.0000"
+
+
+def test_trades_exclude_voided_fills_but_preserve_order_history(page):
+    voided = page.gw.submit("policy", order("voided", "601988.SH", 100, 23, "4"))["intent_id"]
+    page.counter.fill()
+    page.gw.refresh("policy", voided)
+    kept = page.gw.submit("policy", order("kept", "601398.SH", 100, 23, "4"))["intent_id"]
+    page.counter.fill()
+    page.gw.refresh("policy", kept)
+    assert page.client.get("/api/v1/ops/trades").json()["total"] == 2
+
+    restored_positions = [p for p in page.counter.get_positions() if p["stock_code"] != "601988.SH"]
+    page.ledger.void_lost_orders([voided], "test counter restored without the first order", restored_positions)
+    trades = page.client.get("/api/v1/ops/trades").json()
+    assert trades["total"] == trades["summary"][0]["count"] == 1
+    assert trades["summary"][0]["buy_amount"] == "400"
+    assert [row["intent_id"] for row in trades["trades"]] == [kept]
+    exported = page.client.get("/api/v1/ops/trades.csv").content.decode("utf-8-sig")
+    assert [row["intent_id"] for row in csv.DictReader(StringIO(exported))] == [kept]
+    detail = page.client.get(f"/api/v1/ops/orders/{voided}").json()
+    assert detail["fill_label"] == "原成交已冲回"
+    assert detail["fills"][0]["execution_price"] == "4"
+    assert detail["fills"][0]["slippage_bps"] is None
+    with page.ledger.read_only() as db:
+        strategy = next(s for s in ops_view.strategies(db, ops_view.today()) if s["strategy_id"] == "policy")
+    assert strategy["fills_today"] == 1
+
+
+def test_trades_default_window_uses_matching_days_before_end_date(page):
+    for day in ("20261110", "20261111", "20261112", "20261113", "20261116", "20261117"):
+        security = f"6019{day[-2:]}.SH"
+        page.ledger.reserve("policy", day, security, "BUY", 100, 400, 500, intent_id=day,
+                            trade_day=day, broker_held=0)
+        assert page.ledger.claim_dispatch(day)
+        page.ledger.bind_child(day, day, "SH", day, 100)
+        page.ledger.fill(day, "SH", day, day, 100, 40000)
+
+    assert page.client.get("/api/v1/ops/trades").json()["total"] == 5
+    for query in ("day_to=20261110", "security=601910"):
+        result = page.client.get(f"/api/v1/ops/trades?{query}").json()
+        assert result["day_from"] == "20261110" and result["total"] == 1
+        assert result["trades"][0]["trade_day"] == "20261110"
+        csv_data = page.client.get(f"/api/v1/ops/trades.csv?{query}").content.decode("utf-8-sig")
+        assert [row["trade_day"] for row in csv.DictReader(StringIO(csv_data))] == ["20261110"]
 
 
 def test_responses_carry_no_account_id_or_token(page):

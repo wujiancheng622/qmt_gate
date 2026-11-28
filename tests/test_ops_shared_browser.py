@@ -72,6 +72,7 @@ def test_shared_pages_render_readonly_in_browser(page, tmp_path, monkeypatch):
         "overview":("overview",["second_shared","共享"]),
         "positions":("strategy/second_shared/positions",["成交均价（不含费）","3.200","6,400.00","不可相加"]),
         "reconcile":("reconcile",["共享（2 个策略）","second_shared","一致"]),
+        "trades":("trades",["委托价","基准价","成交价","滑点 bp","滑点金额","导出筛选结果 CSV","/api/v1/ops/trades.csv?day_from="]),
         "pending":("pending",["分红分配明细","second_shared"]),
         "unavailable":("strategy/second_shared/positions?offline=1",["柜台未核实","3.200","6,400.00"]),
     }
