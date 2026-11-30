@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -26,6 +27,13 @@ def test_shared_pages_render_readonly_in_browser(page, tmp_path, monkeypatch):
     ledger, counter, gw = page.ledger, page.counter, page.gw
     ledger.enable_shared_strategy("etf_r5", ["510300.SH"], {}, counter.get_positions(), "offline UI fixture")
     ledger.add_strategy("second_shared", "ETF", 1000000, "offline UI fixture", position_mode="shared")
+    monkeypatch.setattr(gw, "require_market_session", True)
+    monkeypatch.setattr(gw, "_require_session", gw.market_clock)
+    monkeypatch.setattr(counter, "get_instrument_detail", lambda code: {
+        "InstrumentStatus": 0, "VolumeMultiple": 1, "UpStopPrice": 4.4, "DownStopPrice": 3.0})
+    monkeypatch.setattr(counter, "get_tick_data", lambda code: {
+        "time": int(time.time() * 1000), "stockStatus": 3, "openInt": 13, "lastPrice": 4,
+        "bidPrice": [3.99], "askPrice": [4.01], "bidVol": [120], "askVol": [500]})
     for sid,qty,price in (("etf_r5",1000,"4.00"),("second_shared",2000,"3.20")):
         result=gw.submit(sid,order("ui-"+sid,"510300.SH",qty,23,price))
         counter.fill(500)
@@ -72,7 +80,8 @@ def test_shared_pages_render_readonly_in_browser(page, tmp_path, monkeypatch):
         "overview":("overview",["second_shared","共享"]),
         "positions":("strategy/second_shared/positions",["成交均价（不含费）","3.200","6,400.00","不可相加"]),
         "reconcile":("reconcile",["共享（2 个策略）","second_shared","一致"]),
-        "trades":("trades",["委托价","基准价","成交价","滑点 bp","滑点金额","导出筛选结果 CSV","/api/v1/ops/trades.csv?day_from="]),
+        "trades":("trades",["报单前盘口","买一 3.99 · 卖一 4.01","对手一档","盘口滑点",
+                            "导出筛选结果 CSV","/api/v1/ops/trades.csv?day_from="]),
         "pending":("pending",["分红分配明细","second_shared"]),
         "unavailable":("strategy/second_shared/positions?offline=1",["柜台未核实","3.200","6,400.00"]),
     }

@@ -182,7 +182,7 @@ class SharedOrderCoordinator:
                                       reconciled=True, expected_token=token)
 
     def _market_buy_ceiling(self, security: str, current: datetime,
-                            *, exact_price: Decimal | None = None) -> int:
+                            *, exact_price: Decimal | None = None, quote_snapshot: dict | None = None) -> int:
         """Validate live instrument data; never change the requested execution price."""
         detail = self.broker.get_instrument_detail(security)
         tick = self.broker.get_tick_data(security)
@@ -244,6 +244,19 @@ class SharedOrderCoordinator:
         quote = tick.get("lastPrice")
         if type(quote) not in (int, float) or not 0 < float(quote) <= float(detail["UpStopPrice"]):
             raise AccountBlocked("tick inconsistent with price band")
+        if quote_snapshot is not None:
+            quote_snapshot.update(tick_time=stamp, last=quote)
+            for side in ("bid", "ask"):
+                levels = tick.get(side + "Price")
+                if isinstance(levels, (list, tuple)) and levels:
+                    price = levels[0]
+                    if type(price) in (int, float) and 0 < price <= float(detail["UpStopPrice"]):
+                        quote_snapshot[side + "1"] = price
+                sizes = tick.get(side + "Vol")
+                if isinstance(sizes, (list, tuple)) and sizes:
+                    size = sizes[0]
+                    if type(size) in (int, float) and 0 <= size < float("inf"):
+                        quote_snapshot[side + "1_volume"] = size
         return upper
 
     @staticmethod
@@ -401,8 +414,9 @@ class SharedOrderCoordinator:
         requested = self._price_cents_ceiling(request.limit_price)
         intended_send = request.limit_price if request.send_price is None else request.send_price
         send_amount = self._price_cents_ceiling(intended_send)
+        quote_snapshot: dict = {}
         if send_amount == 0:
-            limit = self._market_buy_ceiling(request.stock_code, current)
+            limit = self._market_buy_ceiling(request.stock_code, current, quote_snapshot=quote_snapshot)
         else:
             if (requested <= 0
                     or Decimal(str(intended_send)) != Decimal(str(request.limit_price))):
@@ -410,7 +424,7 @@ class SharedOrderCoordinator:
             limit = requested
             if self.require_market_session:
                 self._market_buy_ceiling(request.stock_code, current,
-                                         exact_price=Decimal(str(intended_send)))
+                                         exact_price=Decimal(str(intended_send)), quote_snapshot=quote_snapshot)
         cap_gross = limit * request.volume
         # Conservatively reserve per-order costs, including prospective stock
         # sale taxes. This is NOT the fee actually booked on eventual fills.
@@ -481,7 +495,7 @@ class SharedOrderCoordinator:
             return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
         if self.require_market_session and self._require_session().strftime("%Y%m%d") != day:
             raise AccountBlocked("trading date changed before dispatch")
-        if not self.ledger.claim_dispatch(intent):
+        if not self.ledger.claim_dispatch(intent, quote_snapshot=quote_snapshot or None):
             return self._replay_response(self.ledger.intent_view(intent))
         try:
             reply = self.broker.submit_order(broker_request)

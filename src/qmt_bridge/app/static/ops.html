@@ -242,7 +242,7 @@ function orderDetail(o){const sub=o.submission;
  ${o.local_rejection?`<div>网关拒绝原因</div><div class="bad">${esc(o.local_rejection)}</div>`:""}
  <div>费用</div><div>${esc(o.fee_status_label)} · 已记账 ${money(o.booked_fee)} · 最终 ${money(o.final_fee)}${o.fee_source_id?` · 来源 ${esc(o.fee_source_id)}`:""}</div></div>
  <h3>柜台子单</h3>${o.children.length?`<table><thead><tr><th>交易日</th><th>交易所</th><th>柜台单号</th><th class="n">委托量</th><th>柜台状态</th><th class="n">柜台报成交</th></tr></thead><tbody>${o.children.map(c=>`<tr><td>${dayf(c.trade_day)}</td><td>${esc(c.exchange)}</td><td>${esc(c.broker_order_id)}</td><td class="n">${qty(c.quantity)}</td><td>${c.status} ${esc(c.status_label)}</td><td class="n">${qty(c.reported_filled)}</td></tr>`).join("")}</tbody></table>`:`<div class="muted">${esc(o.dispatch_label)}</div>`}
- <h3>成交明细</h3>${o.fills.length?`<table><thead><tr><th>时间</th><th>成交编号</th><th class="n">数量</th><th class="n">成交价</th><th class="n">滑点 bp</th><th class="n">金额</th><th class="n">柜台佣金</th></tr></thead><tbody>${o.fills.map(f=>`<tr><td>${ts(f.traded_time)}</td><td>${esc(f.broker_trade_id)}</td><td class="n">${qty(f.quantity)}</td><td class="n">${executionPrice(f)}</td><td class="n">${slippage(f.slippage_bps,2)}</td><td class="n">${money(f.amount)}</td><td class="n">${comm(f.commission_raw)}</td></tr>`).join("")}</tbody></table><div class="note">滑点为正表示买贵或卖便宜，为负表示成交更有利。柜台佣金以实盘交割单为准。</div>`:`<div class="muted">${esc(o.fill_label)}</div>`}
+ <h3>成交明细</h3>${o.fills.length?`<table><thead><tr><th>时间</th><th>成交编号</th><th class="n">数量</th><th class="n">成交价</th><th class="n">滑点 bp</th><th>报单前盘口</th><th>盘口滑点</th><th class="n">金额</th><th class="n">柜台佣金</th></tr></thead><tbody>${o.fills.map(f=>`<tr><td>${ts(f.traded_time)}</td><td>${esc(f.broker_trade_id)}</td><td class="n">${qty(f.quantity)}</td><td class="n">${executionPrice(f)}</td><td class="n">${slippage(f.slippage_bps,2)}</td><td>${pretradeQuote(f)}</td><td>${quoteCosts(f)}</td><td class="n">${money(f.amount)}</td><td class="n">${comm(f.commission_raw)}</td></tr>`).join("")}</tbody></table><div class="note">滑点为正表示买贵或卖便宜，为负表示成交更有利。柜台佣金以实盘交割单为准。</div>`:`<div class="muted">${esc(o.fill_label)}</div>`}
  ${o.related_transfers.length?`<h3>相关人工处理</h3>${o.related_transfers.map(t=>`<div>${ts(t.created_at)} ${esc(t.transfer_id)} ${money(t.amount)} <span class="sub">${esc(t.reason)}</span></div>`).join("")}`:""}
  <details><summary>柜台原始回报（已去掉账户号）</summary><pre>${esc(JSON.stringify({children:o.children.map(c=>c.broker_event),fills:o.fills.map(f=>f.broker_event)},null,1))}</pre></details>`}
 
@@ -254,14 +254,24 @@ function executionPrice(t){const price=esc(t.execution_price??t.price??"—");re
  ?`<span title="按成交金额除以数量估算">≈${price}</span>`:price}
 function slippage(v,d){if(v==null)return"—";const n=Number(v);
  return `<span class="${n>0?"bad":n<0?"ok":"sub"}">${n>0?"+":""}${money(v,d)}</span>`}
+function pretradeQuote(t){if(t.quote_tick_time==null)return "—";
+ const status={stale:"行情过旧",invalid_time:"时间无效",crossed_book:"买一高于卖一",incomplete_book:"双边挂量未确认"}[t.quote_status];
+ return `<div>买一 ${esc(t.quote_bid1??"—")} · 卖一 ${esc(t.quote_ask1??"—")}</div>
+ <div>最新 ${esc(t.quote_last??"—")} · 中间价 ${esc(t.quote_mid??"—")}</div>
+ <div class="sub">${ts(t.quote_tick_time)}${t.quote_age_seconds==null?"":` · 距报单 ${money(t.quote_age_seconds,2)} 秒`}${status?` · ${status}`:""}</div>`}
+function quoteCosts(t){return [["中间价",t.quote_mid_slippage_bps,t.quote_mid_slippage_amount],
+ ["对手一档",t.quote_opposite_slippage_bps,t.quote_opposite_slippage_amount],
+ ["最新价",t.quote_last_slippage_bps,t.quote_last_slippage_amount]].filter(([,bp])=>bp!=null)
+ .map(([label,bp,amount])=>{const decimals=(String(amount).split(".")[1]||"").replace(/0+$/, "").length;
+  return `${label} ${slippage(bp,2)} bp / ${slippage(amount,Math.max(2,decimals))} 元`}).join("<br>")||"—"}
 function tradeControls(d,q,strategies,fixed){const filters=new URLSearchParams(q);
  filters.delete("offset");filters.set("day_from",d.day_from);if(fixed)filters.set("strategy",fixed);
  const exportLink=d.csv_available?` · <a href="/api/v1/ops/trades.csv?${esc(filters)}" download>导出筛选结果 CSV</a>`:"";
  return orderFilters(q,strategies,fixed,true,!!d.csv_available)+`<div class="note">${esc(d.day_from)} 起${d.day_to?" 至 "+esc(d.day_to):""}${exportLink}</div>
- ${d.csv_available?'<div class="note">以策略计划价或委托价为基准。滑点为正表示买贵或卖便宜，为负表示成交更有利，金额不含费用。缺基准时显示 —。</div>':""}`}
+ ${d.csv_available?'<div class="note">盘口滑点对比报单前的中间价、对手一档和最新成交价。超过 10 秒的快照只展示价格。正数表示买贵或卖便宜，金额不含费用。</div>':""}`}
 function tradesTable(d){if(!d.trades.length)return '<div class="muted">这段时间没有成交</div>';
- return `<table id="tt"><thead><tr><th>时间</th><th>策略</th><th>证券</th><th>方向</th><th class="n">数量</th><th class="n">委托价</th><th class="n">基准价</th><th class="n">成交价</th><th class="n">滑点 bp</th><th class="n">滑点金额</th><th class="n">成交金额</th><th>柜台单号</th><th>成交编号</th><th class="n">柜台佣金</th></tr></thead><tbody>
- ${d.trades.map(t=>`<tr><td data-v="${t.traded_time||0}">${t.traded_time?ts(t.traded_time):dayf(t.trade_day)}</td><td>${esc(t.strategy_id)}</td><td>${sec(t.security)}</td><td>${side(t.side)}</td><td class="n">${qty(t.quantity)}</td><td class="n">${esc(t.submitted_price??"—")}</td><td class="n">${esc(t.reference_price??"—")}${t.reference_price_source==="strategy_reference"?'<div class="sub">策略计划价</div>':""}</td><td class="n" data-v="${esc(t.execution_price)}">${executionPrice(t)}</td><td class="n" data-v="${esc(t.slippage_bps)}">${slippage(t.slippage_bps,2)}</td><td class="n">${slippage(t.slippage_amount,2)}</td><td class="n">${money(t.amount)}</td><td>${esc(t.broker_order_id)}</td><td>${esc(t.broker_trade_id)}</td><td class="n">${comm(t.commission_raw)}</td></tr>`).join("")}
+ return `<table id="tt"><thead><tr><th>时间</th><th>策略</th><th>证券</th><th>方向</th><th class="n">数量</th><th class="n">委托价</th><th class="n">基准价</th><th class="n">成交价</th><th class="n">滑点 bp</th><th class="n">滑点金额</th><th>报单前盘口</th><th>盘口滑点</th><th class="n">成交金额</th><th>柜台单号</th><th>成交编号</th><th class="n">柜台佣金</th></tr></thead><tbody>
+ ${d.trades.map(t=>`<tr><td data-v="${t.traded_time||0}">${t.traded_time?ts(t.traded_time):dayf(t.trade_day)}</td><td>${esc(t.strategy_id)}</td><td>${sec(t.security)}</td><td>${side(t.side)}</td><td class="n">${qty(t.quantity)}</td><td class="n">${t.order_price_mode==="peer"?"对手价":esc(t.submitted_price??"—")}</td><td class="n">${esc(t.reference_price??"—")}${t.reference_price_source==="strategy_reference"?'<div class="sub">策略计划价</div>':""}</td><td class="n" data-v="${esc(t.execution_price)}">${executionPrice(t)}</td><td class="n" data-v="${esc(t.slippage_bps)}">${slippage(t.slippage_bps,2)}</td><td class="n">${slippage(t.slippage_amount,2)}</td><td>${pretradeQuote(t)}</td><td data-v="${esc(t.quote_mid_slippage_bps)}">${quoteCosts(t)}</td><td class="n">${money(t.amount)}</td><td>${esc(t.broker_order_id)}</td><td>${esc(t.broker_trade_id)}</td><td class="n">${comm(t.commission_raw)}</td></tr>`).join("")}
  </tbody></table>`}
 function tradeSummary(d){if(!d.summary.length)return"";return `<table style="margin-top:10px"><thead><tr><th>策略</th><th class="n">笔数</th><th class="n">买入金额</th><th class="n">卖出金额</th></tr></thead><tbody>${d.summary.map(s=>`<tr><td>${esc(s.strategy_id)}</td><td class="n">${s.count}</td><td class="n">${money(s.buy_amount)}</td><td class="n">${money(s.sell_amount)}</td></tr>`).join("")}</tbody></table>`}
 

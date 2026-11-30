@@ -1016,7 +1016,7 @@ class SharedAccountLedger:
             db.execute("INSERT INTO fee_accounting(intent_id,booked_cents) VALUES(?,0)", (intent_id,))
         return intent_id
 
-    def claim_dispatch(self, intent_id: str) -> bool:
+    def claim_dispatch(self, intent_id: str, *, quote_snapshot: dict | None = None) -> bool:
         """Durably mark the one and only send attempt before calling a broker."""
         with self._transaction() as db:
             ctrl = self._control(db)
@@ -1040,8 +1040,13 @@ class SharedAccountLedger:
                                   (intent['strategy_id'],)).fetchone()[0]
                 if cash < held + self._unsettled_sale_proceeds(db, intent['strategy_id']) + self._sale_fee_reserve(db, intent['strategy_id']) + self._buy_fee_reserve(db, intent['strategy_id']):
                     raise AccountBlocked('strategy cash no longer backs prepared orders and fee budgets')
-            return db.execute("UPDATE intents SET state='DISPATCHING' WHERE intent_id=? AND state='PREPARED'",
-                              (intent_id,)).rowcount == 1
+            body = intent["request_body"]
+            if quote_snapshot is not None:
+                request = json.loads(body)
+                request["pretrade_quote"] = {**quote_snapshot, "dispatch_time": time.time()}
+                body = json.dumps(request, allow_nan=False)
+            return db.execute("UPDATE intents SET state='DISPATCHING',request_body=? "
+                              "WHERE intent_id=? AND state='PREPARED'", (body, intent_id)).rowcount == 1
 
     def mark_unknown(self, intent_id: str) -> None:
         with self._transaction() as db:

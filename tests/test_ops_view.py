@@ -221,6 +221,126 @@ def test_trades_exclude_voided_fills_but_preserve_order_history(page):
     assert strategy["fills_today"] == 1
 
 
+@pytest.mark.parametrize("age,ask,ask_size,status,mid_cost,last_cost", [
+    (0, 4.01, 500, "two_sided", "1.00", "0.50"),
+    (30, 4.01, 500, "stale", None, None),
+    (0, 4.01, 0, "incomplete_book", None, "0.50"),
+    (0, 3.98, 500, "crossed_book", None, "0.50"),
+])
+def test_pretrade_snapshot_survives_replay_and_reaches_csv(page, monkeypatch, age, ask, ask_size,
+                                                          status, mid_cost, last_cost):
+    quote = {"time": int((time.time() - age) * 1000), "stockStatus": 3, "openInt": 13,
+             "bidPrice": [3.9900000000000002], "askPrice": [ask], "lastPrice": 4.005000000000001,
+             "bidVol": [521], "askVol": [ask_size]}
+    reads = []
+
+    def get_tick(code):
+        reads.append(code)
+        return quote
+
+    monkeypatch.setattr(page.gw, "require_market_session", True)
+    monkeypatch.setattr(page.gw, "_require_session", page.gw.market_clock)
+    monkeypatch.setattr(page.counter, "get_tick_data", get_tick)
+    requests = [order("buy-snapshot", "510300.SH", 100, 23, "0"),
+                order("sell-snapshot", "600036.SH", 100, 24, "3.99")]
+    intents = [page.gw.submit(strategy, request)["intent_id"]
+               for strategy, request in zip(("etf_r5", "policy"), requests)]
+    quote["lastPrice"] = 4.25
+    assert page.gw.submit("etf_r5", requests[0])["intent_id"] == intents[0]
+    assert reads == ["510300.SH", "600036.SH"]
+    assert [(r.price, r.volume) for r in page.counter.calls] == [(0.0, 100), (3.99, 100)]
+
+    today = ops_view.today()
+    for intent, broker_order, price in zip(intents, page.counter.orders, ("4.01", "3.99")):
+        oid = broker_order["order_id"]
+        page.ledger.bind_child(intent, today, "SH", oid, 100)
+        page.ledger.record_broker_fills(intent, [{**broker_order, "traded_id": oid,
+                                                 "traded_time": int(time.time()), "traded_volume": 100,
+                                                 "traded_price": price, "traded_amount": str(Decimal(price) * 100)}])
+    rows = {r["side"]: r for r in page.client.get("/api/v1/ops/trades").json()["trades"]}
+    for row in rows.values():
+        assert row["quote_bid1"] == "3.99" and row["quote_last"] == "4.005"
+        assert row["quote_status"] == status
+        assert row["quote_ask1_volume"] == str(ask_size)
+        assert row["quote_mid_slippage_amount"] == mid_cost
+    buy, sell = rows["BUY"], rows["SELL"]
+    assert buy["submitted_price"] is None and buy["order_price_mode"] == "peer"
+    assert sell["order_price_mode"] == "limit"
+    assert buy["quote_last_slippage_amount"] == (None if last_cost is None else "0.500")
+    assert sell["quote_last_slippage_amount"] == (None if last_cost is None else "1.500")
+    assert buy["quote_opposite_price"] == ("4.01" if status in ("two_sided", "stale") else None)
+    assert sell["quote_opposite_slippage_amount"] == ("0.00" if status in ("two_sided", "incomplete_book") else None)
+    exported = page.client.get("/api/v1/ops/trades.csv?side=BUY").content.decode("utf-8-sig")
+    csv_row, = csv.DictReader(StringIO(exported))
+    assert csv_row["quote_mid_slippage_amount"] == (mid_cost or "")
+    assert csv_row["quote_last"] == "4.005"
+    assert csv_row["quote_status"] == status and csv_row["order_price_mode"] == "peer"
+
+
+@pytest.mark.parametrize("dispatch, status, amount", [
+    ("1000", "two_sided", "0.0250"),
+    ("1010", "two_sided", "0.0250"),
+    ("1010.001", "stale", None),
+    ("999.999", "invalid_time", None),
+])
+def test_pretrade_quote_freshness_boundary(dispatch, status, amount):
+    quote = {"tick_time": "1000", "dispatch_time": dispatch, "bid1": 4.182, "ask1": 4.183,
+             "bid1_volume": 400, "ask1_volume": 500, "last": 4.183}
+    fill = ops_view._fill_prices({"quantity": 50, "amount_cents": 20915}, {"traded_price": 4.183},
+                                None, "BUY", quote)
+    assert fill["quote_status"] == status
+    assert fill["quote_mid_slippage_amount"] == amount
+
+
+def test_pretrade_quote_survives_lost_ack_and_reload_with_exact_partial_fill_cost(page, monkeypatch):
+    security, strategy = "510300.SH", "etf_r5"
+    quote = {"time": int(time.time() * 1000), "stockStatus": 3, "openInt": 13,
+             "bidPrice": [4.182], "askPrice": [4.183], "bidVol": [85], "askVol": [20], "lastPrice": 4.183}
+    monkeypatch.setattr(page.gw, "require_market_session", True)
+    monkeypatch.setattr(page.gw, "_require_session", page.gw.market_clock)
+    monkeypatch.setattr(page.counter, "get_tick_data", lambda code: quote)
+    submit_once = page.counter.submit_order
+
+    def lose_ack(request):
+        submit_once(request)
+        raise TimeoutError("fake counter accepted without an acknowledgement")
+
+    monkeypatch.setattr(page.counter, "submit_order", lose_ack)
+    request = order("snapshot-lost-ack", security, 100, 23, "0")
+    result = page.gw.submit(strategy, request)
+    intent = result["intent_id"]
+    assert result["status"] == "UNKNOWN" and "provisional_order_id" not in result
+
+    def must_not_read_another_quote(code):
+        pytest.fail("recovery must reuse the original quote")
+
+    monkeypatch.setattr(page.counter, "get_tick_data", must_not_read_another_quote)
+    resumed = SharedOrderCoordinator(SharedAccountLedger(page.path, ACCOUNT), broker=page.counter, fee_rule=True)
+    assert resumed.submit(strategy, request)["intent_id"] == intent
+    assert len(page.counter.calls) == 1
+    counter_order = page.counter.orders[0]
+    for number, price in enumerate(("4.183", "4.184"), start=1):
+        page.counter.trades.append({**counter_order, "traded_id": str(number), "traded_price": price,
+                                    "traded_volume": 50, "traded_time": int(time.time()),
+                                    "traded_amount": str(Decimal(price) * 50), "commission": "0.10"})
+        page.counter.pos[security] = number * 50
+        counter_order.update(traded_volume=number * 50, order_status=55 if number == 1 else 56)
+        result = resumed.refresh(strategy, intent)
+        assert result["filled"] == number * 50
+    assert result["state"] == "DONE"
+    assert resumed.refresh(strategy, intent)["reason"] == "ALREADY_SETTLED"
+
+    csv_data = page.client.get("/api/v1/ops/trades.csv?strategy=etf_r5").content.decode("utf-8-sig")
+    rows = list(csv.DictReader(StringIO(csv_data)))
+    assert len(rows) == 2 and {r["broker_trade_id"] for r in rows} == {"1", "2"}
+    assert {r["quote_tick_time"] for r in rows} == {str(Decimal(quote["time"]) / 1000)}
+    assert {r["quote_mid"] for r in rows} == {"4.1825"}
+    assert sum(Decimal(r["quote_mid_slippage_amount"]) for r in rows) == Decimal("0.10")
+    assert sum(Decimal(r["quote_opposite_slippage_amount"]) for r in rows) == Decimal("0.05")
+    detail = page.client.get(f"/api/v1/ops/orders/{intent}").json()
+    assert {r["quote_mid_slippage_amount"] for r in detail["fills"]} == {"0.0250", "0.0750"}
+
+
 def test_trades_default_window_uses_matching_days_before_end_date(page):
     for day in ("20261110", "20261111", "20261112", "20261113", "20261116", "20261117"):
         security = f"6019{day[-2:]}.SH"

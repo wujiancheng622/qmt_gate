@@ -387,8 +387,13 @@ async def trades_csv(strategy: str | None = None, day_from: str | None = None, d
         result = ops_view.trades(db, strategy=strategy or None, day_from=day_from or None,
                                  day_to=day_to or None, security=security or None, side=side, limit=None)
         fields = ("gateway_port", "trade_day", "traded_time", "strategy_id", "security", "side", "quantity",
-                  "submitted_price", "execution_price", "execution_price_source", "submitted_price_delta",
+                  "order_price_mode", "submitted_price", "execution_price", "execution_price_source", "submitted_price_delta",
                   "reference_price", "reference_price_source", "price_delta", "slippage_bps", "slippage_amount",
+                  "quote_status", "quote_tick_time", "quote_dispatch_time", "quote_age_seconds",
+                  "quote_bid1", "quote_ask1", "quote_bid1_volume", "quote_ask1_volume",
+                  "quote_last", "quote_mid", "quote_mid_slippage_bps", "quote_mid_slippage_amount",
+                  "quote_opposite_price", "quote_opposite_slippage_bps", "quote_opposite_slippage_amount",
+                  "quote_last_slippage_bps", "quote_last_slippage_amount",
                   "amount", "commission_raw", "intent_id", "request_id", "exchange", "broker_order_id", "broker_trade_id")
         identifiers = ("strategy_id", "security", "intent_id", "request_id", "exchange", "broker_order_id", "broker_trade_id")
         output = StringIO()

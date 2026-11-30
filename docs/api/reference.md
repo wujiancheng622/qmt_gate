@@ -163,6 +163,23 @@ print(res.order_id)
 
 滑点为正表示买贵或卖便宜，负值表示买便宜或卖贵。统计一个策略的总体滑点时，可将各笔 `slippage_amount` 加总，除以对应的基准成交额之和（`reference_price × quantity`），再乘 10,000 得到基准金额加权的 bp。比较回测时使用与回测相同的参考价口径。
 
+**报单前盘口。** 网关保存报单前风控已读取的买一、卖一和最新成交价，无需额外行情请求。快照随同一委托保存，分笔成交使用同一快照。CSV 中 `quote_tick_time` 和 `quote_dispatch_time` 是行情与网关派发时刻（Unix 秒），`quote_age_seconds` 为两者间隔。柜台实际收到委托的时间可能晚于派发时刻。
+
+| 字段 | 口径 |
+|---|---|
+| `order_price_mode` | `peer` 表示请求送单价为 0，由 QMT 使用对手方最优价。`limit` 表示策略传了限价，含策略自己按盘口定出的限价。缺原请求价时留空 |
+| `quote_bid1`、`quote_ask1`、`quote_last` | 快照的买一、卖一和最新成交价。`quote_bid1_volume`、`quote_ask1_volume` 保留 QMT 的一档挂量原值 |
+| `quote_mid` | 双边报价均有正挂量且卖一不低于买一时，取两者均值 |
+| `quote_opposite_price` | 买入用有效卖一，卖出用有效买一。双边报价交叉时留空 |
+| `quote_mid_slippage_bps` / `quote_mid_slippage_amount` | 成交相对中间价的方向调整价差，按上述公式折算为 bp 和元 |
+| `quote_opposite_slippage_bps` / `quote_opposite_slippage_amount` | 成交相对买卖方向对应的一档报价的方向调整价差 |
+| `quote_last_slippage_bps` / `quote_last_slippage_amount` | 成交相对最新成交价的方向调整价差 |
+| `quote_status` | `two_sided` 为有效双边，`incomplete_book` 为缺有效一档，`crossed_book` 为报价交叉，`stale` 为快照过旧，`invalid_time` 为时间无效，`no_snapshot` 为无快照 |
+
+缺快照的历史成交保留原有委托价滑点。行情比派发早超过 10 秒时仍保留快照，盘口滑点留空。单边和交叉盘口的中间价滑点留空，时间有效时仍可用最新成交价比较。
+
+统计策略的中间价滑点时，只对 `quote_mid_slippage_amount` 有值的行求和。同时报告有效笔数和全部成交笔数。用这批成交的 `quote_mid × quantity` 之和作分母，乘 10,000 得基准金额加权的 bp。CSV 的盘口滑点金额保留分以下精度，先加总再取整到分。相对中间价与相对对手一档的金额差，等于按快照计算的半价差金额。这个比较衡量成交相对当时盘口的成本，无法据此判断挂单是否本来就会成交。
+
 ### 查询资产 (Query Assets)
 - **GET** `/assets`
 - **SDK 方法**: `client.get_assets()`

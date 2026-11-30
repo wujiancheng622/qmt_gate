@@ -22,6 +22,8 @@ TERMINAL_CHILD = (53, 54, 56, 57)
 UNSETTLED_SUBMIT = ("PREPARED", "DISPATCHING", "UNKNOWN")
 # The original fill rows survive a counter rollback for audit purposes.
 _NOT_VOIDED_FILL = "NOT EXISTS (SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||f.intent_id)"
+_PRICE_PRECISION = Decimal("0.00000001")
+_MAX_QUOTE_AGE_SECONDS = 10
 
 STATE_LABEL = {
     "PREPARED": "已登记未发出", "DISPATCHING": "发送中", "UNKNOWN": "结果不确定", "ACTIVE": "柜台在途",
@@ -71,45 +73,108 @@ def _body(row) -> dict:
     return body if isinstance(body, dict) else {}
 
 
-def _positive_price(value) -> Decimal | None:
+def _finite_decimal(value) -> Decimal | None:
     try:
-        price = Decimal(str(value))
+        number = Decimal(str(value))
     except InvalidOperation:
         return None
-    return price if price.is_finite() and price > 0 else None
+    return number if number.is_finite() else None
 
 
-def _fill_prices(fill, event: dict, submission, side: str) -> dict:
+def _market_price(value) -> Decimal | None:
+    price = _finite_decimal(value)
+    # Native doubles can carry tails on otherwise tick-aligned prices.
+    if price is not None and price > 0:
+        return price.quantize(_PRICE_PRECISION, rounding=ROUND_HALF_UP).normalize() or None
+    return None
+
+
+def _slippage(execution: Decimal | None, reference: Decimal | None, side: str,
+              quantity: int) -> tuple[Decimal | None, Decimal | None]:
+    if execution is None or reference is None or side not in ("BUY", "SELL"):
+        return None, None
+    adverse = execution - reference if side == "BUY" else reference - execution
+    return (adverse / reference * 10000).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), adverse * quantity
+
+
+def _quote_slippage(quote: dict, execution: Decimal | None, side: str, quantity: int):
+    tick_time = _finite_decimal(quote.get("tick_time"))
+    dispatch_time = _finite_decimal(quote.get("dispatch_time"))
+    age = (dispatch_time - tick_time if tick_time is not None and dispatch_time is not None
+           and tick_time > 0 and dispatch_time > 0 else None)
+    bid = _market_price(quote.get("bid1"))
+    ask = _market_price(quote.get("ask1"))
+    bid_volume = _finite_decimal(quote.get("bid1_volume"))
+    ask_volume = _finite_decimal(quote.get("ask1_volume"))
+    valid_bid = bid if bid_volume is not None and bid_volume > 0 else None
+    valid_ask = ask if ask_volume is not None and ask_volume > 0 else None
+    last = _market_price(quote.get("last"))
+    crossed = valid_bid is not None and valid_ask is not None and valid_bid > valid_ask
+    mid = ((valid_bid + valid_ask) / 2
+           if valid_bid is not None and valid_ask is not None and not crossed else None)
+    opposite = None if crossed else {"BUY": valid_ask, "SELL": valid_bid}.get(side)
+    if not quote:
+        quote_status = "no_snapshot"
+    elif age is None or age < 0:
+        quote_status = "invalid_time"
+    elif age > _MAX_QUOTE_AGE_SECONDS:
+        quote_status = "stale"
+    elif crossed:
+        quote_status = "crossed_book"
+    else:
+        quote_status = "two_sided" if mid is not None else "incomplete_book"
+
+    mid_bps = mid_amount = last_bps = last_amount = opposite_bps = opposite_amount = None
+    if age is not None and 0 <= age <= _MAX_QUOTE_AGE_SECONDS:
+        mid_bps, mid_amount = _slippage(execution, mid, side, quantity)
+        last_bps, last_amount = _slippage(execution, last, side, quantity)
+        opposite_bps, opposite_amount = _slippage(execution, opposite, side, quantity)
+
+    return quote_status, {"quote_tick_time": tick_time, "quote_dispatch_time": dispatch_time,
+                          "quote_age_seconds": age, "quote_bid1": bid, "quote_ask1": ask,
+                          "quote_bid1_volume": bid_volume, "quote_ask1_volume": ask_volume,
+                          "quote_last": last, "quote_mid": mid, "quote_opposite_price": opposite,
+                          "quote_opposite_slippage_bps": opposite_bps, "quote_opposite_slippage_amount": opposite_amount,
+                          "quote_mid_slippage_bps": mid_bps, "quote_mid_slippage_amount": mid_amount,
+                          "quote_last_slippage_bps": last_bps, "quote_last_slippage_amount": last_amount}
+
+
+def _fill_prices(fill, event: dict, submission, side: str, pretrade_quote=None) -> dict:
     quantity = fill["quantity"]
-    execution = _positive_price(event.get("traded_price"))
+    execution = _market_price(event.get("traded_price"))
     execution_source = "broker_trade" if execution is not None else None
     if execution is None and quantity > 0:
-        execution = Decimal(fill["amount_cents"]) / 100 / quantity
+        execution = _market_price(Decimal(fill["amount_cents"]) / 100 / quantity)
         execution_source = "amount_per_unit"
-    if execution is not None:
-        # Suppress float tails on broker prices while preserving sub-cent ticks.
-        execution = execution.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP).normalize()
 
-    submitted = planned = None
+    submitted = planned = order_price_mode = None
     if isinstance(submission, list) and len(submission) >= 7:
-        submitted = _positive_price(submission[4])
+        price = _finite_decimal(submission[4])
+        if price == 0:
+            order_price_mode = "peer"
+        elif price is not None and price > 0:
+            submitted, order_price_mode = price, "limit"
         if len(submission) >= 8:
-            planned = _positive_price(submission[7])
+            price = _finite_decimal(submission[7])
+            if price is not None and price > 0:
+                planned = price
     reference = planned if planned is not None else submitted
     reference_source = "strategy_reference" if planned is not None else "submitted_price" if submitted is not None else None
     price_delta = execution - reference if execution is not None and reference is not None else None
     submitted_delta = execution - submitted if execution is not None and submitted is not None else None
-    bps = slippage = None
-    if price_delta is not None and side in ("BUY", "SELL"):
-        adverse = price_delta if side == "BUY" else -price_delta
-        bps = (adverse / reference * 10000).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-        slippage = (adverse * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    bps, slippage = _slippage(execution, reference, side, quantity)
+    if slippage is not None:
+        slippage = slippage.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+    quote = pretrade_quote if isinstance(pretrade_quote, dict) else {}
+    quote_status, quote_values = _quote_slippage(quote, execution, side, quantity)
     values = {"execution_price": execution, "submitted_price": submitted,
               "reference_price": reference, "price_delta": price_delta,
-              "submitted_price_delta": submitted_delta, "slippage_bps": bps, "slippage_amount": slippage}
+              "submitted_price_delta": submitted_delta, "slippage_bps": bps, "slippage_amount": slippage,
+              **quote_values}
     return {**{k: format(abs(v) if v.is_zero() else v, "f") if v is not None else None for k, v in values.items()},
-            "execution_price_source": execution_source, "reference_price_source": reference_source}
+            "execution_price_source": execution_source, "reference_price_source": reference_source,
+            "order_price_mode": order_price_mode, "quote_status": quote_status}
 
 
 def _has_table(db: sqlite3.Connection, name: str) -> bool:
@@ -431,7 +496,9 @@ def order_detail(db: sqlite3.Connection, intent_id: str) -> dict | None:
                       "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
                       if f["quantity"] else None,
                       "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
-                      "broker_event": event or None, **_fill_prices(f, event, benchmark_submission, row["side"])})
+                      "broker_event": event or None,
+                      **_fill_prices(f, event, benchmark_submission, row["side"],
+                                     None if by_hand == "void-lost" else body.get("pretrade_quote"))})
     related = [{"transfer_id": t["transfer_id"], "reason": t["reason"], "created_at": t["created_at"],
                 "amount": signed_amount(t["amount_cents"])}
                for t in db.execute("SELECT * FROM transfers WHERE transfer_id IN (?,?)",
@@ -479,7 +546,8 @@ def trades(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str
         args.extend((max(1, min(limit, 500)), max(0, offset)))
     for f in db.execute(query, args):
         event = _json(f["event_json"]) or {}
-        submission = _json(_body(f).get("submission"))
+        body = _body(f)
+        submission = _json(body.get("submission"))
         rows.append({"trade_day": f["trade_day"], "strategy_id": f["strategy_id"], "security": f["security"],
                      "side": f["side"], "quantity": f["quantity"], "amount": amount(f["amount_cents"]),
                      "price": str((Decimal(f["amount_cents"]) / 100 / f["quantity"]).quantize(Decimal("0.001")))
@@ -487,7 +555,7 @@ def trades(db: sqlite3.Connection, *, strategy: str | None = None, day_from: str
                      "broker_order_id": f["broker_order_id"], "broker_trade_id": f["broker_trade_id"],
                      "commission_raw": f["commission_raw"], "traded_time": event.get("traded_time"),
                      "intent_id": f["intent_id"], "request_id": f["request_id"], "exchange": f["exchange"],
-                     **_fill_prices(f, event, submission, f["side"])})
+                     **_fill_prices(f, event, submission, f["side"], body.get("pretrade_quote"))})
     return {"total": total, "day_from": day_from, "day_to": day_to, "summary": summary, "trades": rows}
 
 
