@@ -1,7 +1,9 @@
 """Shared ETF order lifecycles through the real HTTP routes and a fake counter."""
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from threading import Barrier
@@ -69,22 +71,24 @@ class SharedCounter(Counter):
         self.cash += gross - 500
 
 
-def build_shared_http(tmp_path, monkeypatch, tokens):
+def build_shared_http(tmp_path, monkeypatch, tokens, *, security=ETF, asset_type="ETF", fee_rule=True):
     first, second = tokens
     book = SharedAccountLedger(tmp_path / "book.sqlite3", ACCOUNT)
     book.initialize({first: 1_000_000}, 3_000_000,
-                    (OpeningHolding(ETF, first, 1_000, 1_000, "ETF"),),
+                    (OpeningHolding(security, first, 1_000, 1_000, asset_type),),
                     observed_at=time.time() - 1, trading_enabled=True)
     counter = SharedCounter()
+    if security != ETF:
+        counter.pos[security] = counter.pos.pop(ETF)
     book.enable_shared_strategy(
-        first, [ETF], {ETF: {"quantity": 1_000, "cost_cents": 390_000, "source": "opening cost"}},
+        first, [security], {security: {"quantity": 1_000, "cost_cents": 390_000, "source": "opening cost"}},
         counter.get_positions(), "test shared activation",
     )
-    book.add_strategy(second, "ETF", 1_000_000, "test allocation", position_mode="shared")
+    book.add_strategy(second, asset_type, 1_000_000, "test allocation", position_mode="shared")
     book.register_shared_security(OTHER_ETF, 0, "test independent instrument")
     monkeypatch.setattr(api, "qmt_service", counter)
     monkeypatch.setattr(api, "SharedOrderCoordinator", partial(
-        SharedOrderCoordinator, require_market_session=False, fee_rule=True,
+        SharedOrderCoordinator, require_market_session=False, fee_rule=fee_rule,
         market_clock=lambda: datetime.now(ZoneInfo("Asia/Shanghai")).replace(hour=10, minute=0),
     ))
     monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_DB", str(book.path))
@@ -132,6 +136,41 @@ def new_second_holder(client, counter):
     order = submit(client, "other", request("opening", 1_000, side=23, price="4.10"))
     counter.fill(500)
     assert refresh(client, "other", order["intent_id"])["reason"] == "FINAL_FEE_RULE"
+
+
+def test_order_queries_read_committed_state_while_another_connection_writes(shared_http):
+    book, counter = shared_http
+    with gateway() as client:
+        intent = submit(client, "v12", request("sell-for-read", 100))["intent_id"]
+        assert refresh(client, "v12", intent)["state"] == "ACTIVE"
+        suffixes = ("/intents", f"/orders/{intent}", "/orders", "/events")
+        expected = {suffix: call(client, "v12", suffix) for suffix in suffixes}
+        assert expected["/intents"]["intents"][0]["intent_id"] == intent
+        assert expected[f"/orders/{intent}"]["state"] == "ACTIVE"
+        remark = expected[f"/orders/{intent}"]["order_remark"]
+        event = {"type": "ORDER_UPDATE", "data": {"order_remark": remark}}
+
+        with closing(sqlite3.connect(book.path, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE intents SET state='UNKNOWN' WHERE intent_id=?", (intent,))
+            for suffix, result in expected.items():
+                assert call(client, "v12", suffix) == result
+            call(client, "other", f"/orders/{intent}", status=404)
+            assert api.event_for_strategy(book, "v12", event)
+            assert not api.event_for_strategy(book, "other", event)
+        assert len(counter.calls) == 1
+
+
+def test_matching_account_snapshot_does_not_compete_for_the_ledger_writer(shared_http):
+    book, counter = shared_http
+    with gateway() as client, closing(sqlite3.connect(book.path, isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("UPDATE strategy_positions SET quantity=900 WHERE strategy_id='v12'")
+        snapshot = call(client, "v12")
+        position, = snapshot["positions"]
+        assert (position["quantity"], position["sellable"], position["broker_quantity"]) == (1000, 1000, 1000)
+        assert snapshot["blocked"] is False
+        assert not counter.calls
 
 
 def test_shared_partial_sell_cancel_waits_for_counter_and_keeps_costs_separate(shared_http):
@@ -298,7 +337,7 @@ def test_shared_weighted_cost_rounds_per_sale_and_closes_to_zero(shared_http):
 
 def test_registered_etf_stays_shared_after_both_strategies_close(shared_http, monkeypatch):
     book, counter = shared_http
-    book.add_strategy("policy", "STOCK", 100_000, "test allocation")
+    book.add_strategy("policy", "STOCK", 100_000, "test allocation", position_mode="exclusive")
     monkeypatch.setattr(api.settings, "SHARED_ACCOUNT_TOKENS", {**TOKENS, "policy": "offline-policy-token"})
 
     def buy(client, strategy, request_id, price):
@@ -360,3 +399,149 @@ def test_confirmed_shared_discrepancy_halts_another_etf_without_reassigning_shar
             position = view["positions"][0]
             assert position["quantity"] == 1_000 and position["account_quantity"] == 2_000
             assert position["blocked"] is True
+
+
+@pytest.fixture
+def stock_http(tmp_path, monkeypatch):
+    code = "601288.SH"
+    monkeypatch.setitem(TOKENS, "policy", TOKENS["v12"])
+    tokens = {sid: TOKENS[sid] for sid in ("policy", "other")}
+
+    def make(fee_rule=True):
+        book, counter = build_shared_http(tmp_path, monkeypatch, tokens, security=code,
+                                          asset_type="STOCK", fee_rule=fee_rule)
+        return book, counter, code
+
+    return make
+
+
+def test_shared_stock_orders_reconcile_through_strategy_http(stock_http):
+    _, counter, code = stock_http()
+    with gateway() as client:
+        order = submit(client, "other", request("stock-opening", 500, side=23, code=code))
+        counter.fill(500)
+        assert refresh(client, "other", order["intent_id"])["reason"] == "FINAL_FEE_RULE"
+        owner = call(client, "policy")["positions"][0]
+        newcomer = call(client, "other")["positions"][0]
+        assert (owner["quantity"], newcomer["quantity"]) == (1000, 500)
+        assert owner["broker_quantity"] == newcomer["broker_quantity"] == 1500
+        sale = submit(client, "other", request("stock-sale", 100, code=code))
+        counter.fill(100)
+        assert refresh(client, "other", sale["intent_id"])["reason"] == "FINAL_FEE_RULE"
+        assert call(client, "other")["positions"][0]["quantity"] == 400
+        assert call(client, "policy")["positions"][0]["quantity"] == 1000
+
+
+
+def test_stock_factor_failure_proves_nothing_sent_and_can_retry(stock_http, monkeypatch):
+    _, counter, code = stock_http()
+    real_factors = counter.get_divid_factors
+    seen = []
+
+    def incomplete(selected):
+        seen.append(selected)
+        return {"columns":[],"rows":[],"index":["20261130"]}
+
+    monkeypatch.setattr(counter,"get_divid_factors",incomplete)
+    with gateway() as client:
+        bad = request("missing-factors",100,side=23,code=code)
+        decision = submit(client,"other",bad,status=409)["detail"]
+        assert decision["submission_outcome"] == "NOT_SUBMITTED"
+        assert "corporate-action data unavailable" in decision["reason"]
+        assert seen == [code]
+        assert not counter.calls
+        monkeypatch.setattr(counter,"get_divid_factors",real_factors)
+        assert submit(client,"other",bad)["intent_id"] == decision["intent_id"]
+        submit(client,"other",request("new-id",100,side=23,code=code))
+        assert len(counter.calls) == 1
+
+
+def test_corporate_action_between_reservation_and_dispatch_refuses_before_send(stock_http, monkeypatch):
+    _, counter, code = stock_http()
+    original_claim = SharedAccountLedger.claim_dispatch
+
+    def delayed_corporate_action(ledger, intent_id, **kwargs):
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        record_date = (today - timedelta(days=1)).strftime("%Y%m%d")
+        result = ledger.record_corporate_action(
+            code, today.strftime("%Y%m%d"), record_date, Decimal("0"), Decimal("0.10"), Decimal("0"),
+            source="QMT_FACTOR", evidence="A shared stock factor arrives after reservation", cash_mode="receivable",
+        )
+        assert result["state"] == "MANUAL"
+        return original_claim(ledger, intent_id, **kwargs)
+
+    monkeypatch.setattr(SharedAccountLedger, "claim_dispatch", delayed_corporate_action)
+    with gateway() as client:
+        running = call(client, "policy")
+        sell = request("sell-during-factor-scan", 100, code=code)
+        denial = submit(client, "policy", sell, status=409)["detail"]
+        assert denial["submission_outcome"] == "NOT_SUBMITTED"
+        assert "corporate action requires reconciliation" in denial["reason"]
+        assert not counter.calls
+        after = call(client, "policy")
+        assert after["accounting_cash"] == running["accounting_cash"]
+        assert after["positions"][0]["quantity"] == running["positions"][0]["quantity"]
+        assert after["positions"][0]["sellable"] == 0
+        replay = submit(client, "policy", sell)
+        assert replay["intent_id"] == denial["intent_id"] and replay["submission_outcome"] == "NOT_SUBMITTED"
+
+
+def test_parallel_stock_orders_and_ack_loss_are_isolated_across_gateway_recreation(stock_http):
+    book, counter, code = stock_http()
+    counter.lose_next_ack = True
+    ready = Barrier(2,timeout=5)
+    order = request("race",100,side=23,code=code)
+
+    def submit_parallel(sid):
+        with gateway() as client:
+            ready.wait()
+            return client.post(f"/api/v1/strategy-accounts/{sid}/orders",
+                               headers={"X-Strategy-Token":TOKENS[sid]},json=order)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        pairs = list(zip(("policy","other"),executor.map(submit_parallel,("policy","other"))))
+    assert sorted(result.status_code for _,result in pairs) == [202,409]
+    winner,reply = next((sid,r.json()) for sid,r in pairs if r.status_code == 202)
+    loser,refusal = next((sid,r.json()["detail"]) for sid,r in pairs if r.status_code == 409)
+    assert reply["status"] == "UNKNOWN"
+    assert refusal["reason"].startswith("SHARED_SYMBOL_BUSY")
+    assert len(counter.calls) == 1
+    with gateway() as client:
+        assert submit(client,winner,order)["intent_id"] == reply["intent_id"]
+        counter.fill(500)
+        assert refresh(client,winner,reply["intent_id"])["state"] == "DONE"
+        assert not book.pending_intents(winner)
+        later = submit(client,loser,request("later",100,side=23,code=code))
+        assert later["intent_id"] != refusal["intent_id"]
+        counter.fill(500)
+        assert refresh(client,loser,later["intent_id"])["state"] == "DONE"
+        assert [call(client,sid)["positions"][0]["quantity"] for sid in ("policy","other")] == [1100,100]
+        assert len(counter.calls) == 2
+
+
+def test_shared_stock_native_commission_alone_does_not_finalize_sell_tax_and_fees(stock_http):
+    book, counter, code = stock_http(fee_rule=False)
+    with gateway() as client:
+        buy = submit(client,"other",request("buy",100,side=23,code=code))
+        counter.fill(500)
+        refresh(client,"other",buy["intent_id"])
+        book.settle(buy["intent_id"],500)
+        sale = submit(client,"other",request("sell",100,code=code))
+        counter.fill(500)
+        status = refresh(client,"other",sale["intent_id"])
+        assert status["reason"] == "STOCK_SELL_FEE_RESERVED"
+        assert not status["fees_confirmed"]
+        assert Decimal(book.view("other")["reserved_sale_fees"]) > 0
+
+
+def test_stock_terminal_refresh_refuses_duplicate_native_position_rows(stock_http):
+    _, counter, code = stock_http()
+    with gateway() as client:
+        order = submit(client,"other",request("buy",100,side=23,code=code))
+        counter.fill(500)
+        native, = counter.get_positions()
+        counter.position_override = [native,dict(native)]
+        conflict = refresh(client,"other",order["intent_id"],status=409)
+        assert "invalid broker position" in conflict["detail"]
+        counter.position_override = None
+        assert refresh(client,"other",order["intent_id"])["state"] == "DONE"

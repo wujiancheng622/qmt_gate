@@ -124,6 +124,8 @@ $mutexAcquired = $false
 $managedProcess = $null
 $crashes = [System.Collections.ArrayList]@()
 $lastStatus = ""
+$consecutiveHealthFailures = 0
+$healthFailureThreshold = 2
 
 try {
     try { $mutexAcquired = $mutex.WaitOne(0, $false) } catch [System.Threading.AbandonedMutexException] { $mutexAcquired = $true }
@@ -141,6 +143,7 @@ try {
                     Stop-ProcessTree $managedProcess.Id
                 }
                 $managedProcess = $null
+                $consecutiveHealthFailures = 0
                 $lastStatus = "disabled"
                 Write-State "disabled" $null "Control switch disabled" $false
                 Write-Heartbeat $null $lastStatus $false
@@ -151,12 +154,14 @@ try {
             if ($null -ne $managedProcess -and $managedProcess.HasExited) {
                 $exitCode = $managedProcess.ExitCode
                 $managedProcess = $null
+                $consecutiveHealthFailures = 0
                 $null = $crashes.Add((Get-Date))
                 Write-Log "Managed process exited. exit_code=$exitCode"
             }
 
             $health = Get-Health
             if ($health.reachable) {
+                $consecutiveHealthFailures = 0
                 if ($null -eq $managedProcess) {
                     $listenerPid = Get-ListenerPid
                     if ($null -ne $listenerPid) {
@@ -170,6 +175,20 @@ try {
                 Start-Sleep -Seconds $PollSeconds
                 continue
             }
+
+            if ($null -ne $managedProcess -and -not $managedProcess.HasExited) {
+                $consecutiveHealthFailures++
+                if ($consecutiveHealthFailures -lt $healthFailureThreshold) {
+                    $detail = "Health probe failed ($consecutiveHealthFailures/$healthFailureThreshold); retrying. error=$($health.detail)"
+                    Write-Log $detail
+                    $lastStatus = "health_check_retry"
+                    Write-State $lastStatus $managedProcess.Id $detail $false
+                    Write-Heartbeat $managedProcess.Id $lastStatus $false
+                    Start-Sleep -Seconds $PollSeconds
+                    continue
+                }
+            }
+            $consecutiveHealthFailures = 0
 
             $cutoff = (Get-Date).AddSeconds(-$CircuitBreakerWindowSeconds)
             $recent = @($crashes | Where-Object { $_ -gt $cutoff })
@@ -187,7 +206,7 @@ try {
             }
 
             if ($null -ne $managedProcess -and -not $managedProcess.HasExited) {
-                Write-Log "Health endpoint is unavailable; restarting managed process. error=$($health.detail)"
+                Write-Log "Health endpoint failed $healthFailureThreshold consecutive checks; restarting managed process. error=$($health.detail)"
                 Stop-ProcessTree $managedProcess.Id
                 $managedProcess = $null
             }

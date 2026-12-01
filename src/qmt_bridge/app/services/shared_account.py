@@ -20,6 +20,7 @@ import json
 import math
 import sqlite3
 import time
+import uuid
 from typing import Iterator
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -164,8 +165,7 @@ class SharedAccountLedger:
             db.close()
 
     def read_only(self):
-        """One consistent snapshot for the operator page: a mode=ro connection that never takes the write lock,
-        creates schema or records anything, so viewing cannot slow down or change order handling."""
+        """Read one consistent snapshot without reserving the write lock or initializing schema."""
         return self._transaction(readonly=True)
 
     @staticmethod
@@ -213,6 +213,10 @@ class SharedAccountLedger:
         old = db.execute("SELECT position_mode FROM instruments WHERE security=?", (security,)).fetchone()
         if old and old["position_mode"] != "exclusive":
             raise AccountBlocked("POSITION_MODE_CONFLICT: shared security cannot be adopted or reassigned")
+        if owner != "UNASSIGNED" and db.execute(
+            "SELECT 1 FROM strategies WHERE strategy_id=? AND position_mode='shared'", (owner,),
+        ).fetchone():
+            raise AccountBlocked("POSITION_MODE_CONFLICT: shared strategy requires shared registration or migration")
         db.execute("INSERT INTO instruments(security,asset_type,owner,sellable,unassigned_quantity) "
                    "VALUES(?,?,?,?,?) ON CONFLICT(security) DO UPDATE SET owner=excluded.owner,"
                    "sellable=excluded.sellable,unassigned_quantity=excluded.unassigned_quantity",
@@ -381,6 +385,22 @@ class SharedAccountLedger:
         shared_schema.ensure_fee_schema(db)
 
     @staticmethod
+    def _has_table(db: sqlite3.Connection, name: str) -> bool:
+        return db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone() is not None
+
+    @staticmethod
+    def _fee_accounting_source(db: sqlite3.Connection) -> str:
+        if SharedAccountLedger._has_table(db, "fee_accounting"):
+            return "fee_accounting"
+        return (
+            "(SELECT NULL AS intent_id, NULL AS booked_cents, NULL AS final_cents, "
+            "NULL AS source_id, NULL AS source_key, NULL AS receipt_json, "
+            "NULL AS booking_source WHERE 0)"
+        )
+
+    @staticmethod
     def _observation_token(db: sqlite3.Connection) -> tuple:
         """An optimistic read guard, not a broker timestamp or file signature.
 
@@ -389,6 +409,9 @@ class SharedAccountLedger:
         an old balance look fresh or an old position look like external damage.
         No schema change or extra worker is needed for the small local ledger.
         """
+        fees = SharedAccountLedger._fee_accounting_source(db)
+        actions = ("SELECT event_id,state,cash_state,shares_booked,updated_at FROM corporate_actions ORDER BY event_id"
+                   if SharedAccountLedger._has_table(db, "corporate_actions") else "SELECT 1 WHERE 0")
         return tuple(tuple(tuple(row) for row in db.execute(query)) for query in (
             "SELECT * FROM control ORDER BY id",
             "SELECT strategy_id,cash_cents,asset_type,position_mode,shared_since_day FROM strategies ORDER BY strategy_id",
@@ -397,11 +420,17 @@ class SharedAccountLedger:
             "SELECT intent_id,state,filled,remaining_reserve,send_done,child_set_verified "
             "FROM intents ORDER BY intent_id",
             "SELECT COUNT(*),COALESCE(MAX(rowid),0) FROM fills",
-            "SELECT * FROM fee_accounting ORDER BY intent_id",
+            actions,
+            # Compare logical fees so a write transaction's legacy backfill
+            # alone cannot invalidate a read-only observation.
+            f"SELECT intent_id,booked_cents,final_cents,source_id,source_key,receipt_json,booking_source FROM {fees} "
+            "UNION ALL SELECT i.intent_id,CASE WHEN i.state='DONE' AND i.filled>0 THEN NULL ELSE 0 END,"
+            "CASE WHEN i.state='DONE' AND i.filled=0 THEN 0 ELSE NULL END,NULL,NULL,NULL,NULL FROM intents i "
+            f"WHERE NOT EXISTS (SELECT 1 FROM {fees} f WHERE f.intent_id=i.intent_id) ORDER BY intent_id",
         ))
 
     def observation_token(self) -> tuple:
-        with self._transaction() as db:
+        with self.read_only() as db:
             return self._observation_token(db)
 
     @staticmethod
@@ -415,7 +444,7 @@ class SharedAccountLedger:
         Pre-review intents without exact submission data remain queryable and
         reconcilable, but cannot be silently reinterpreted as a new send.
         """
-        with self._transaction() as db:
+        with self.read_only() as db:
             row = db.execute("SELECT * FROM intents WHERE strategy_id=? AND request_id=?",
                              (strategy, request_id)).fetchone()
             if row is None:
@@ -507,9 +536,10 @@ class SharedAccountLedger:
         This also works for existing terminal sales without a DB migration.
         """
         reserved = 0
+        fees = SharedAccountLedger._fee_accounting_source(db)
         for intent in db.execute(
                 "SELECT i.intent_id,i.fee_cap_cents,f.booked_cents FROM intents i "
-                "JOIN fee_accounting f ON f.intent_id=i.intent_id WHERE i.strategy_id=? "
+                f"LEFT JOIN {fees} f ON f.intent_id=i.intent_id WHERE i.strategy_id=? "
                 "AND i.side=? AND i.state IN ('DONE','SELL_SETTLEMENT_PENDING') "
                 "AND i.filled>0 AND f.final_cents IS NULL", (strategy,side)):
             rows = db.execute("SELECT amount_cents,commission_raw FROM fills WHERE intent_id=?",
@@ -600,19 +630,26 @@ class SharedAccountLedger:
                 return
             self._put_exclusive(db, security, asset_type, owner, 0, 0)
 
-    def expire_past_day_order(self, intent_id: str, evidence: str, broker_positions: list[dict], today: str) -> dict:
+    def expire_past_day_order(
+        self, intent_id: str, evidence: str, broker_positions: list[dict], today: str, *,
+        broker_orders: list[dict] | None = None,
+        broker_trades: list[dict] | None = None,
+        expected_token: tuple | None = None,
+    ) -> dict:
         """Close an order of an earlier trading day that never reached a terminal status here.
 
         A-share orders live one day; the simulated counter no longer reports a previous day's orders, so such an
         intent can stay ACTIVE forever (e.g. 4482, placed after the close on 2026-10-15). Allowed only with zero
         fills, every child from before `today`, the broker's position equal to the ledger's for the security, and
-        written evidence. Children are marked 54 and the intent settles with no fee, releasing its reserve."""
+        written evidence. Shared simulation recovery also requires current native orders, trades and
+        sellable positions observed against the same ledger state. The audit records local expiration."""
         if not evidence or len(evidence.strip()) < 20 or len(today) != 8 or not today.isdigit():
             raise ValueError("written evidence and today's trade day required")
         actual: dict[str, int] = {}
         for row in broker_positions:
             actual[str(row["stock_code"])] = actual.get(str(row["stock_code"]), 0) + int(row["volume"])
         with self._transaction() as db:
+            self._control(db)
             intent = self._intent(db, intent_id)
             if intent["state"] == "DONE" or intent["filled"]:
                 raise AccountBlocked("only an unfinished order without fills can expire")
@@ -621,10 +658,35 @@ class SharedAccountLedger:
             children = db.execute("SELECT * FROM children WHERE intent_id=?", (intent_id,)).fetchall()
             if not children or any(c["trade_day"] >= today or c["reported_filled"] for c in children):
                 raise AccountBlocked("only orders of an earlier trading day with nothing reported filled can expire")
-            self._exclusive_only(db, intent["security"])
             held = self._total_quantity(db, intent["security"])
             if actual.get(intent["security"], 0) != held:
                 raise AccountBlocked("broker position differs from the ledger; the order may have traded")
+            security = intent["security"]
+            instrument = self._instrument(db, security)
+            if instrument and instrument["position_mode"] == "shared":
+                if (not isinstance(broker_orders, list) or not isinstance(broker_trades, list)
+                        or expected_token is None or expected_token != self._observation_token(db)):
+                    raise AccountBlocked("shared expiration requires a fresh, consistent broker observation")
+                if (intent["state"] not in ("ACTIVE", "CANCEL_PENDING")
+                        or len({child["trade_day"] for child in children}) != 1
+                        or any(child["status"] == 56 for child in children)
+                        or instrument["blocked"] or db.execute(
+                            "SELECT 1 FROM intents WHERE security=? AND intent_id!=? AND state!='DONE'",
+                            (security, intent_id),
+                        ).fetchone()):
+                    raise AccountBlocked("shared order identity or security state requires reconciliation")
+                if any(row.get("order_remark") == intent["order_remark"] or row.get("stock_code") == security
+                       for row in broker_orders + broker_trades):
+                    raise AccountBlocked("native order or trade still exists for the shared security")
+                position = [row for row in broker_positions if row.get("stock_code") == security]
+                if held or position:
+                    if (len(position) != 1 or position[0].get("account_id") != self.broker_account
+                            or type(position[0].get("volume")) is not int
+                            or type(position[0].get("can_use_volume")) is not int
+                            or position[0]["can_use_volume"] != held):
+                        raise AccountBlocked("shared broker position is still frozen or unverified")
+                if intent["side"] == "SELL" and instrument["sellable"] + intent["quantity"] > held:
+                    raise AccountBlocked("shared expiration would over-release sellable shares")
             db.execute("UPDATE children SET status=54 WHERE intent_id=? AND status NOT IN (53,54,56,57)", (intent_id,))
             db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
                        ("expire:" + intent_id, intent["strategy_id"], intent["strategy_id"], 0, evidence.strip(), time.time()))
@@ -751,6 +813,13 @@ class SharedAccountLedger:
             "SELECT shares_expected FROM corporate_actions WHERE security=? AND shares_booked IS NULL "
             "AND state IN ('OPEN','MANUAL')", (security,)))
 
+    @staticmethod
+    def _shared_stock_action_pending(db: sqlite3.Connection, security: str) -> bool:
+        return db.execute(
+            "SELECT 1 FROM corporate_actions WHERE security=? AND (state='MANUAL' OR "
+            "(state='OPEN' AND shares_booked IS NULL AND CAST(shares_expected AS REAL)>0)) LIMIT 1", (security,),
+        ).fetchone() is not None
+
     def _claim_on_first_buy(self, db: sqlite3.Connection, strategy: str, security: str,
                             position: sqlite3.Row | None, broker_held: int | None) -> sqlite3.Row | None:
         """The first buyer owns an empty security (user's decision, 2026-11-02); selling out releases it.
@@ -788,53 +857,106 @@ class SharedAccountLedger:
             raise AccountBlocked("security has unresolved share entitlements")
 
     @staticmethod
+    def _check_shared_stock_cutover(db, security, asset_type):
+        if asset_type != "STOCK":
+            return
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        if db.execute("SELECT 1 FROM fills f JOIN intents i USING(intent_id) WHERE i.security=? "
+                      "AND f.trade_day=? AND f.cost_removed_cents IS NULL AND NOT EXISTS "
+                      "(SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||i.intent_id)",
+                      (security,today)).fetchone():
+            raise AccountBlocked("stock already traded in exclusive mode today; enable shared mode on a later day")
+
+    @staticmethod
     def _shared_code(security):
-        if (SharedAccountLedger._asset_type(security) != "ETF" or is_bond(security)):
-            raise AccountBlocked("shared mode supports explicitly selected Shanghai/Shenzhen ETFs only")
+        asset_type = SharedAccountLedger._asset_type(security)
+        if (asset_type is None or len(security) != 9 or not security[:6].isascii()
+                or not security[:6].isdigit() or is_bond(security)):
+            raise AccountBlocked("shared mode supports explicitly selected Shanghai/Shenzhen stocks and ETFs only")
+        return asset_type
+
+    @staticmethod
+    def _register_shared_security(db, security, asset_type, broker_held, reason):
+        inst = SharedAccountLedger._instrument(db, security)
+        ledger_held = SharedAccountLedger._total_quantity(db, security)
+        if inst and inst["position_mode"] == "shared":
+            if inst["asset_type"] != asset_type or broker_held != ledger_held:
+                raise AccountBlocked("existing shared security conflicts with broker or asset class; reconcile first")
+            return False
+        SharedAccountLedger._shared_maintenance_ready(db, security)
+        SharedAccountLedger._check_shared_stock_cutover(db, security, asset_type)
+        if broker_held or ledger_held or (inst and inst["unassigned_quantity"]):
+            raise AccountBlocked("use enable_shared_strategy to preserve an existing holding")
+        db.execute("DELETE FROM strategy_positions WHERE security=? AND quantity=0", (security,))
+        db.execute("INSERT INTO instruments(security,asset_type,position_mode,owner) VALUES(?,?,'shared',NULL) "
+                   "ON CONFLICT(security) DO UPDATE SET asset_type=excluded.asset_type,position_mode='shared',"
+                   "owner=NULL,sellable=0,unassigned_quantity=0", (security,asset_type))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   ("share-register:"+security+":"+str(time.time_ns()),"UNASSIGNED","SHARED",0,reason,time.time()))
+        return True
 
     def register_shared_security(self, security: str, broker_held: int, reason: str) -> bool:
-        self._shared_code(security)
+        asset_type = self._shared_code(security)
         if not reason or type(broker_held) is not int or broker_held < 0:
             raise ValueError("broker quantity and registration reason required")
         with self._transaction() as db:
-            inst = self._instrument(db, security)
-            if inst and inst["position_mode"] == "shared":
-                return False
-            self._shared_maintenance_ready(db, security)
-            if broker_held or self._total_quantity(db, security):
-                raise AccountBlocked("use enable_shared_strategy to preserve an existing holding")
-            db.execute("DELETE FROM strategy_positions WHERE security=? AND quantity=0", (security,))
-            db.execute("INSERT INTO instruments(security,asset_type,position_mode,owner) VALUES(?,'ETF','shared',NULL) "
-                       "ON CONFLICT(security) DO UPDATE SET position_mode='shared',owner=NULL,sellable=0,unassigned_quantity=0",
-                       (security,))
-            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
-                       ("share-register:"+security+":"+str(time.time_ns()),"UNASSIGNED","SHARED",0,reason,time.time()))
-            return True
+            return self._register_shared_security(db, security, asset_type, broker_held, reason)
+
+    def _broker_position_rows(self, rows: list[dict]) -> dict[str, tuple[int, int]]:
+        if not isinstance(rows, list):
+            raise AccountBlocked("broker position query unavailable")
+        actual = {}
+        for row in rows:
+            if not isinstance(row, dict) or str(row.get("account_id", "")) != self.broker_account:
+                raise AccountBlocked("broker position account identity mismatch")
+            code, qty, available = row.get("stock_code"), row.get("volume"), row.get("can_use_volume")
+            if (not isinstance(code, str) or not code or code in actual or type(qty) is not int
+                    or type(available) is not int or not 0 <= available <= qty):
+                raise AccountBlocked("invalid broker position for shared maintenance")
+            actual[code] = qty, available
+        return actual
+
+    @staticmethod
+    def _check_shared_observation(db, actual, expected_token):
+        if expected_token is not None and SharedAccountLedger._observation_token(db) != expected_token:
+            raise AccountBlocked("local account changed during broker position observation; retry query")
+        if not actual and db.execute("SELECT 1 FROM strategy_positions WHERE quantity>0 LIMIT 1").fetchone():
+            raise AccountBlocked("broker reports no positions while the ledger holds shares; retry query")
+
+    def register_shared_securities(self, codes: list[str], broker_positions: list[dict], reason: str,
+                                   *, expected_token: tuple) -> dict[str, bool]:
+        """Register the whole requested pool against one verified snapshot, or roll it all back."""
+        if not codes or not reason or expected_token is None:
+            raise ValueError("security codes, reason and broker observation token required")
+        asset_types = {code:self._shared_code(code) for code in sorted(set(codes))}
+        actual = self._broker_position_rows(broker_positions)
+        with self._transaction() as db:
+            self._check_shared_observation(db, actual, expected_token)
+            return {code:self._register_shared_security(db, code, kind, actual.get(code,(0,0))[0], reason)
+                    for code,kind in asset_types.items()}
 
     def enable_shared_strategy(self, strategy: str, codes: list[str], costs: dict,
                                broker_positions: list[dict], reason: str, *, expected_token=None) -> dict:
         if not strategy or not codes or not reason:
-            raise ValueError("strategy, ETF codes and reason required")
+            raise ValueError("strategy, security codes and reason required")
         codes = set(codes)
-        for code in codes:
-            self._shared_code(code)
-        actual = {}
-        for r in broker_positions:
-            code, qty, available = r.get("stock_code"),r.get("volume"),r.get("can_use_volume")
-            if (not code or code in actual or type(qty) is not int or type(available) is not int
-                    or not 0 <= available <= qty):
-                raise AccountBlocked("invalid broker position for shared activation")
-            if str(r.get("account_id", self.broker_account)) != self.broker_account:
-                raise AccountBlocked("broker account identity mismatch")
-            actual[code] = (qty, available)
+        asset_types = {code:self._shared_code(code) for code in codes}
+        actual = self._broker_position_rows(broker_positions)
         with self._transaction() as db:
+            self._check_shared_observation(db, actual, expected_token)
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?", (strategy,)).fetchone()
-            if not acct or self._retired(db,strategy) or acct["asset_type"] != "ETF":
-                raise AccountBlocked("only an active ETF strategy can enable shared mode")
+            if not acct or strategy == OPERATOR or self._retired(db,strategy):
+                raise AccountBlocked("only an active stock or ETF strategy can enable shared mode")
+            if any(not self._can_own(acct["asset_type"], kind) for kind in asset_types.values()):
+                raise AccountBlocked("shared security does not match the strategy asset class")
             if acct["position_mode"] == "shared":
+                for code,kind in asset_types.items():
+                    inst = self._instrument(db,code)
+                    if not inst or inst["position_mode"] != "shared":
+                        raise AccountBlocked(f"strategy already uses shared mode; explicitly register {code}")
+                    if inst["asset_type"] != kind or self._total_quantity(db,code) != actual.get(code,(0,0))[0]:
+                        raise AccountBlocked(f"shared security {code} conflicts with broker or asset class; reconcile first")
                 return {"strategy_id":strategy,"position_mode":"shared","changed":False}
-            if expected_token is not None and self._observation_token(db) != expected_token:
-                raise AccountBlocked("local account changed during broker position observation; retry query")
             rows = self._strategy_position_rows(db,strategy)
             old_rows = {r["security"]:r for r in rows}
             affected = codes | set(old_rows)
@@ -846,8 +968,12 @@ class SharedAccountLedger:
             baseline = {}
             for code in sorted(codes):
                 inst = self._instrument(db,code)
+                if not inst or inst["position_mode"] == "exclusive":
+                    self._check_shared_stock_cutover(db, code, asset_types[code])
                 qty = old_rows.get(code,{}).get("quantity",0)
                 total = self._total_quantity(db,code)
+                if inst and inst["unassigned_quantity"]:
+                    raise AccountBlocked("previously unassigned broker shares require reconciliation")
                 if inst and inst["position_mode"] == "exclusive" and inst["owner"] not in (strategy,"UNASSIGNED") and total:
                     raise AccountBlocked("POSITION_MODE_CONFLICT: another exclusive strategy owns this security")
                 if total != actual.get(code,(0,0))[0] or (inst and inst["position_mode"] == "exclusive" and total != qty):
@@ -868,9 +994,10 @@ class SharedAccountLedger:
                            (actual.get(code,(0,0))[0],code,strategy))
             for code,item in baseline.items():
                 db.execute("INSERT INTO instruments(security,asset_type,position_mode,owner,sellable) "
-                           "VALUES(?,'ETF','shared',NULL,?) ON CONFLICT(security) DO UPDATE SET "
-                           "position_mode='shared',owner=NULL,sellable=excluded.sellable,unassigned_quantity=0",
-                           (code,actual.get(code,(0,0))[1]))
+                           "VALUES(?,?,'shared',NULL,?) ON CONFLICT(security) DO UPDATE SET "
+                           "asset_type=excluded.asset_type,position_mode='shared',owner=NULL,"
+                           "sellable=excluded.sellable,unassigned_quantity=0",
+                           (code,asset_types[code],actual.get(code,(0,0))[1]))
                 # Preserve other shared owners; old exclusive zero rows have no economic holding.
                 db.execute("DELETE FROM strategy_positions WHERE security=? AND strategy_id!=? AND quantity=0 "
                            "AND strategy_id IN (SELECT strategy_id FROM strategies WHERE position_mode='exclusive')",
@@ -941,9 +1068,11 @@ class SharedAccountLedger:
                 raise AccountBlocked("POSITION_MODE_CONFLICT: strategy and security modes differ")
             if shared:
                 if position is None:
-                    raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the ETF before submitting")
+                    raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the security before submitting")
                 if self._security_execution_pending(db,security):
                     raise AccountBlocked("SHARED_SYMBOL_BUSY: security has unfinished execution; not sent")
+                if position["asset_type"] == "STOCK" and self._shared_stock_action_pending(db, security):
+                    raise AccountBlocked("shared stock corporate action requires reconciliation before trading")
                 owned = self._position(db,strategy,security)
                 if owned is None and side == "BUY":
                     db.execute("INSERT INTO strategy_positions VALUES(?,?,0,0)", (strategy,security))
@@ -1023,7 +1152,7 @@ class SharedAccountLedger:
             intent = self._intent(db, intent_id)
             if intent["state"] != "PREPARED":
                 return False
-            security = db.execute("SELECT owner,blocked,position_mode FROM instruments WHERE security=?",
+            security = db.execute("SELECT owner,blocked,position_mode,asset_type FROM instruments WHERE security=?",
                                   (intent["security"],)).fetchone()
             if (not ctrl["trading_enabled"] or ctrl["blocked"]
                     or time.time() - ctrl["observed_at"] > 30
@@ -1033,6 +1162,9 @@ class SharedAccountLedger:
                         "SELECT 1 FROM strategies WHERE strategy_id=? AND position_mode='shared'",
                         (intent["strategy_id"],)).fetchone())):
                 raise AccountBlocked("account or instrument no longer permits dispatch")
+            if (security["position_mode"] == "shared" and security["asset_type"] == "STOCK"
+                    and self._shared_stock_action_pending(db, intent["security"])):
+                raise AccountBlocked("shared stock corporate action requires reconciliation before trading")
             if intent['side'] == 'BUY':
                 cash = db.execute('SELECT cash_cents FROM strategies WHERE strategy_id=?',
                                   (intent['strategy_id'],)).fetchone()[0]
@@ -1320,7 +1452,7 @@ class SharedAccountLedger:
                 "SELECT intent_id FROM children WHERE event_json IS NULL ORDER BY intent_id")]
 
     def needs_event_backfill(self, intent_id: str) -> bool:
-        with self._transaction() as db:
+        with self.read_only() as db:
             self._intent(db, intent_id)
             return bool(db.execute(
                 "SELECT 1 FROM fills WHERE intent_id=? AND event_json IS NULL UNION ALL "
@@ -1328,12 +1460,12 @@ class SharedAccountLedger:
                 (intent_id,intent_id)).fetchone())
 
     def fill_gross_cents(self, intent_id: str) -> int:
-        with self._transaction() as db:
+        with self.read_only() as db:
             return db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?", (intent_id,)).fetchone()[0]
 
     def fill_fee_summary(self, intent_id: str) -> tuple[Decimal, bool]:
         """Use durable deduplicated fees rather than a possibly incomplete fresh list."""
-        with self._transaction() as db:
+        with self.read_only() as db:
             self._intent(db, intent_id)
             values = [Decimal(row[0] or "0") for row in db.execute(
                 "SELECT commission_raw FROM fills WHERE intent_id=?",(intent_id,))]
@@ -1446,7 +1578,7 @@ class SharedAccountLedger:
 
     def accepted_events(self, strategy: str, day: str) -> dict[str, list[dict]]:
         """Read one consistent view; no broker observations or economic writes."""
-        with self._transaction() as db:
+        with self.read_only() as db:
             if not db.execute("SELECT 1 FROM strategies WHERE strategy_id=?",(strategy,)).fetchone():
                 raise AccountBlocked("unknown strategy")
             result = {"orders":[], "trades":[]}
@@ -1483,11 +1615,19 @@ class SharedAccountLedger:
                         replay_count += fill["quantity"]
                     if child["event_json"]:
                         event = self._read_replay_material(intent, child["event_json"], trade=False)
+                        locally_expired = (
+                            child["status"] == 54 and child["reported_filled"] == 0
+                            and event.get("order_status") in (48, 49, 50, 51, 52, 55)
+                            and db.execute("SELECT 1 FROM transfers WHERE transfer_id=?",
+                                           ("expire:" + intent["intent_id"],)).fetchone() is not None
+                        )
                         if (event.get("intent_id") != intent["intent_id"] or event.get("order_id") != child["broker_order_id"]
-                                or event.get("order_status") != child["status"]
+                                or (event.get("order_status") != child["status"] and not locally_expired)
                                 or event.get("order_volume") != child["quantity"]
                                 or event.get("traded_volume") != child["reported_filled"]):
                             raise AccountBlocked("stored order replay material is inconsistent")
+                        if locally_expired:
+                            event["locally_expired"] = True
                         if child["status"] not in (53,54,56,57) or (
                                 intent["child_set_verified"] and replay_count == child["reported_filled"]
                                 and replay_count == sum(row["quantity"] for row in rows)):
@@ -1519,11 +1659,11 @@ class SharedAccountLedger:
             # too: an order admitted between two transactions could otherwise spend it (cross review N1). The
             # proceeds less the fee budget and that tax also return to the account-wide headroom, which otherwise
             # only a completely idle account rebuilds.
-            tax = self._book_dividend_tax(db, intent)
+            tax = self._book_dividend_tax(db, intent, crediting_sale=True)
             gross = db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM fills WHERE intent_id=?",
                                (intent_id,)).fetchone()[0]
-            db.execute("UPDATE control SET headroom=headroom+? WHERE id=1",
-                       (max(0, gross - intent["fee_cap_cents"] - tax),))
+            db.execute("UPDATE control SET headroom=MAX(0,headroom+?) WHERE id=1",
+                       (max(0, gross - intent["fee_cap_cents"]) - tax,))
             return True
 
     def settle(self, intent_id: str, fee_cents: int) -> bool:
@@ -1631,16 +1771,18 @@ class SharedAccountLedger:
         return True
 
     @staticmethod
-    def _book_dividend_tax(db: sqlite3.Connection, intent: sqlite3.Row) -> int:
-        """A stock sold after collecting dividends: the broker withholds the differentiated dividend tax from cash.
-
-        Booked once, when the sell closes, from the strategy's cash (audited as `div-tax:<intent>`); the next
-        morning's cash-drift report shows whether the broker withheld the same. ETF distributions are tax-free.
-        Returns the cents booked by this call (0 when nothing is due or it was booked before)."""
-        if intent["side"] != "SELL" or not intent["filled"]:
-            return 0
+    def _book_dividend_tax(db: sqlite3.Connection, intent: sqlite3.Row, *, crediting_sale: bool = False) -> int:
+        """Keep shared tax estimates in sync with the account's net fills, even when a later BUY offsets a SELL."""
         kind = db.execute("SELECT asset_type FROM instruments WHERE security=?", (intent["security"],)).fetchone()
-        if kind is None or kind[0] != "STOCK":
+        if kind is None or kind[0] != "STOCK" or not intent["filled"]:
+            return 0
+        if db.execute("SELECT 1 FROM fills WHERE intent_id=? AND cost_removed_cents IS NOT NULL LIMIT 1",
+                      (intent["intent_id"],)).fetchone():
+            increase = SharedAccountLedger._update_shared_stock_tax(db, intent)
+            if increase > 0 and not crediting_sale:
+                db.execute("UPDATE control SET headroom=MAX(0,headroom-?) WHERE id=1", (increase,))
+            return max(0, increase)
+        if intent["side"] != "SELL":
             return 0
         transfer_id = "div-tax:" + intent["intent_id"]
         if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", (transfer_id,)).fetchone():
@@ -1648,11 +1790,104 @@ class SharedAccountLedger:
         cents, why = ca.dividend_tax_cents(db, intent)
         if cents <= 0:
             return 0
-        db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?", (cents, intent["strategy_id"]))
-        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
-                   (transfer_id, intent["strategy_id"], "DIVIDEND_TAX", cents,
-                    f"{intent['security']} 卖出补扣红利税（估算）：{why}", time.time()))
+        SharedAccountLedger._post_dividend_tax(db,transfer_id,intent["strategy_id"],cents,
+                                             f"{intent['security']} estimated dividend tax: {why}")
         return cents
+
+    @staticmethod
+    def _post_dividend_tax(db, transfer_id, strategy, delta, note):
+        """A positive delta debits a strategy; a negative delta refunds a prior estimate."""
+        source, destination = (strategy,"DIVIDEND_TAX") if delta > 0 else ("DIVIDEND_TAX",strategy)
+        db.execute("UPDATE strategies SET cash_cents=cash_cents-? WHERE strategy_id=?", (delta,strategy))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   (transfer_id,source,destination,abs(delta),note,time.time()))
+
+    @staticmethod
+    def _shared_stock_sellers(db, security, day):
+        return {r["strategy_id"]:r["quantity"] for r in db.execute(
+            "SELECT i.strategy_id,SUM(f.quantity) AS quantity FROM fills f JOIN intents i USING(intent_id) "
+            "WHERE i.security=? AND f.trade_day=? AND i.side='SELL' AND f.cost_removed_cents IS NOT NULL "
+            "GROUP BY i.strategy_id", (security,day))}
+
+    @staticmethod
+    def _apply_shared_stock_tax(db, security, day, weights, cents, note):
+        prefix = f"shared-tax:{security}:{day}:"
+        booked = {}
+        # Keep already booked per-intent estimates from earlier gateway builds in the same ledger.
+        for row in db.execute(
+            "SELECT t.source,t.destination,t.amount_cents FROM transfers t "
+            "JOIN intents i ON t.transfer_id='div-tax:'||i.intent_id "
+            "WHERE i.security=? AND i.day=? AND EXISTS "
+            "(SELECT 1 FROM fills f WHERE f.intent_id=i.intent_id AND f.cost_removed_cents IS NOT NULL) "
+            "UNION ALL SELECT source,destination,amount_cents FROM transfers "
+            "WHERE transfer_id GLOB ?", (security,day,prefix+"*"),
+        ):
+            strategy = row["source"] if row["destination"] == "DIVIDEND_TAX" else row["destination"]
+            delta = row["amount_cents"] if row["destination"] == "DIVIDEND_TAX" else -row["amount_cents"]
+            booked[strategy] = booked.get(strategy,0) + delta
+        amounts = SharedAccountLedger._allocate_cash(cents,weights)
+        for strategy,new in amounts.items():
+            delta = new-booked.get(strategy,0)
+            if delta:
+                if SharedAccountLedger._retired(db,strategy):
+                    raise AccountBlocked("shared dividend tax needs explicit reconciliation for a retired strategy")
+                SharedAccountLedger._post_dividend_tax(db,prefix+uuid.uuid4().hex,strategy,delta,note)
+        return cents-sum(booked.values())
+
+    @staticmethod
+    def _update_shared_stock_tax(db, intent):
+        security, day = intent["security"], intent["day"]
+        if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?",
+                      (f"shared-tax-final:{security}:{day}",)).fetchone():
+            return 0
+        weights = SharedAccountLedger._shared_stock_sellers(db,security,day)
+        if not weights:
+            return 0
+        cents, why = ca.dividend_tax_cents(db, intent, account_day=True)
+        return SharedAccountLedger._apply_shared_stock_tax(
+            db,security,day,weights,cents,f"{security} {day} estimated account net-share dividend tax: {why}")
+
+    def confirm_shared_stock_tax(self, receipt: dict, evidence: str) -> bool:
+        """Trusted maintenance only: true tax for a completed security/date from broker settlement evidence."""
+        fields = {"source_id","account_id","security","trade_day","net_sold_shares","tax_cents"}
+        if (not isinstance(receipt,dict) or set(receipt) != fields
+                or not isinstance(receipt["source_id"],str) or not receipt["source_id"].strip()
+                or not isinstance(evidence,str) or len(evidence.strip()) < 20
+                or any(type(receipt[key]) is not int or receipt[key] < 0 for key in ("net_sold_shares","tax_cents"))):
+            raise ValueError("complete identified account, security, date and broker tax evidence required")
+        security, day = receipt["security"], receipt["trade_day"]
+        if (receipt["account_id"] != self.broker_account or self._shared_code(security) != "STOCK"
+                or day != datetime.strptime(day,"%Y%m%d").strftime("%Y%m%d")
+                or day >= datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")):
+            raise AccountBlocked("broker tax evidence must match this stock account and an earlier trade day")
+        marker = f"shared-tax-final:{security}:{day}"
+        source_key = hashlib.sha256(receipt["source_id"].encode("utf-8")).hexdigest()
+        with self._transaction() as db:
+            prior = db.execute("SELECT transfer_id,reason FROM transfers "
+                               "WHERE transfer_id=? OR (source='DIVIDEND_TAX_RECEIPT' AND destination=?)",
+                               (marker,source_key)).fetchall()
+            if prior:
+                if len(prior) == 1 and prior[0]["transfer_id"] == marker and json.loads(prior[0]["reason"])["receipt"] == receipt:
+                    return False
+                raise AccountBlocked("broker tax receipt has already been used or conflicts with confirmed tax")
+            if db.execute("SELECT 1 FROM intents WHERE security=? AND day=? "
+                          "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')", (security,day)).fetchone():
+                raise AccountBlocked("finish reconciling same-day orders before confirming the tax")
+            weights = self._shared_stock_sellers(db,security,day)
+            net = db.execute("SELECT COALESCE(SUM(CASE WHEN i.side='SELL' THEN f.quantity ELSE -f.quantity END),0) "
+                             "FROM fills f JOIN intents i USING(intent_id) "
+                             "WHERE i.security=? AND f.trade_day=? AND f.cost_removed_cents IS NOT NULL",
+                             (security,day)).fetchone()[0]
+            if (not weights or receipt["net_sold_shares"] != max(0,net)
+                    or (net <= 0 and receipt["tax_cents"])):
+                raise AccountBlocked("broker tax receipt does not match shared stock net fills")
+            delta = self._apply_shared_stock_tax(
+                db,security,day,weights,receipt["tax_cents"],f"{security} {day} confirmed broker dividend tax")
+            db.execute("UPDATE control SET headroom=MAX(0,headroom-?) WHERE id=1", (max(0,delta),))
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       (marker,"DIVIDEND_TAX_RECEIPT",source_key,0,
+                        json.dumps({"receipt":receipt,"evidence":evidence.strip()},ensure_ascii=False),time.time()))
+            return True
 
     def record_legacy_booked_fee(self, intent_id: str, fee_cents: int, *, evidence_id: str) -> bool:
         """Operator migration of a known prior debit; never changes cash/fills."""
@@ -1754,6 +1989,11 @@ class SharedAccountLedger:
             db.execute("UPDATE control SET broker_available=?,headroom=?,observed_at=? WHERE id=1",
                        (available_cents,headroom,observed_at))
 
+    def _checked_owned_positions(self, db: sqlite3.Connection, expected_token: tuple | None) -> list[dict]:
+        if expected_token is not None and self._observation_token(db) != expected_token:
+            raise AccountBlocked("local account changed during broker position observation; retry query")
+        return [r for r in self._instrument_rows(db) if r["owner"] != "UNASSIGNED"]
+
     def reconcile_positions(self, broker_positions: list[dict], *, expected_token: tuple | None = None) -> None:
         """Update T+1 sellability only after all owned quantities match QMT.
 
@@ -1772,11 +2012,14 @@ class SharedAccountLedger:
                     or not 0 <= can_sell <= qty):
                 raise AccountBlocked("missing or contradictory broker position")
             actual[code] = (qty, can_sell)
+        with self.read_only() as db:
+            tracked = self._checked_owned_positions(db, expected_token)
+            if all(actual.get(r["security"], (0, 0)) == (r["quantity"], r["sellable"]) for r in tracked):
+                return
+        # A real update or protective lock requires a writer. Recheck the
+        # original observation under that lock before changing anything.
         with self._transaction() as db:
-            self._control(db)
-            if expected_token is not None and self._observation_token(db) != expected_token:
-                raise AccountBlocked("local account changed during broker position observation; retry query")
-            tracked = [r for r in self._instrument_rows(db) if r["owner"] != "UNASSIGNED"]
+            tracked = self._checked_owned_positions(db, expected_token)
             # Working orders can reach the broker before their trade callbacks
             # reach our SQLite ledger. Do not freeze a healthy strategy over a
             # transient inventory delta during that window; compare only once
@@ -1836,17 +2079,29 @@ class SharedAccountLedger:
         now = time.time()
         for security in changed:
             instrument = SharedAccountLedger._instrument(db, security)
-            if instrument["position_mode"] == "shared":
-                unexplained.append(security)
-                continue
             events = [e for e in db.execute(
                 "SELECT * FROM corporate_actions WHERE security=? AND state='OPEN' AND shares_booked IS NULL",
                 (security,)) if Decimal(e["shares_expected"]) > 0]
+            held, owner = instrument["quantity"], instrument["owner"]
+            delta = actual.get(security, (0, 0))[0] - held
+            if instrument["position_mode"] == "shared":
+                if instrument["asset_type"] != "STOCK" or delta <= 0:
+                    unexplained.append(security)
+                    continue
+                manual = db.execute("SELECT bonus_per_share,gift_per_share,note FROM corporate_actions "
+                                    "WHERE security=? AND state='MANUAL'", (security,)).fetchall()
+                manual_shares = any(Decimal(e["bonus_per_share"]) or Decimal(e["gift_per_share"])
+                                    or ca.MANUAL_STOCK_RIGHTS in e["note"] for e in manual)
+                if not events and not manual_shares:
+                    unexplained.append(security)
+                elif (len(events) != 1 or manual
+                      or not SharedAccountLedger._book_shared_stock_shares(db, events[0], delta)):
+                    held_back.append(security)
+                    db.execute("UPDATE instruments SET blocked=1 WHERE security=?", (security,))
+                continue
             if not events:
                 unexplained.append(security)
                 continue
-            held, owner = instrument["quantity"], instrument["owner"]
-            delta = actual.get(security, (0, 0))[0] - held
             low, high = ca.share_range(sum(Decimal(e["shares_expected"]) for e in events))
             # Bonus shares belong to the record-date owner: if the security changed hands since, a human decides.
             if len(events) == 1 and low <= delta <= high and events[0]["owner"] == owner:
@@ -1871,8 +2126,7 @@ class SharedAccountLedger:
 
     def corporate_action_candidates(self, since: str) -> list[str]:
         """Securities a corporate action could concern: held now, or traded since `since` (held on a record date)."""
-        with self._transaction() as db:
-            self._control(db)
+        with self.read_only() as db:
             return sorted({r[0] for r in db.execute(
                 "SELECT security FROM strategy_positions WHERE quantity>0 UNION SELECT i.security FROM fills f "
                 "JOIN intents i ON i.intent_id=f.intent_id WHERE f.trade_day>=?", (since,))})
@@ -1880,8 +2134,7 @@ class SharedAccountLedger:
     def share_differences(self, broker_positions: list[dict]) -> list[str]:
         """Owned securities whose broker quantity differs from the ledger right now (read only, may be transient)."""
         actual = {r.get("stock_code"): r.get("volume") for r in broker_positions if isinstance(r, dict)}
-        with self._transaction() as db:
-            self._control(db)
+        with self.read_only() as db:
             return [r["security"] for r in self._instrument_rows(db) if r["owner"] != "UNASSIGNED"
                     if (actual.get(r["security"]) or 0) != r["quantity"]]
 
@@ -1904,11 +2157,53 @@ class SharedAccountLedger:
             amounts[sid] += 1
         return amounts
 
+    @staticmethod
+    def _shared_stock_share_split(db, event, total):
+        rate = Decimal(event["bonus_per_share"]) + Decimal(event["gift_per_share"])
+        exact = {row["strategy_id"]:rate * row["entitled_qty"] for row in db.execute(
+            "SELECT strategy_id,entitled_qty FROM corporate_action_allocations WHERE event_id=?",
+            (event["event_id"],))}
+        low, high = ca.share_range(sum(exact.values()))
+        if not exact or not low <= total <= high:
+            return None
+        shares = {sid:int(qty) for sid,qty in exact.items()}
+        remainder = total - sum(shares.values())
+        order = sorted(exact,key=lambda sid:(shares[sid]-exact[sid],sid))
+        for sid in order[:remainder]:
+            shares[sid] += 1
+        return shares
+
+    @staticmethod
+    def _book_shared_stock_shares(db, event, broker_delta):
+        if event["owner"] != "__SHARED__":
+            return False
+        shares = SharedAccountLedger._shared_stock_share_split(db, event, broker_delta)
+        if shares is None:
+            return False
+        for strategy, qty in shares.items():
+            db.execute("INSERT INTO strategy_positions(strategy_id,security,quantity,cost_cents) VALUES(?,?,?,0) "
+                       "ON CONFLICT(strategy_id,security) DO UPDATE SET quantity=quantity+excluded.quantity",
+                       (strategy,event["security"],int(qty)))
+        db.execute("UPDATE instruments SET blocked=0 WHERE security=?", (event["security"],))
+        db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                   ("ca-shares:"+event["event_id"],"CORPORATE_ACTION","SHARED",0,
+                    json.dumps(shares,ensure_ascii=False,sort_keys=True),time.time()))
+        db.execute("UPDATE corporate_actions SET shares_booked=?,state=?,note=note||?,updated_at=? WHERE event_id=?",
+                   (broker_delta,"OPEN" if event["cash_state"] == "RECEIVABLE" else "DONE",
+                    f"[送转股到账 {broker_delta} 股，按登记日份额入账]",time.time(),event["event_id"]))
+        return True
+
+    def pending_shared_stock_entitlement(self, security: str) -> bool:
+        with self.read_only() as db:
+            return bool(db.execute("SELECT 1 FROM corporate_actions WHERE security=? AND state='MANUAL' "
+                                   "AND source='QMT_FACTOR' AND owner='__SHARED__' AND note=?",
+                                   (security,ca.PENDING_RECORD_EXECUTION)).fetchone())
+
     def _record_shared_action(self, db, inst, ex_date, record_date, cash_per_share,
-                              bonus_per_share, gift_per_share, allot, gugai, source, evidence):
+                              bonus_per_share, gift_per_share, allot, gugai, source, evidence, *, retry=False):
         security = inst["security"]
         event_id = f"{security}:{ex_date}"
-        if db.execute("SELECT 1 FROM corporate_actions WHERE event_id=?",(event_id,)).fetchone():
+        if not retry and db.execute("SELECT 1 FROM corporate_actions WHERE event_id=?",(event_id,)).fetchone():
             raise AccountBlocked("shared corporate action restatement requires specific manual maintenance")
         quantities = {r["strategy_id"]:r["quantity"] for r in db.execute(
             "SELECT strategy_id,quantity FROM strategy_positions WHERE security=?",(security,))}
@@ -1919,11 +2214,41 @@ class SharedAccountLedger:
             sid = row["strategy_id"]
             quantities[sid] = quantities.get(sid,0) + (-row["quantity"] if row["side"]=="BUY" else row["quantity"])
         reasons = []
-        if bonus_per_share or gift_per_share or allot or gugai:
+        stock = inst["asset_type"] == "STOCK"
+        rate = bonus_per_share + gift_per_share
+        if stock:
+            for other in db.execute(
+                "SELECT * FROM corporate_actions WHERE security=? AND event_id!=? "
+                "AND state!='REVERSED' AND (CAST(bonus_per_share AS REAL)>0 OR CAST(gift_per_share AS REAL)>0)",
+                (security,event_id),
+            ):
+                booked_shares = other["shares_booked"]
+                if other["ex_date"] <= record_date:
+                    posted = db.execute("SELECT created_at FROM transfers WHERE transfer_id=?",
+                                        ("ca-shares:"+other["event_id"],)).fetchone()
+                    observed = (datetime.fromtimestamp(posted[0], ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+                                if posted else None)
+                    if ((booked_shares is None and other["state"] in ("MANUAL","OPEN"))
+                            or (booked_shares and other["owner"] == "__SHARED__"
+                                and (observed is None or observed > record_date))):
+                        reasons.append("较早送转在登记日的到账时间未证实，需核对柜台凭证")
+                    continue
+                if not booked_shares:
+                    continue
+                booked = (self._shared_stock_share_split(db,other,booked_shares)
+                          if other["owner"] == "__SHARED__" else None)
+                if booked is None:
+                    reasons.append("无法还原后续送转股分配，需核对柜台凭证")
+                    continue
+                for sid,qty in booked.items():
+                    quantities[sid] = quantities.get(sid,0) - qty
+            if allot or gugai:
+                reasons.append(ca.MANUAL_STOCK_RIGHTS)
+        elif rate or allot or gugai:
             reasons.append("共享 ETF 特殊份额变化，需人工处理")
         if db.execute("SELECT 1 FROM intents WHERE security=? AND day<=? "
                       "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",(security,record_date)).fetchone():
-            reasons.append("登记日及以前有未结束执行，不固定权益比例")
+            reasons.append(ca.PENDING_RECORD_EXECUTION)
         for sid,qty in quantities.items():
             acct = db.execute("SELECT shared_since_day FROM strategies WHERE strategy_id=?",(sid,)).fetchone()
             if qty > 0 and self._retired(db, sid):
@@ -1933,23 +2258,31 @@ class SharedAccountLedger:
             if qty > 0 and (not acct or not acct["shared_since_day"] or record_date < acct["shared_since_day"]):
                 reasons.append("登记日早于共享成本基线，需人工确认")
         weights = {sid:qty for sid,qty in quantities.items() if qty>0}
-        if not weights and not reasons:
+        if not weights and not reasons and not retry:
+            return None
+        if retry and reasons == [ca.PENDING_RECORD_EXECUTION]:
             return None
         if reasons:
             weights = {}
         qty = sum(weights.values())
         cents = ca.cash_cents(qty,cash_per_share)
         allocations = self._allocate_cash(cents,weights,cash_per_share) if weights else {}
-        state = "MANUAL" if reasons else ("OPEN" if cents else "DONE")
+        shares_expected = rate * qty if stock else Decimal(0)
+        state = "MANUAL" if reasons else ("OPEN" if cents or shares_expected else "DONE")
         cash_state = "RECEIVABLE" if cents and not reasons else "NONE"
         now = time.time()
         db.execute("INSERT INTO corporate_actions "
                    "(event_id,security,ex_date,record_date,owner,entitled_qty,cash_per_share,"
                    "bonus_per_share,gift_per_share,cash_cents,cash_state,shares_expected,state,note,source,evidence,created_at,updated_at) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO UPDATE SET "
+                   "record_date=excluded.record_date,entitled_qty=excluded.entitled_qty,"
+                   "cash_per_share=excluded.cash_per_share,bonus_per_share=excluded.bonus_per_share,"
+                   "gift_per_share=excluded.gift_per_share,cash_cents=excluded.cash_cents,cash_state=excluded.cash_state,"
+                   "shares_expected=excluded.shares_expected,state=excluded.state,note=excluded.note,"
+                   "evidence=excluded.evidence,updated_at=excluded.updated_at",
                    (event_id,security,ex_date,record_date,"__SHARED__",qty,str(cash_per_share),
-                    str(bonus_per_share),str(gift_per_share),cents,cash_state,"0",state,
-                    "；".join(reasons),source,evidence,now,now))
+                    str(bonus_per_share),str(gift_per_share),cents,cash_state,str(shares_expected),state,
+                    "；".join(reasons) or ("登记日委托已核对，重新确认权益" if retry else ""),source,evidence,now,now))
         db.executemany("INSERT INTO corporate_action_allocations VALUES(?,?,?,?)",
                        [(event_id,sid,weights[sid],allocations[sid]) for sid in sorted(weights)])
         return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?",(event_id,)).fetchone())
@@ -1960,7 +2293,8 @@ class SharedAccountLedger:
                                 entitled_qty: int | None = None) -> dict | None:
         """Record one corporate action of a registered security (idempotent by security and ex-date).
 
-        The owner is the security's owner; the entitlement is the record-date close, worked back from today's
+        Shared securities calculate a separate entitlement per strategy. For exclusive securities the
+        owner is the security's owner; the entitlement is the record-date close, worked back from today's
         quantity through later fills and later booked bonus shares. A STOCK dividend is credited at once in
         `credit` mode, otherwise (and always for an ETF) it waits as a receivable for confirm_dividend_paid().
         Anything automation cannot settle safely is recorded as MANUAL and changes nothing. A MANUAL source may
@@ -1972,8 +2306,11 @@ class SharedAccountLedger:
             raise ValueError("valid cash mode and source required")
         if not isinstance(evidence, str) or len(evidence.strip()) < 20:
             raise ValueError("written evidence required")
-        if (len(ex_date) != 8 or len(record_date) != 8 or not record_date < ex_date
-                or any(not isinstance(v, Decimal) or v < 0 for v in (cash_per_share, bonus_per_share, gift_per_share, allot))):
+        if (not record_date < ex_date
+                or any(d != datetime.strptime(d,"%Y%m%d").strftime("%Y%m%d") for d in (ex_date,record_date))
+                or any(not isinstance(v,Decimal) or not v.is_finite() or v < 0
+                       for v in (cash_per_share,bonus_per_share,gift_per_share,allot))
+                or not isinstance(gugai,Decimal) or not gugai.is_finite()):
             raise ValueError("valid dates and nonnegative per-share amounts required")
         if entitled_qty is not None and (source != "MANUAL" or type(entitled_qty) is not int or entitled_qty < 0):
             raise ValueError("only a manual record may state the entitlement")
@@ -1982,8 +2319,12 @@ class SharedAccountLedger:
         with self._transaction() as db:
             self._control(db)
             old = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
-            if old is not None and (source == "QMT_FACTOR" or old["state"] != "MANUAL"
-                                    or old["cash_state"] == "CREDITED" or old["shares_booked"] is not None):
+            retry = (self._asset_type(security) == "STOCK" and old is not None and old["owner"] == "__SHARED__"
+                     and old["source"] == source == "QMT_FACTOR"
+                     and old["state"] == "MANUAL" and old["note"] == ca.PENDING_RECORD_EXECUTION
+                     and old["cash_state"] == "NONE" and old["shares_booked"] is None)
+            if old is not None and not retry and (source == "QMT_FACTOR" or old["state"] != "MANUAL"
+                                                  or old["cash_state"] == "CREDITED" or old["shares_booked"] is not None):
                 return None
             inst = self._instrument(db, security)
             if inst is None:
@@ -1995,7 +2336,8 @@ class SharedAccountLedger:
                 if entitled_qty is not None:
                     raise AccountBlocked("shared entitlement override requires per-strategy manual maintenance")
                 return self._record_shared_action(db,inst,ex_date,record_date,cash_per_share,
-                                                  bonus_per_share,gift_per_share,allot,gugai,source,evidence.strip())
+                                                  bonus_per_share,gift_per_share,allot,gugai,source,evidence.strip(),
+                                                  retry=retry)
             owner, reasons = inst["owner"], []
             if entitled_qty is None:
                 # Fills of a voided order (void_lost_orders) stay as history but never happened economically.
@@ -2088,9 +2430,11 @@ class SharedAccountLedger:
                                (cents,event_id,sid))
                     self._credit_dividend(db,event_id,sid,cents,e["security"],e["ex_date"],weights[sid],e["cash_per_share"],
                                           journal_id=f"ca-cash:{event_id}:{sid}")
-                db.execute("UPDATE corporate_actions SET cash_cents=?,cash_state='CREDITED',state='DONE',"
+                shares_pending = e["shares_booked"] is None and Decimal(e["shares_expected"]) > 0
+                db.execute("UPDATE corporate_actions SET cash_cents=?,cash_state='CREDITED',state=?,"
                            "note=note||?,updated_at=? WHERE event_id=?",
-                           (actual_cash_cents,f"[人工确认实收：{evidence.strip()}]",time.time(),event_id))
+                           (actual_cash_cents,"OPEN" if shares_pending else "DONE",
+                            f"[人工确认实收：{evidence.strip()}]",time.time(),event_id))
                 return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?",(event_id,)).fetchone())
             if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", ("ca-cash:" + event_id,)).fetchone():
                 raise AccountBlocked("dividend already credited")
@@ -2102,26 +2446,40 @@ class SharedAccountLedger:
                                             f"[确认到账入账：{evidence.strip()}]", time.time(), event_id))
             return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
 
-    def book_corporate_shares(self, event_id: str, delta: int, evidence: str, broker_positions: list[dict]) -> dict:
+    def book_corporate_shares(self, event_id: str, delta: int, evidence: str, broker_positions: list[dict],
+                              *, expected_token: tuple | None = None) -> dict:
         """Book bonus shares by hand when the broker's surplus is outside the automatic range.
 
         Afterwards the ledger must hold exactly the broker's quantity of the security and nothing about it may be in
         flight; only then is the security's own lock cleared."""
         if not isinstance(evidence, str) or len(evidence.strip()) < 20 or type(delta) is not int or delta < 0:
             raise ValueError("written evidence and a nonnegative share count required")
-        actual = {r["stock_code"]: int(r["volume"]) for r in broker_positions}
         with self._transaction() as db:
-            self._control(db)
             e = db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone()
             if e is None or e["state"] not in ("OPEN", "MANUAL") or e["shares_booked"] is not None:
                 raise AccountBlocked("only an event without booked shares can be booked")
-            if db.execute("SELECT 1 FROM intents WHERE security=? AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",
-                          (e["security"],)).fetchone():
+            security = e["security"]
+            if self._security_execution_pending(db,security):
                 raise AccountBlocked("security has orders in flight")
-            self._exclusive_only(db, e["security"])
-            held = self._total_quantity(db, e["security"])
-            if held + delta != actual.get(e["security"], 0):
+            inst = self._instrument(db,security)
+            if inst is None:
+                raise AccountBlocked("corporate action security is not registered")
+            if inst["position_mode"] == "shared":
+                actual = self._broker_position_rows(broker_positions)
+                self._check_shared_observation(db,actual,expected_token)
+                native_qty = actual.get(security,(0,0))[0]
+            else:
+                native_qty = sum(int(r["volume"]) for r in broker_positions if r["stock_code"] == security)
+            held = self._total_quantity(db,security)
+            if held + delta != native_qty:
                 raise AccountBlocked("after booking, the ledger would still differ from the broker")
+            if inst["position_mode"] == "shared":
+                if (inst["asset_type"] != "STOCK" or e["state"] != "OPEN"
+                        or Decimal(e["shares_expected"]) <= 0 or not self._book_shared_stock_shares(db, e, delta)):
+                    raise AccountBlocked("shared share allocation needs confirmed record-date holdings and matching broker quantity")
+                db.execute("UPDATE corporate_actions SET note=note||? WHERE event_id=?",
+                           (f"[人工核实：{evidence.strip()}]",event_id))
+                return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
             self._adjust_exclusive(db, e["security"], delta, e["owner"])
             db.execute("UPDATE instruments SET blocked=0 WHERE security=?", (e["security"],))
             done = e["cash_state"] != "RECEIVABLE"
@@ -2145,9 +2503,15 @@ class SharedAccountLedger:
                 if not cash_not_paid:
                     raise AccountBlocked("a receivable dividend must be confirmed or declared not paid")
                 cash_state = "NOT_PAID"
-            db.execute("UPDATE corporate_actions SET state='DONE',cash_state=?,shares_booked=COALESCE(shares_booked,0),"
+            shares_pending = (e["owner"] == "__SHARED__" and self._asset_type(e["security"]) == "STOCK"
+                              and e["shares_booked"] is None and Decimal(e["shares_expected"]) > 0)
+            if shares_pending and not (e["cash_state"] == "RECEIVABLE" and cash_not_paid):
+                raise AccountBlocked("verify booked or zero shares before closing the shared stock action")
+            db.execute("UPDATE corporate_actions SET state=?,cash_state=?,"
+                       "shares_booked=CASE WHEN ? THEN shares_booked ELSE COALESCE(shares_booked,0) END,"
                        "note=note||?,updated_at=? WHERE event_id=?",
-                       (cash_state, f"[人工关闭：{evidence.strip()}]", time.time(), event_id))
+                       ("OPEN" if shares_pending else "DONE",cash_state,int(shares_pending),
+                        f"[人工关闭：{evidence.strip()}]",time.time(),event_id))
             return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
 
     def reverse_corporate_action(self, event_id: str, evidence: str, broker_positions: list[dict]) -> dict:
@@ -2177,7 +2541,9 @@ class SharedAccountLedger:
             return dict(db.execute("SELECT * FROM corporate_actions WHERE event_id=?", (event_id,)).fetchone())
 
     def corporate_action_list(self, *, owner: str | None = None, since: str = "") -> list[dict]:
-        with self._transaction() as db:
+        with self.read_only() as db:
+            if not self._has_table(db, "corporate_actions"):
+                return []
             if owner is not None:
                 return [r for r in self._strategy_corporate_rows(db,owner)
                         if r["ex_date"]>=since or r["state"] in ("OPEN","MANUAL")]
@@ -2252,25 +2618,31 @@ class SharedAccountLedger:
             db.execute("UPDATE control SET blocked=0 WHERE id=1")
             return {"voided": summary}
 
-    def add_strategy(self, strategy_id: str, asset_type: str, cash_cents: int, reason: str, *, position_mode: str = 'exclusive') -> bool:
+    def add_strategy(self, strategy_id: str, asset_type: str, cash_cents: int, reason: str,
+                     *, position_mode: str | None = None) -> bool:
         """Allocate a new strategy's capital out of broker cash nobody owns yet.
 
-        Idempotent for the same arguments. Other strategies are not touched, so
+        New strategies default to shared. Repeating a call without a mode keeps
+        the existing strategy's mode. Other strategies are not touched, so
         pending orders elsewhere do not matter; the sum of all allocations must
         still fit inside the last observed broker cash. Audited in `transfers`.
         """
         if (not strategy_id or strategy_id in ("__SHARED__","UNASSIGNED") or asset_type not in ("STOCK", "ETF") or not reason
-                or position_mode not in ("exclusive","shared")
-                or (position_mode == "shared" and (asset_type != "ETF" or strategy_id == OPERATOR))
+                or position_mode not in (None, "exclusive", "shared")
+                or (position_mode == "shared" and strategy_id == OPERATOR)
                 or type(cash_cents) is not int or cash_cents <= 0):
             raise ValueError("explicit strategy id, asset type, positive cash and reason required")
         with self._transaction() as db:
             ctrl = self._control(db)
             old = db.execute("SELECT asset_type,position_mode FROM strategies WHERE strategy_id=?", (strategy_id,)).fetchone()
             if old:
-                if old["asset_type"] != asset_type or old["position_mode"] != position_mode:
+                if old["asset_type"] != asset_type:
                     raise AccountBlocked("strategy already exists with another asset class")
+                if position_mode is not None and old["position_mode"] != position_mode:
+                    raise AccountBlocked("strategy already exists with another position mode")
                 return False
+            if position_mode is None:
+                position_mode = "exclusive" if strategy_id == OPERATOR else "shared"
             allocated = db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM strategies").fetchone()[0]
             if allocated + cash_cents > ctrl["broker_available"]:
                 raise AccountBlocked("allocation exceeds unallocated broker cash")
@@ -2312,6 +2684,21 @@ class SharedAccountLedger:
     def _retired(db: sqlite3.Connection, strategy: str) -> bool:
         return db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", ("retire:" + strategy,)).fetchone() is not None
 
+    @staticmethod
+    def _has_unconfirmed_stock_tax(db, strategy):
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        return db.execute(
+            "SELECT 1 FROM intents i JOIN instruments n USING(security) "
+            "WHERE i.strategy_id=? AND i.side='SELL' AND i.filled>0 AND n.asset_type='STOCK' "
+            "AND EXISTS (SELECT 1 FROM fills f WHERE f.intent_id=i.intent_id AND f.cost_removed_cents IS NOT NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.transfer_id='shared-tax-final:'||i.security||':'||i.day) "
+            "AND (i.day>=? OR EXISTS (SELECT 1 FROM transfers t WHERE t.transfer_id='div-tax:'||i.intent_id) "
+            "OR (SELECT COALESCE(SUM(CASE WHEN t.source=i.strategy_id THEN t.amount_cents "
+            "WHEN t.destination=i.strategy_id THEN -t.amount_cents END),0) FROM transfers t "
+            "WHERE t.transfer_id GLOB 'shared-tax:'||i.security||':'||i.day||':*')>0) LIMIT 1",
+            (strategy,today),
+        ).fetchone() is not None
+
     def retire_strategy(self, strategy_id: str, reason: str) -> int:
         """Retire a strategy that holds nothing: its cash goes back to the cash no strategy owns.
 
@@ -2342,6 +2729,8 @@ class SharedAccountLedger:
                                   "WHERE e.owner='__SHARED__' AND e.state='MANUAL' AND p.strategy_id=?",
                                   (strategy_id,)).fetchone()):
                 raise AccountBlocked("strategy has a dividend or bonus not settled")
+            if self._has_unconfirmed_stock_tax(db,strategy_id):
+                raise AccountBlocked("strategy has same-day stock sales or unconfirmed shared dividend tax")
             db.execute("UPDATE instruments SET owner='UNASSIGNED' WHERE owner=? AND position_mode='exclusive'", (strategy_id,))
             db.execute("DELETE FROM strategy_positions WHERE strategy_id=?", (strategy_id,))
             db.execute("UPDATE strategies SET cash_cents=0 WHERE strategy_id=?", (strategy_id,))
@@ -2351,24 +2740,30 @@ class SharedAccountLedger:
 
     def view(self, strategy: str) -> dict:
         """Read a consistent strategy-only account, never broker-wide cash."""
-        with self._transaction() as db:
+        with self.read_only() as db:
             control = self._control(db)
-            if strategy == OPERATOR:
-                self._operator_row(db)
             acct = db.execute("SELECT * FROM strategies WHERE strategy_id=?",(strategy,)).fetchone()
             if not acct:
-                raise AccountBlocked("unknown strategy")
+                if strategy != OPERATOR:
+                    raise AccountBlocked("unknown strategy")
+                # The operator's first order initializes its zero-cash account.
+                acct = {"asset_type": "STOCK", "position_mode": "exclusive", "cash_cents": 0}
             held = db.execute("SELECT COALESCE(SUM(remaining_reserve),0) FROM intents WHERE strategy_id=? AND state!='DONE'",(strategy,)).fetchone()[0]
             uncleared_sales = self._unsettled_sale_proceeds(db, strategy)
             sale_fees = self._sale_fee_reserve(db, strategy)
             buy_fees = self._buy_fee_reserve(db, strategy)
+            has_corporate_actions = self._has_table(db, "corporate_actions")
             positions = []
             for r in self._strategy_position_rows(db, strategy):
                 shared = r["position_mode"] == "shared"
                 busy = shared and self._security_execution_pending(db, r["security"])
+                unavailable = shared and (r["blocked"] or (
+                    r["asset_type"] == "STOCK" and has_corporate_actions
+                    and self._shared_stock_action_pending(db, r["security"])
+                ))
                 positions.append({
                     "security":r["security"],"quantity":r["quantity"],
-                    "sellable":0 if busy else min(r["quantity"],r["account_sellable"]),
+                    "sellable":0 if busy or unavailable else min(r["quantity"],r["account_sellable"]),
                     "blocked":bool(r["blocked"]),"position_mode":r["position_mode"],
                     "account_quantity":r["account_quantity"],"account_sellable":r["account_sellable"],
                     "symbol_busy":busy,
@@ -2379,7 +2774,8 @@ class SharedAccountLedger:
             # Recent and unsettled corporate actions: cash already credited is part of accounting_cash; a
             # receivable is not spendable until confirmed. Strategies must not book these dividends again.
             since = datetime.fromtimestamp(time.time() - 30 * 86400, ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
-            corporate_rows = self._strategy_corporate_rows(db, strategy)
+            corporate_rows = (self._strategy_corporate_rows(db, strategy)
+                              if has_corporate_actions else [])
             actions = [{"event_id":r["event_id"],"security":r["security"],"ex_date":r["ex_date"],
                         "record_date":r["record_date"],"entitled_qty":r["entitled_qty"],
                         "cash_per_share":r["cash_per_share"],"cash":amount(r["cash_cents"]),"cash_state":r["cash_state"],
@@ -2404,8 +2800,7 @@ class SharedAccountLedger:
 
     def owned_order_identities(self, strategy: str) -> tuple[dict, ...]:
         """Identity scope for authoritative order/trade query filtering."""
-        with self._transaction() as db:
-            self._control(db)
+        with self.read_only() as db:
             if not db.execute("SELECT 1 FROM strategies WHERE strategy_id=?", (strategy,)).fetchone():
                 raise AccountBlocked("unknown strategy")
             identities = []
@@ -2432,44 +2827,57 @@ class SharedAccountLedger:
         """True when this strategy created an order carrying exactly this remark (used to scope event streams)."""
         if not remark:
             return False
-        with self._transaction() as db:
+        with self.read_only() as db:
             return db.execute("SELECT 1 FROM intents WHERE strategy_id=? AND order_remark=? LIMIT 1",
                               (strategy, remark)).fetchone() is not None
 
     def pending_intents(self, strategy: str) -> list[dict]:
         """Durable recovery cursor; also covers UNKNOWN without an order ID."""
-        with self._transaction() as db:
-            self._control(db)
+        with self.read_only() as db:
             if not db.execute("SELECT 1 FROM strategies WHERE strategy_id=?", (strategy,)).fetchone():
                 raise AccountBlocked("unknown strategy")
+            # Apply the legacy fee defaults on read without backfilling accounting rows.
+            fees = self._fee_accounting_source(db)
+            confirmed = ("CASE WHEN f.intent_id IS NULL THEN (i.state='DONE' AND i.filled=0) "
+                         "ELSE f.final_cents IS NOT NULL END")
             return [dict(row) for row in db.execute(
                 "SELECT i.intent_id,i.request_id,i.security,i.side,i.day,i.state, "
                 "(i.state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')) AS execution_pending, "
-                "(f.final_cents IS NOT NULL) AS fees_confirmed FROM intents i "
-                "JOIN fee_accounting f ON f.intent_id=i.intent_id "
-                "WHERE i.strategy_id=? AND (i.state!='DONE' OR f.final_cents IS NULL) ORDER BY i.created_at,i.intent_id",
+                f"({confirmed}) AS fees_confirmed FROM intents i "
+                f"LEFT JOIN {fees} f ON f.intent_id=i.intent_id "
+                f"WHERE i.strategy_id=? AND (i.state!='DONE' OR NOT ({confirmed})) "
+                "ORDER BY i.created_at,i.intent_id",
                 (strategy,),
             )]
 
     def has_pending_intents(self) -> bool:
-        with self._transaction() as db:
-            self._control(db)
-            return bool(db.execute("SELECT 1 FROM intents i JOIN fee_accounting f ON f.intent_id=i.intent_id "
-                                   "WHERE i.state!='DONE' OR f.final_cents IS NULL LIMIT 1").fetchone())
+        with self.read_only() as db:
+            fees = self._fee_accounting_source(db)
+            return bool(db.execute(
+                f"SELECT 1 FROM intents i LEFT JOIN {fees} f ON f.intent_id=i.intent_id "
+                "WHERE i.state!='DONE' OR (f.final_cents IS NULL AND (f.intent_id IS NOT NULL OR i.filled!=0)) "
+                "LIMIT 1").fetchone())
 
     def has_pending_execution(self) -> bool:
         """Fee-only terminal sales cannot hide a still-working broker order."""
-        with self._transaction() as db:
-            self._control(db)
+        with self.read_only() as db:
             return bool(db.execute(
                 "SELECT 1 FROM intents WHERE state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') LIMIT 1"
             ).fetchone())
 
     def intent_view(self, intent_id: str) -> dict:
-        with self._transaction() as db:
+        with self.read_only() as db:
             row=self._intent(db,intent_id)
             body = json.loads(row["request_body"])
-            fee = db.execute('SELECT * FROM fee_accounting WHERE intent_id=?',(intent_id,)).fetchone()
+            fees = self._fee_accounting_source(db)
+            fee = db.execute(f"SELECT * FROM {fees} WHERE intent_id=?", (intent_id,)).fetchone()
+            if fee is None:
+                done = row["state"] == "DONE"
+                fee = {
+                    "booked_cents": None if done and row["filled"] > 0 else 0,
+                    "final_cents": 0 if done and row["filled"] == 0 else None,
+                    "source_id": None,
+                }
             return {"intent_id":row["intent_id"],"strategy_id":row["strategy_id"],
                     "request_id":row["request_id"],"security":row["security"],
                     "state":row["state"],"side":row["side"],"quantity":row["quantity"],

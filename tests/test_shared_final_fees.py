@@ -193,13 +193,31 @@ def test_same_receipt_concurrently_deducts_difference_once(make_coordinator):
     assert ledger.view('etf_probe')['accounting_cash'] == '499555'
 
 
-def test_legacy_done_never_guesses_prior_booked_fee_and_migration_preserves_economics(make_coordinator):
+@pytest.mark.parametrize("drop_table", [False, True], ids=["missing-row", "missing-table"])
+def test_legacy_done_never_guesses_prior_booked_fee_and_migration_preserves_economics(
+    make_coordinator, drop_table,
+):
     ledger, _, _, intent = completed(make_coordinator)
     with closing(sqlite3.connect(ledger.path)) as db:
-        db.execute('DROP TABLE fee_accounting')
+        if drop_table:
+            db.execute('DROP TABLE fee_accounting')
+        else:
+            db.execute('DELETE FROM fee_accounting WHERE intent_id=?', (intent,))
         db.commit()
     restored = SharedAccountLedger(ledger.path,ledger.broker_account)
+    assert restored.intent_view(intent)['fee_status'] == 'LEGACY_BOOKED_UNKNOWN'
+    pending = next(row for row in restored.pending_intents('etf_probe') if row['intent_id'] == intent)
+    assert not pending['execution_pending'] and not pending['fees_confirmed']
+    assert restored.has_pending_intents()
+    token = restored.observation_token()
     before = restored.view('etf_probe')
+    with restored.read_only() as db:
+        if drop_table:
+            assert db.execute("SELECT 1 FROM sqlite_master WHERE name='fee_accounting'").fetchone() is None
+        else:
+            assert db.execute('SELECT 1 FROM fee_accounting WHERE intent_id=?', (intent,)).fetchone() is None
+    with restored._transaction() as db:
+        assert restored._observation_token(db) == token
     assert before['accounting_cash'] == '499559.87'
     assert before['available_cash'] == '499549.87'
     assert restored.intent_view(intent)['fee_status'] == 'LEGACY_BOOKED_UNKNOWN'

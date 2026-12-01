@@ -299,6 +299,32 @@ def _owner(ledger, security):
         return r["owner"], r["quantity"], r["blocked"]
 
 
+def test_position_write_rechecks_observation_after_leaving_the_read_transaction(ledger, monkeypatch):
+    token = ledger.observation_token()
+    original = ledger._transaction
+
+    def transaction(*, readonly=False):
+        if not readonly:
+            with closing(sqlite3.connect(ledger.path)) as other:
+                other.execute("UPDATE control SET headroom=headroom-1")
+                other.commit()
+        return original(readonly=readonly)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "_transaction", transaction)
+        with pytest.raises(AccountBlocked, match="local account changed during broker position observation"):
+            ledger.reconcile_positions(
+                [{"stock_code": POLICY, "volume": 1000, "can_use_volume": 900}],
+                expected_token=token,
+            )
+    assert ledger.view("policy")["positions"][0]["sellable"] == 1000
+    ledger.reconcile_positions(
+        [{"stock_code": POLICY, "volume": 1000, "can_use_volume": 900}],
+        expected_token=ledger.observation_token(),
+    )
+    assert ledger.view("policy")["positions"][0]["sellable"] == 900
+
+
 def test_shares_bought_by_hand_into_a_row_a_strategy_emptied_are_released_not_frozen(ledger):
     _register(ledger)                                        # ETF row: etf_probe, no shares
     ledger.reconcile_positions([{"stock_code": POLICY, "volume": 1000, "can_use_volume": 1000},
@@ -384,3 +410,4 @@ def test_retire_returns_cash_frees_rows_and_stops_orders(ledger):
     with pytest.raises(AccountBlocked, match="retired"):
         ledger.transfer("t1", "policy", "etf_probe", FEN, "test")
     assert ledger.add_strategy("etf_next", "ETF", INITIAL, "the returned cash is unallocated again")
+    assert ledger.view("etf_next")["position_mode"] == "shared"

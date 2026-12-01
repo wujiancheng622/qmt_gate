@@ -612,8 +612,13 @@ def test_add_strategy_allocates_from_unallocated_broker_cash_and_is_audited(make
     ledger, broker, sender = make_coordinator()
     assert ledger.add_strategy("sim_grid", "STOCK", 5_000_000, "offline test") is True
     assert ledger.add_strategy("sim_grid", "STOCK", 5_000_000, "offline test") is False
-    ledger.register_security("601288.SH", "STOCK", "sim_grid")
+    assert ledger.view("sim_grid")["position_mode"] == "shared"
+    assert ledger.register_shared_security("601288.SH", 0, "offline test")
     assert ledger.view("sim_grid")["available_cash"] == "50000"
+    assert not ledger.add_strategy("etf_probe", "ETF", 1, "replay existing strategy")
+    assert ledger.view("etf_probe")["position_mode"] == "exclusive"
+    with pytest.raises(AccountBlocked, match="another position mode"):
+        ledger.add_strategy("sim_grid", "STOCK", 1, "explicit mode conflict", position_mode="exclusive")
     with pytest.raises(AccountBlocked):
         ledger.add_strategy("sim_grid", "ETF", 1, "wrong asset class")
     with pytest.raises(AccountBlocked):
@@ -778,7 +783,7 @@ def test_first_buy_claims_a_new_security_and_a_refused_buy_leaves_no_trace(make_
 
 def test_a_held_security_refuses_the_other_strategy_until_sold_out(make_coordinator):
     ledger, broker, sender = make_coordinator()
-    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test")
+    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test", position_mode="exclusive")
     first = sender.submit("etf_probe", buy("first"))
     with pytest.raises(AdmissionRejected, match="belongs to another"):       # in flight, not yet filled
         sender.submit("etf_r5", buy("r5-1"))
@@ -806,14 +811,14 @@ def test_claim_waits_for_bonus_shares_due_to_the_seller(make_coordinator):
                    "bonus_per_share,gift_per_share,cash_cents,cash_state,shares_expected,state,source,evidence,created_at,"
                    "updated_at) VALUES('e','510300.SH','20261101','20261031','etf_probe',100,'0','1','0',0,'NONE','100',"
                    "'OPEN','QMT_FACTOR','x',1,1)")
-    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test")
+    ledger.add_strategy("etf_r5", "ETF", 10_000_000, "test", position_mode="exclusive")
     with pytest.raises(AdmissionRejected, match="belongs to another"):
         sender.submit("etf_r5", buy("r5"))
 
 
 def test_reassign_security_moves_only_an_empty_idle_security_within_its_asset_class(make_coordinator):
     ledger, broker, sender = make_coordinator()
-    ledger.add_strategy("etf_r5", "ETF", 1_000_000, "step 3")
+    ledger.add_strategy("etf_r5", "ETF", 1_000_000, "step 3", position_mode="exclusive")
     ledger.register_security("510500.SH", "ETF", "etf_probe")
     ledger.register_security("000001.SZ", "STOCK", "policy")
     with pytest.raises(AccountBlocked):

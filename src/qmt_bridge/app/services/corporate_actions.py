@@ -42,6 +42,8 @@ SCAN_LOOKBACK_DAYS = 15
 # A security whose shares disagree with the broker is re-scanned at most this often.
 FORCED_SCAN_SECONDS = 600
 TAX_RATE_SHORT, TAX_RATE_MID = Decimal("0.20"), Decimal("0.10")
+PENDING_RECORD_EXECUTION = "登记日及以前有未结束执行，不固定权益比例"
+MANUAL_STOCK_RIGHTS = "共享股票存在特殊权益，需核对柜台凭证"
 
 
 def per_share(value: object) -> Decimal:
@@ -67,26 +69,42 @@ def share_range(expected: Decimal) -> tuple[int, int]:
 
 def factor_events(data: dict, start: str, end: str) -> list[dict]:
     """Rows of QMT's /dividends answer ({columns, rows, index}) with start < ex_date <= end."""
-    columns = list(data.get("columns") or [])
+    if not isinstance(data, dict):
+        raise ValueError("invalid corporate-action factor response")
+    columns, rows, index = (data.get(key) for key in ("columns", "rows", "index"))
+    fields = ("interest", "stockBonus", "stockGift", "allotNum", "gugai")
+    if (any(not isinstance(value, list) for value in (columns, rows, index))
+            or len(rows) != len(index) or ("count" in data and data["count"] != len(rows))
+            or (rows and not all(columns.count(field) == 1 for field in fields))):
+        raise ValueError("incomplete corporate-action factor response")
     events = []
-    for ex_date, row in zip(data.get("index") or [], data.get("rows") or []):
-        if not (start < str(ex_date) <= end):
+    dates = set()
+    for ex_date, row in zip(index, rows):
+        ex_date = str(ex_date)
+        if (len(ex_date) != 8 or not ex_date.isascii() or not ex_date.isdigit()
+                or ex_date in dates or not isinstance(row, list) or len(row) != len(columns)):
+            raise ValueError("unusable or duplicate corporate-action factor row")
+        datetime.strptime(ex_date, "%Y%m%d")
+        dates.add(ex_date)
+        if not start < ex_date <= end:
             continue
         f = dict(zip(columns, row))
+        reform = Decimal(str(f["gugai"]))
+        if not reform.is_finite():
+            raise ValueError("invalid share reform factor")
         events.append({
-            "ex_date": str(ex_date),
-            "cash": per_share(f.get("interest") or 0), "bonus": per_share(f.get("stockBonus") or 0),
-            "gift": per_share(f.get("stockGift") or 0), "allot": per_share(f.get("allotNum") or 0),
-            "gugai": Decimal(str(f.get("gugai") or 0)),
+            "ex_date": ex_date,
+            "cash": per_share(f["interest"]), "bonus": per_share(f["stockBonus"]),
+            "gift": per_share(f["stockGift"]), "allot": per_share(f["allotNum"]), "gugai": reform,
         })
-    return events
+    return sorted(events, key=lambda event:event["ex_date"])
 
 
 def record_date_for(ex_date: str, trading_days: list[str]) -> str:
     """A-share stocks and exchange ETFs: the ex-date is the trading day after the record date."""
     earlier = [d for d in trading_days if d < ex_date]
-    if not earlier:
-        raise ValueError("trading calendar does not cover the record date")
+    if ex_date not in trading_days or not earlier:
+        raise ValueError("trading calendar does not cover the ex-date and record date")
     return max(earlier)
 
 
@@ -106,21 +124,22 @@ def tax_rate(acquired: str, sold: str) -> Decimal:
     the sale settles; up to 1 month 20%, up to 1 year 10%, longer exempt."""
     start = datetime.strptime(acquired, "%Y%m%d").date()
     end = datetime.strptime(sold, "%Y%m%d").date() - timedelta(days=1)
-    if end <= _add_months(start, 1):
+    if end < _add_months(start, 1):
         return TAX_RATE_SHORT
-    if end <= _add_months(start, 12):
+    if end < _add_months(start, 12):
         return TAX_RATE_MID
     return Decimal(0)
 
 
-def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int, str]:
+def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row, *, account_day: bool = False) -> tuple[int, str]:
     """FIFO tax on the dividends the shares sold by `intent` collected while held, as the broker withholds it.
 
     Lots: shares held before the ledger's first fill of this security (opening holdings; their acquisition date is
     unknown, so the ledger's first trading day is used, which can only shorten the holding period and overstate the
     tax), BUY fills, and booked bonus shares (they keep the acquisition date of the shares they were paid on). Taxable
     income per share: cash dividend plus bonus shares at the 1-yuan face value; transferred shares (gift) are not
-    taxed. Returns (cents, explanation)."""
+    taxed. Shared holdings use the broker's daily securities-account net quantities (account_day=True).
+    Returns (cents, explanation)."""
     security = intent["security"]
     events = db.execute("SELECT * FROM corporate_actions WHERE security=? AND state!='REVERSED' ORDER BY ex_date",
                         (security,)).fetchall()
@@ -142,8 +161,18 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
     lots: list[list] = []   # [acquired, quantity, taxable income collected by these shares, in yuan]
     if opening > 0:
         lots.append([first_day, opening, Decimal(0)])
-    # Same day: sells, then buys, then the record-date close (shares bought on the record date are entitled).
-    timeline = [(f["trade_day"], 1 if f["side"] == "SELL" else 2, f) for f in fills]
+    if account_day:
+        # 财税〔2012〕85号: only the account's net increase/decrease changes the FIFO lots.
+        # Intraday buys and sells still remain separate fills in the strategy ledger.
+        quantities = {}
+        for fill in fills:
+            day = fill["trade_day"]
+            sign = 1 if fill["side"] == "BUY" else -1
+            quantities[day] = quantities.get(day, 0) + sign * fill["quantity"]
+        timeline = [(day, 2 if qty > 0 else 1, {"quantity":abs(qty)})
+                    for day,qty in quantities.items() if qty]
+    else:
+        timeline = [(f["trade_day"], 1 if f["side"] == "SELL" else 2, f) for f in fills]
     timeline += [(e["record_date"], 3, e) for e in events]
     tax = Decimal(0)
     parts = []
@@ -155,9 +184,14 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
             # before an adoption unless a human restated the entitlement (source MANUAL).
             got = item["cash_state"] not in ("NOT_OWNED", "NOT_PAID") and (
                 item["source"] == "MANUAL" or item["record_date"] > adopted)
-            income = Decimal(item["cash_per_share"]) + Decimal(item["bonus_per_share"]) if got else Decimal(0)
-            alive = sum(lot[1] for lot in lots)
             extra = item["shares_booked"] or 0
+            if item["owner"] == "__SHARED__":
+                cash = Decimal(item["cash_per_share"]) if item["cash_state"] in ("RECEIVABLE", "CREDITED") else Decimal(0)
+                bonus = Decimal(item["bonus_per_share"]) if extra else Decimal(0)
+                income = cash + bonus
+            else:
+                income = Decimal(item["cash_per_share"]) + Decimal(item["bonus_per_share"]) if got else Decimal(0)
+            alive = sum(lot[1] for lot in lots)
             given = 0
             for lot in lots:
                 lot[2] += Decimal(lot[1]) * income
@@ -169,7 +203,7 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
                 lots[0][1] += extra - given
         else:
             remaining = item["quantity"]
-            mine = item["intent_id"] == intent["intent_id"]
+            mine = day == intent["day"] if account_day else item["intent_id"] == intent["intent_id"]
             while remaining > 0 and lots:
                 lot = lots[0]
                 used = min(remaining, lot[1])
@@ -191,6 +225,7 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row) -> tuple[int
 # Per ledger: (day, completed, last attempt) of the daily scan; forced scans per (ledger, security).
 _SCANNED: dict[str, tuple[str, bool, float]] = {}
 _FORCED: dict[tuple[str, str], float] = {}
+_VERIFIED: dict[tuple[str, str], str] = {}
 _SCAN_LOCK = threading.Lock()
 
 
@@ -233,22 +268,51 @@ def scan(ledger, broker, today: str, *, cash_mode: str, only: list[str] | None =
             logger.warning("corporate-action scan: factors for %s unavailable: %s", security, exc)
             failed = True
             continue
-        for e in events:
-            try:
-                record_date = record_date_for(e["ex_date"], calendar)
-                evidence = (f"QMT get_divid_factors {security} 除权日{e['ex_date']}: 每股现金{e['cash']} "
-                            f"送股{e['bonus']} 转增{e['gift']} 配股{e['allot']} 股改{e['gugai']}")
-                row = ledger.record_corporate_action(
-                    security, e["ex_date"], record_date, e["cash"], e["bonus"], e["gift"],
-                    allot=e["allot"], gugai=e["gugai"], source="QMT_FACTOR", evidence=evidence, cash_mode=cash_mode)
-                if row is not None:
-                    recorded.append(row)
-            except Exception as exc:
-                logger.warning("corporate-action scan: %s %s not recorded: %s", security, e["ex_date"], exc)
-                failed = True
+        try:
+            recorded.extend(_record_factors(ledger, security, events, calendar, cash_mode))
+        except Exception as exc:
+            logger.warning("corporate-action scan: factors for %s not recorded: %s", security, exc)
+            failed = True
+        else:
+            with _SCAN_LOCK:
+                _VERIFIED[(key, security)] = today
     if only is None and not failed:
-        _SCANNED[key] = (today, True, now)
+        with _SCAN_LOCK:
+            _SCANNED[key] = (today, True, now)
     return recorded
+
+
+def _record_factors(ledger, security, events, calendar, cash_mode):
+    recorded = []
+    for event in events:
+        ex_date = event["ex_date"]
+        record_date = record_date_for(ex_date, calendar)
+        evidence = (f"QMT get_divid_factors {security} 除权日{ex_date}: 每股现金{event['cash']} "
+                    f"送股{event['bonus']} 转增{event['gift']} 配股{event['allot']} 股改{event['gugai']}")
+        row = ledger.record_corporate_action(
+            security, ex_date, record_date, event["cash"], event["bonus"], event["gift"],
+            allot=event["allot"], gugai=event["gugai"], source="QMT_FACTOR", evidence=evidence, cash_mode=cash_mode)
+        if row is not None:
+            recorded.append(row)
+    return recorded
+
+
+def confirm_stock_factors(ledger, broker, security: str, today: str, *, cash_mode: str) -> None:
+    """Check the stock before sending a shared order, independently of the daily scan's cooldown."""
+    key = str(ledger.path), security
+    with _SCAN_LOCK:
+        current = _VERIFIED.get(key) == today
+    if current and not ledger.pending_shared_stock_entitlement(security):
+        return
+    start = _days_before(today, SCAN_LOOKBACK_DAYS)
+    events = factor_events(broker.get_divid_factors(security), start, today)
+    if events:
+        calendar = broker.get_trading_calendar("SH", _days_before(start, 20), today)
+        if not isinstance(calendar, list) or today not in calendar:
+            raise ValueError("trading calendar does not cover shared stock corporate-action verification")
+        _record_factors(ledger, security, events, calendar, cash_mode)
+    with _SCAN_LOCK:
+        _VERIFIED[key] = today
 
 
 def _days_before(day: str, days: int) -> str:

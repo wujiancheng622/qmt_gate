@@ -52,7 +52,7 @@ def main() -> None:
                 # they leave the difference unchanged; a receivable that already arrived raises it.
                 since = datetime.strptime(history[key][-1]["at"], "%Y-%m-%d %H:%M").timestamp() if history.get(key) else 0
                 booked = db.execute("SELECT COALESCE(SUM(CASE WHEN source='DIVIDEND' THEN amount_cents ELSE 0 END),0),"
-                                    "COALESCE(SUM(CASE WHEN destination='DIVIDEND_TAX' THEN amount_cents ELSE 0 END),0) "
+                                    "COALESCE(SUM(CASE WHEN destination='DIVIDEND_TAX' THEN amount_cents WHEN source='DIVIDEND_TAX' THEN -amount_cents ELSE 0 END),0) "
                                     "FROM transfers WHERE created_at>?", (since,)).fetchone()
                 has_ca = db.execute("SELECT 1 FROM sqlite_master WHERE name='corporate_actions'").fetchone()
                 receivable = Decimal(db.execute("SELECT COALESCE(SUM(cash_cents),0) FROM corporate_actions WHERE "

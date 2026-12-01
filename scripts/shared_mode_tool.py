@@ -1,4 +1,4 @@
-"""Small explicit maintenance CLI for the shared ETF ledger.
+"""Small explicit maintenance CLI for the shared position ledger.
 
 No service control or order submission. Without --yes all account changes run
 against a temporary copy only. Stop the relevant writers before applying.
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from qmt_bridge.app.services import shared_schema
 from qmt_bridge.app.services.shared_account import SharedAccountLedger
-from ca_tool import GATEWAYS, backup, open_ledger, positions
+from ca_tool import GATEWAYS, backup, http, open_ledger, positions
 
 
 def readonly(path):
@@ -100,7 +100,7 @@ def main(argv=None):
     parser.add_argument("--out", type=Path)
     parser.add_argument("--intent")
     parser.add_argument("--token-file", type=Path)
-    parser.add_argument("--reason", default="manual shared ETF maintenance")
+    parser.add_argument("--reason", default="manual shared position maintenance")
     parser.add_argument("--yes", action="store_true")
     args = parser.parse_args(argv)
     port, default = GATEWAYS[args.gw]
@@ -179,14 +179,24 @@ def main(argv=None):
     with book.read_only() as db:
         token = book._observation_token(db)
     broker_positions = positions(port)
+    if broker_positions == []:
+        # Position rows carry the account ID. Verify an empty one through the
+        # selected gateway and its configured ledger before trusting absence.
+        ops = http(port, "/api/v1/ops/overview")
+        meta, status = ops["meta"], ops["positions_info"]
+        if (meta.get("port") != port or meta.get("real") is not (args.gw == "real")
+                or not ops["account"].get("connected") or status.get("error") or not status.get("at")
+                or open_ledger(default).broker_account != book.broker_account
+                or Decimal(str(http(port, "/api/v1/assets")["market_value"])) != 0):
+            raise ValueError("empty broker positions cannot be verified for this ledger")
     with working_file(path,args.yes,args.command) as target:
         working = open_ledger(target)
         if args.command == "enable":
             result = working.enable_shared_strategy(args.strategy,codes,costs,broker_positions,args.reason,
                                                     expected_token=token)
         else:
-            native = {r["stock_code"]:r["volume"] for r in broker_positions}
-            result = {code:working.register_shared_security(code,native.get(code,0),args.reason) for code in codes}
+            result = working.register_shared_securities(
+                codes, broker_positions, args.reason, expected_token=token)
     print(json.dumps(result,ensure_ascii=False,indent=2))
     print("已应用" if args.yes else "预演完成，原账本未改变；加 --yes 应用")
 

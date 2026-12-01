@@ -1,8 +1,10 @@
 """Shared holdings use only synthetic counters and temporary SQLite files."""
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -47,6 +49,58 @@ def reconcile(book, qty, available=None):
 
 def position(book, sid):
     return book.view(sid)["positions"][0]
+
+
+@pytest.mark.parametrize("problem", [None, "frozen", "order", "trade", "changed-ledger", "same-day"])
+def test_expire_shared_sale_after_simulation_rollover(ledger, problem):
+    old_day, today = "20261123", "20261124"
+    reserve(ledger, "a", "a-buy", qty=400, day=old_day)
+    finish(ledger, "a-buy", 400, 120000, day=old_day)
+    reconcile(ledger, 400)
+    reserve(ledger, "b", "b-buy", qty=600, day=old_day)
+    finish(ledger, "b-buy", 600, 180000, day=old_day)
+    reconcile(ledger, 1000)
+    reserve(ledger, "a", "stale", "SELL", 100, day=old_day)
+    assert ledger.claim_dispatch("stale")
+    ledger.bind_child("stale", old_day, "SH", "2698", 100)
+    ledger.observe_child(old_day, "SH", "2698", 50, 0, event={
+        "order_id": "2698", "stock_code": CODE, "side": "SELL",
+        "order_remark": ledger.intent_view("stale")["order_remark"],
+        "order_type": 24, "order_volume": 100,
+        "order_status": 50, "traded_volume": 0,
+        "order_time": int(datetime(2026, 11, 23, 10, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()),
+    })
+    ledger.mark_send_complete("stale", full_child_set_verified=True)
+    ledger.cancel_requested("a", "stale")
+    token = ledger.observation_token()
+    if problem == "changed-ledger":
+        ledger.set_trading(False)
+    args = ("stale", "Simulation counter rollover audited in offline test",
+            [{"stock_code": CODE, "account_id": "broker-mock", "volume": 1000,
+              "can_use_volume": 900 if problem == "frozen" else 1000}],
+            old_day if problem == "same-day" else today)
+    kwargs = dict(expected_token=token,
+                  broker_orders=[{"stock_code": CODE}] if problem == "order" else [],
+                  broker_trades=[{"stock_code": CODE}] if problem == "trade" else [])
+    cash_before = [ledger.view(sid)["accounting_cash"] for sid in ("a", "b")]
+    if problem:
+        with pytest.raises(AccountBlocked):
+            ledger.expire_past_day_order(*args, **kwargs)
+        assert ledger.intent_view("stale")["state"] == "CANCEL_PENDING"
+    else:
+        ledger.expire_past_day_order(*args, **kwargs)
+        assert ledger.intent_view("stale")["state"] == "DONE"
+        assert ledger.intent_view("stale")["filled"] == 0
+        assert position(ledger, "a")["account_sellable"] == 1000
+        archived = ledger.accepted_events("a", old_day)
+        assert len(archived["orders"]) == 1
+        assert archived["orders"][0]["order_status"] == 50
+        assert archived["orders"][0]["locally_expired"] is True
+        assert not archived["trades"]
+        with ledger.read_only() as db:
+            assert db.execute("SELECT COUNT(*) FROM transfers WHERE transfer_id='expire:stale'").fetchone()[0] == 1
+    assert [position(ledger, sid)["quantity"] for sid in ("a", "b")] == [400, 600]
+    assert [ledger.view(sid)["accounting_cash"] for sid in ("a", "b")] == cash_before
 
 
 def test_independent_cost_cash_and_partial_sale(ledger):
@@ -170,11 +224,30 @@ def test_shared_zero_row_is_not_released_as_manual_holding(ledger):
 
 
 def test_register_mode_conflict_and_unowned_adoption(ledger):
-    ledger.add_strategy("stock","STOCK",10000,"test stock")
+    ledger.add_strategy("stock","STOCK",10000,"test stock",position_mode="exclusive")
     with pytest.raises(AccountBlocked,match="POSITION_MODE_CONFLICT"):
         ledger.reserve("stock","wrong",CODE,"BUY",100,400,500,intent_id="wrong",trade_day=DAY)
     with pytest.raises(AccountBlocked):
         ledger.adopt_holding(CODE,"a",100,100,100,"no hand holdings")
+
+
+def test_legacy_ownership_tools_cannot_attach_exclusive_shares_to_new_shared_strategy(ledger):
+    ledger.add_strategy("legacy", "ETF", 10000, "exclusive fixture", position_mode="exclusive")
+    ledger.add_strategy("new_etf", "ETF", 10000, "shared default")
+    assert ledger.view("new_etf")["position_mode"] == "shared"
+    empty, unowned = "510900.SH", "511010.SH"
+    ledger.register_security(empty, "ETF", "legacy")
+    with pytest.raises(AccountBlocked, match="POSITION_MODE_CONFLICT"):
+        ledger.register_security("510500.SH", "ETF", "new_etf")
+    with pytest.raises(AccountBlocked, match="POSITION_MODE_CONFLICT"):
+        ledger.adopt_holding(unowned, "new_etf", 100, 100, 100, "old manual entry point")
+    with pytest.raises(AccountBlocked, match="POSITION_MODE_CONFLICT"):
+        ledger.reassign_security(empty, "new_etf", "old ownership entry point")
+    assert not ledger.view("new_etf")["positions"]
+    with ledger.read_only() as db:
+        assert [tuple(r) for r in db.execute("SELECT security,owner FROM instruments WHERE security IN (?,?,?)",
+                                             (empty, unowned, "510500.SH"))] == [(empty, "legacy")]
+        assert not db.execute("SELECT 1 FROM transfers WHERE destination='new_etf' AND source!='UNALLOCATED'").fetchone()
 
 
 def test_activation_cleans_off_list_zero_row_preserves_cash(tmp_path):

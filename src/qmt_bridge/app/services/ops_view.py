@@ -227,16 +227,21 @@ def strategy_positions(db: sqlite3.Connection, strategy: str) -> list[dict]:
     for r in SharedAccountLedger._strategy_position_rows(db,strategy):
         working = db.execute("SELECT COUNT(*) FROM intents WHERE security=? AND strategy_id=? "
                              "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')", (r["security"],strategy)).fetchone()[0]
-        busy = r["position_mode"]=="shared" and SharedAccountLedger._security_execution_pending(db,r["security"])
+        shared = r["position_mode"] == "shared"
+        busy = shared and SharedAccountLedger._security_execution_pending(db,r["security"])
+        action_pending = (shared and r["asset_type"] == "STOCK" and has_ca
+                          and SharedAccountLedger._shared_stock_action_pending(db, r["security"]))
+        blocked = bool(r["blocked"] or action_pending)
         occupying = db.execute("SELECT strategy_id,intent_id FROM intents WHERE security=? "
                                "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') ORDER BY created_at LIMIT 1",
                                (r["security"],)).fetchone()
         row = {"security":r["security"],"asset_type":r["asset_type"],"quantity":r["quantity"],
                "position_mode":r["position_mode"],"account_quantity":r["account_quantity"],
-               "account_sellable":r["account_sellable"],"sellable":0 if busy else min(r["quantity"],r["account_sellable"]),
+               "account_sellable":r["account_sellable"],
+               "sellable":0 if busy or (shared and blocked) else min(r["quantity"],r["account_sellable"]),
                "symbol_busy":busy,"busy_owner":occupying["strategy_id"] if busy and occupying else None,
                "cost_amount":amount(r["cost_cents"]) if r["cost_cents"] is not None else None,
-               "blocked":bool(r["blocked"]),"working_orders":working}
+               "blocked":blocked,"working_orders":working}
         if r["quantity"] > 0:
             result.append({**row, "kind": "HELD"})
             continue
@@ -245,7 +250,7 @@ def strategy_positions(db: sqlite3.Connection, strategy: str) -> list[dict]:
             reasons.append("有未了结委托")
         if has_ca and SharedAccountLedger._bonus_shares_due(db, r["security"]):
             reasons.append("送转股待到账")
-        if reasons or r["blocked"]:
+        if reasons or blocked:
             result.append({**row, "kind": "OCCUPIED", "reason": "、".join(reasons) or "已锁定"})
     return result
 

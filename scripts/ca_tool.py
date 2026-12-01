@@ -7,14 +7,17 @@ python ca_tool.py confirm EVENT_ID --evidence TEXT [--gw ...] --yes   # credit a
 python ca_tool.py book   EVENT_ID SHARES --evidence TEXT [--gw ...] --yes
 python ca_tool.py close  EVENT_ID --evidence TEXT [--not-paid] [--gw ...] --yes
 python ca_tool.py reverse EVENT_ID --evidence TEXT [--gw ...] --yes
+python ca_tool.py tax --receipt PATH --evidence TEXT [--gw ...] [--yes]
 
 Every write first copies the ledger to <ledger dir>/ca_backups/. Without --yes a write only prints what it would do.
 Design: docs/upgrade/corporate_actions_design.md. Account ids are never printed.
 """
 import argparse
+from contextlib import closing
 import json
 import sqlite3
 import sys
+import tempfile
 import urllib.request
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -91,12 +94,13 @@ def drift_since(gw, ex_date):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["list", "scan", "check", "confirm", "book", "close", "reverse"])
+    ap.add_argument("command", choices=["list", "scan", "check", "confirm", "book", "close", "reverse", "tax"])
     ap.add_argument("event_id", nargs="?")
     ap.add_argument("shares", nargs="?", type=int)
     ap.add_argument("--gw", choices=list(GATEWAYS), default="real")
     ap.add_argument("--evidence", default="")
     ap.add_argument("--not-paid", action="store_true")
+    ap.add_argument("--receipt", type=Path, help="identified broker dividend tax settlement JSON")
     ap.add_argument("--actual-cash", help="shared dividend actual received yuan")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--yes", action="store_true")
@@ -111,6 +115,24 @@ def main():
             print(describe(e))
         return
     ledger = open_ledger(path)
+    if a.command == "tax":
+        if a.receipt is None:
+            ap.error("tax requires --receipt")
+        receipt = json.loads(a.receipt.read_text(encoding="utf-8-sig"))
+        if a.yes:
+            backup(path,"stock-tax")
+            changed = ledger.confirm_shared_stock_tax(receipt,a.evidence)
+        else:
+            with tempfile.TemporaryDirectory(prefix="shared-tax-preview-") as tmp:
+                preview = Path(tmp)/"ledger.sqlite3"
+                with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as source:
+                    with closing(sqlite3.connect(preview)) as dest:
+                        source.backup(dest)
+                changed = open_ledger(preview).confirm_shared_stock_tax(receipt,a.evidence)
+            print("预演完成，原账本未改变。")
+        print("凭证已核验，需按实扣调整。" if changed and not a.yes else
+              "已记录实扣。" if changed else "同一份凭证已经确认。")
+        return
     if a.command == "list":
         events = ledger.corporate_action_list(since="" if a.all else datetime.now().strftime("%Y%m01"))
         print(f"{a.gw}: {len(events)} 个事件" + ("" if a.all else "（本月及未完成的）"))
@@ -150,7 +172,9 @@ def main():
     elif a.command == "book":
         if a.shares is None:
             sys.exit("book 需要股数")
-        result = ledger.book_corporate_shares(a.event_id, a.shares, a.evidence, positions(port))
+        token = ledger.observation_token()
+        result = ledger.book_corporate_shares(
+            a.event_id, a.shares, a.evidence, positions(port), expected_token=token)
     elif a.command == "close":
         result = ledger.close_corporate_action(a.event_id, a.evidence, cash_not_paid=a.not_paid)
     else:

@@ -111,14 +111,14 @@ class SharedOrderCoordinator:
             self._verified_session_day = day
         return current
 
-    def _check_broker_identity_and_positions(self, *, reconcile: bool = True) -> list[dict]:
+    def _check_broker_identity_and_positions(self, *, reconcile: bool = True, scan_all: bool = True) -> list[dict]:
         """Never mistake the gateway's configured account for broker evidence.
 
         The current adapter returns an account ID on each position row. An empty list is a cash-only account when
         the service's own (core-verified) account is this ledger's; while the ledger still holds shares an empty
         answer is suspect, so reconciling refuses it (retryable) instead of locking the ledger over it.
         """
-        if reconcile:
+        if reconcile and scan_all:
             self.scan_corporate_actions()
         for attempt in range(2):
             token = self.ledger.observation_token() if reconcile else None
@@ -130,10 +130,7 @@ class SharedOrderCoordinator:
                     raise AccountBlocked("broker account identity unavailable from positions")
                 if reconcile and self.ledger.share_differences(rows):
                     raise AccountBlocked("broker reports no positions while the ledger holds shares; retry query")
-            for row in rows:
-                if (not isinstance(row, dict) or not row.get("account_id")
-                        or str(row["account_id"]) != self.ledger.broker_account):
-                    raise AccountBlocked("broker position account identity mismatch")
+            self.ledger._broker_position_rows(rows)
             if not reconcile:
                 return rows
             # Bonus shares may arrive before today's scan saw their event: look those securities up first, then
@@ -443,21 +440,36 @@ class SharedOrderCoordinator:
             direction=Direction(request.direction), strategy_id=strategy,
             order_remark=remark,
         )
-        # Another strategy's concurrent order changes the ledger mid-observation;
-        # nothing is reserved or sent yet, so simply observe again.
-        positions = self._retry_observation(self._check_broker_identity_and_positions)
-        held = next((p["volume"] for p in positions if p["stock_code"] == request.stock_code), 0)
-        native = next((p for p in positions if p['stock_code'] == request.stock_code), None)
-        broker_sellable = None
         strategy_view = self.ledger.view(strategy)
         shared = strategy_view["position_mode"] == "shared"
         with self.ledger.read_only() as db:
-            registered = db.execute("SELECT position_mode FROM instruments WHERE security=?",
+            registered = db.execute("SELECT position_mode,asset_type FROM instruments WHERE security=?",
                                     (request.stock_code,)).fetchone()
         if registered and registered["position_mode"] != strategy_view["position_mode"]:
             raise AccountBlocked("POSITION_MODE_CONFLICT: strategy and security modes differ")
         if shared and registered is None:
-            raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the ETF before submitting")
+            raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the security before submitting")
+        kind = registered["asset_type"] if registered is not None else self.ledger._asset_type(request.stock_code)
+        if shared and not self.ledger._can_own(strategy_view["asset_type"],kind):
+            raise AccountBlocked("shared security does not match the strategy asset class")
+        shared_stock = shared and kind == "STOCK"
+        if shared_stock:
+            try:
+                corporate_actions.confirm_stock_factors(
+                    self.ledger, self.broker, request.stock_code, day, cash_mode=self.ca_cash_mode)
+            except Exception as exc:
+                raise AccountBlocked("shared stock corporate-action data unavailable; order not sent") from exc
+
+        # Another strategy's concurrent order changes the ledger mid-observation.
+        # A shared stock already verified its own factors, so it need not wait for every holding's daily scan.
+        positions = self._retry_observation(
+            lambda: self._check_broker_identity_and_positions(scan_all=not shared_stock))
+        native = next((p for p in positions if p["stock_code"] == request.stock_code), None)
+        held = native["volume"] if native else 0
+        broker_sellable = None
+        # Reload after reconciliation: sellability and corporate actions can have updated the strategy view.
+        if side == "SELL" and strategy != OPERATOR:
+            strategy_view = self.ledger.view(strategy)
         if strategy == OPERATOR:
             # Orders of no strategy (user, 2026-11-09) trade what belongs to no strategy, by the broker's numbers;
             # reserve() refuses a security a strategy holds.
@@ -680,7 +692,8 @@ class SharedOrderCoordinator:
             # A verified terminal sale with ZERO fills incurs no stock sale
             # stamp tax. It must release reserved sellable shares, otherwise
             # a completely cancelled Policy SELL is permanently stuck.
-            if intent["side"] == "SELL" and strategy == "policy" and result["filled"] and not rule_final:
+            if (intent["side"] == "SELL" and result["filled"] and not rule_final
+                    and (strategy == "policy" or self.ledger._asset_type(intent["security"]) == "STOCK")):
                 if total_fee > intent["fee_cap_cents"]:
                     self.ledger.set_blocked()
                     raise AccountBlocked("stock sale fees exceed reserved budget; reconcile")
