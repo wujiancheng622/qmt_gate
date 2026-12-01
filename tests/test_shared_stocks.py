@@ -111,6 +111,25 @@ def test_fifo_tax_follows_selling_strategy_and_is_booked_once(book):
             ("b","DIVIDEND_TAX",2000)]
 
 
+def test_shared_seed_keeps_acquisition_age_and_does_not_acquire_prior_entitlement(book):
+    acquired = (NOW - timedelta(days=400)).strftime("%Y%m%d")
+    previous_record = (NOW - timedelta(days=1)).strftime("%Y%m%d")
+    request = {"quantity": 100, "source": "statement", "trade_day": acquired,
+               "cost_cents": 30000, "statement_ref": "fixture"}
+    receipt = {"receipt_id": "fixture", "stock_code": CODE, **request}
+    book.shared_build_seed("a", CODE, request, receipt=receipt, expected_token=book.observation_token(),
+                           broker_positions=[{"stock_code": CODE, "account_id": "mock", "volume": 100,
+                                              "can_use_volume": 100}])
+    assert distribution(book, cash="1", ex_date=RECORD, record_date=previous_record) is None
+    current = distribution(book, cash="1")
+    assert current["entitled_qty"] == 100
+    book.confirm_dividend_paid(current["event_id"], EVIDENCE, actual_cash_cents=10000)
+    fill(book, "a", "sell-seed", "SELL", 100, LATER)
+    with book.read_only() as db:
+        assert db.execute("SELECT COUNT(*) FROM transfers WHERE source='DIVIDEND' AND destination='a'").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM transfers WHERE transfer_id GLOB 'shared-tax:*'").fetchone()
+
+
 def test_special_rights_stay_pending_without_guessing_share_ownership(book):
     fill(book, "a", "buy", "BUY", 100)
     reconcile(book, 100, 100)
@@ -118,6 +137,10 @@ def test_special_rights_stay_pending_without_guessing_share_ownership(book):
     assert event["state"] == "MANUAL"
     with pytest.raises(AccountBlocked, match="corporate action"):
         reserve(book, "a", "sell", "SELL", 100, EX)
+    with pytest.raises(AccountBlocked, match="corporate action"):
+        book.shared_build_state("a", CODE, [{"stock_code": CODE, "account_id": "mock",
+                                            "volume": 100, "can_use_volume": 100}],
+                                book.observation_token())
     assert book.view("a")["positions"][0]["sellable"] == 0
     with book.read_only() as db:
         row, = strategy_positions(db, "a")

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+import json
 import logging
 import math
 import sqlite3
@@ -131,6 +132,12 @@ def tax_rate(acquired: str, sold: str) -> Decimal:
     return Decimal(0)
 
 
+def build_seed_receipts(db: sqlite3.Connection, security: str) -> list[dict]:
+    return [{**json.loads(row["reason"]), "strategy_id": row["destination"]} for row in db.execute(
+        "SELECT destination,reason FROM transfers WHERE transfer_id GLOB ?", (f"build-seed:{security}:*",)
+    )]
+
+
 def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row, *, account_day: bool = False) -> tuple[int, str]:
     """FIFO tax on the dividends the shares sold by `intent` collected while held, as the broker withholds it.
 
@@ -157,7 +164,10 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row, *, account_d
     first_day = db.execute("SELECT MIN(day) FROM intents").fetchone()[0]
     held = db.execute("SELECT COALESCE(SUM(quantity),0) FROM strategy_positions WHERE security=?", (security,)).fetchone()[0]
     net_fills = sum(f["quantity"] if f["side"] == "BUY" else -f["quantity"] for f in fills)
-    opening = held - net_fills - sum(e["shares_booked"] or 0 for e in events)
+    seeds = build_seed_receipts(db, security)
+    opening = held - net_fills - sum(e["shares_booked"] or 0 for e in events) - sum(
+        seed["receipt"]["quantity"] for seed in seeds
+    )
     lots: list[list] = []   # [acquired, quantity, taxable income collected by these shares, in yuan]
     if opening > 0:
         lots.append([first_day, opening, Decimal(0)])
@@ -169,10 +179,14 @@ def dividend_tax_cents(db: sqlite3.Connection, intent: sqlite3.Row, *, account_d
             day = fill["trade_day"]
             sign = 1 if fill["side"] == "BUY" else -1
             quantities[day] = quantities.get(day, 0) + sign * fill["quantity"]
+        for seed in seeds:
+            item = seed["receipt"]
+            quantities[item["trade_day"]] = quantities.get(item["trade_day"], 0) + item["quantity"]
         timeline = [(day, 2 if qty > 0 else 1, {"quantity":abs(qty)})
                     for day,qty in quantities.items() if qty]
     else:
         timeline = [(f["trade_day"], 1 if f["side"] == "SELL" else 2, f) for f in fills]
+        timeline.extend((seed["receipt"]["trade_day"], 2, seed["receipt"]) for seed in seeds)
     timeline += [(e["record_date"], 3, e) for e in events]
     tax = Decimal(0)
     parts = []

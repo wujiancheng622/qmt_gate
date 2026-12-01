@@ -533,6 +533,100 @@ class SharedOrderCoordinator:
         return self.ledger.adopt_holding(security, strategy, quantity, held.get("volume", 0),
                                          held.get("can_use_volume", 0), "added by hand in the strategy's page")
 
+    def shared_build_state(self, strategy: str, security: str) -> dict:
+        token = self.ledger.observation_token()
+        positions = self._check_broker_identity_and_positions(reconcile=False)
+        orders = self.broker.query_orders(False)
+        if (not isinstance(orders, list) or any(
+                not isinstance(order, dict) or not order.get("stock_code")
+                or type(order.get("order_status")) is not int for order in orders)):
+            raise AccountBlocked("broker order state unavailable")
+        state = self.ledger.shared_build_state(strategy, security, positions, token)
+        state["pending"] = state["pending"] or any(
+            order["stock_code"] == security and order["order_status"] not in (53, 54, 56, 57)
+            for order in orders
+        )
+        return state
+
+    def build_seed(self, strategy: str, security: str, requested: dict, *, receipt_id: str = "",
+                   expected_cost_cents: int | None = None) -> dict:
+        """Preview or confirm the whole position using the active broker account."""
+        if strategy not in self.adopters:
+            raise AccountBlocked("strategy is not authorized to take over hand-bought holdings")
+        self.ledger._shared_code(security)
+        if receipt_id and len(receipt_id) != 64:
+            raise ValueError("invalid build seed receipt identifier")
+        day = requested["trade_day"]
+        today = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+        if datetime.strptime(day, "%Y%m%d").strftime("%Y%m%d") != day or day > today:
+            raise ValueError("invalid acquisition day")
+        prior = self.ledger.shared_build_seed(strategy, security, requested)
+        if prior is not None:
+            if receipt_id and (receipt_id != prior["receipt_id"] or expected_cost_cents != prior["cost_cents"]):
+                raise AccountBlocked("build seed receipt changed")
+            current = self.shared_build_state(strategy, security)
+            if (current["pending"] or current["quantity"] != prior["quantity"]
+                    or current["cost_cents"] != prior["cost_cents"]):
+                raise AccountBlocked("build seed position changed since confirmation")
+            return prior
+        token = self.ledger.observation_token()
+        positions = self._check_broker_identity_and_positions(reconcile=False)
+        orders, trades = self.broker.query_orders(False), self.broker.query_trades()
+        if (not isinstance(orders, list) or not isinstance(trades, list)
+                or any(not isinstance(row, dict) for row in orders + trades)):
+            raise AccountBlocked("broker order or trade evidence unavailable")
+        orders = [row for row in orders if row.get("stock_code") == security]
+        trades = [row for row in trades if row.get("stock_code") == security]
+        if any(row.get("order_status") not in (53, 54, 56, 57) for row in orders):
+            raise AccountBlocked("security still has orders in flight")
+        if requested["source"] == "today":
+            if day != today or not trades:
+                raise AccountBlocked("complete same-day broker fills are required")
+            terminal = {str(row.get("order_id") or ""): row for row in orders}
+            if "" in terminal or len(terminal) != len(orders):
+                raise AccountBlocked("invalid or duplicate broker order")
+            fills, totals, cost = set(), {}, 0
+            for fill in trades:
+                oid = str(fill.get("order_id") or "")
+                key = (oid, str(fill.get("traded_id") or ""))
+                if (not key[1] or key in fills or oid not in terminal
+                        or self._broker_side(fill) != "BUY" or self._broker_side(terminal[oid]) != "BUY"
+                        or self._broker_day(fill, "traded_time") != day):
+                    raise AccountBlocked("invalid or mixed broker fill evidence")
+                n, gross, _ = self.ledger._trade_economics(fill)
+                fills.add(key)
+                totals[oid] = totals.get(oid, 0) + n
+                cost += gross
+            if (sum(totals.values()) != requested["quantity"]
+                    or any(row.get("traded_volume") != totals.get(oid, 0) for oid, row in terminal.items())):
+                raise AccountBlocked("broker fills do not explain the entire current holding")
+            proof = sorted(fills)
+        else:
+            cost = requested["cost_cents"]
+            if (day >= today or type(cost) is not int or cost <= 0 or not requested["statement_ref"]
+                    or trades or any(row.get("traded_volume") != 0 for row in orders)):
+                raise AccountBlocked("historical statement or today's position changes require review")
+            events = corporate_actions.factor_events(self.broker.get_divid_factors(security), day, today)
+            if events:
+                raise AccountBlocked("corporate actions since acquisition require manual reconciliation")
+            proof = requested["statement_ref"]
+        identity = json.dumps([security, day, requested["source"], proof], sort_keys=True)
+        computed = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        receipt = {"receipt_id": computed, "stock_code": security, "quantity": requested["quantity"],
+                   "cost_cents": cost, "trade_day": day, "source": requested["source"]}
+        if receipt_id and (computed != receipt_id or expected_cost_cents != cost):
+            raise AccountBlocked("broker evidence changed; preview it again")
+        latest = self._check_broker_identity_and_positions(reconcile=False)
+        if self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") != today:
+            raise AccountBlocked("trading date changed; preview the holding again")
+        before = self.ledger._broker_position_rows(positions)
+        after = self.ledger._broker_position_rows(latest)
+        if before.get(security) != after.get(security):
+            raise AccountBlocked("broker position changed during verification; preview it again")
+        return self.ledger.shared_build_seed(strategy, security, requested,
+                                             receipt=receipt if receipt_id else None,
+                                             broker_positions=latest, expected_token=token) or receipt
+
     @staticmethod
     def _broker_side(row: dict) -> str:
         side = row.get("side")

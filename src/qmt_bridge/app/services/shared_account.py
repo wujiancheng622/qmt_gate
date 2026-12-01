@@ -935,6 +935,102 @@ class SharedAccountLedger:
             return {code:self._register_shared_security(db, code, kind, actual.get(code,(0,0))[0], reason)
                     for code,kind in asset_types.items()}
 
+    def shared_build_state(self, strategy: str, security: str, broker_positions: list[dict],
+                           expected_token: tuple) -> dict:
+        kind = self._shared_code(security)
+        actual = self._broker_position_rows(broker_positions)
+        with self.read_only() as db:
+            self._check_shared_observation(db, actual, expected_token)
+            acct = db.execute("SELECT asset_type,position_mode FROM strategies WHERE strategy_id=?",
+                              (strategy,)).fetchone()
+            inst = self._instrument(db, security)
+            if (not acct or acct["position_mode"] != "shared" or self._retired(db, strategy)
+                    or not self._can_own(acct["asset_type"], kind)
+                    or not inst or inst["position_mode"] != "shared" or inst["asset_type"] != kind):
+                raise AccountBlocked("security must be registered in the shared pool")
+            if (self._control(db)["blocked"] or inst["blocked"]
+                    or actual.get(security, (0, 0))[0] != inst["quantity"]):
+                raise AccountBlocked("security holdings require reconciliation")
+            if kind == "STOCK" and self._shared_stock_action_pending(db, security):
+                raise AccountBlocked("shared stock corporate action requires reconciliation")
+            owned = self._position(db, strategy, security)
+            pending = db.execute("SELECT 1 FROM intents WHERE strategy_id=? AND security=? "
+                                 "AND state NOT IN ('DONE','SELL_SETTLEMENT_PENDING')",
+                                 (strategy, security)).fetchone() is not None
+            return {"quantity": owned["quantity"] if owned else 0,
+                    "cost_cents": owned["cost_cents"] if owned else 0, "pending": pending}
+
+    def shared_build_seed(self, strategy: str, security: str, requested: dict, *,
+                          receipt: dict | None = None, broker_positions: list[dict] | None = None,
+                          expected_token=None) -> dict | None:
+        """Preview or atomically assign a verified, unowned manual seed. No cash moves."""
+        asset_type = self._shared_code(security)
+        prefix = f"build-seed:{security}:"
+        apply = receipt is not None
+        with (self._transaction() if apply else self.read_only()) as db:
+            seeds = db.execute("SELECT destination,reason,created_at FROM transfers WHERE transfer_id GLOB ?",
+                               (prefix + "*",)).fetchall()
+            for row in seeds:
+                recorded = json.loads(row["reason"])
+                if recorded["requested"] != requested:
+                    continue
+                prior = recorded["receipt"]
+                owned = self._position(db, strategy, security)
+                changed = db.execute(
+                    "SELECT 1 FROM intents WHERE strategy_id=? AND security=? AND created_at>? "
+                    "AND (filled>0 OR state NOT IN ('DONE','SELL_SETTLEMENT_PENDING'))",
+                    (strategy, security, row["created_at"]),
+                ).fetchone()
+                if (row["destination"] != strategy or owned is None or changed
+                        or owned["quantity"] != prior["quantity"] or owned["cost_cents"] != prior["cost_cents"]):
+                    raise AccountBlocked("build seed receipt was already used")
+                if apply and receipt["receipt_id"] != prior["receipt_id"]:
+                    raise AccountBlocked("build seed receipt changed")
+                return prior
+            if broker_positions is None:
+                return None
+            actual = self._broker_position_rows(broker_positions)
+            if expected_token is None:
+                raise AccountBlocked("verified broker observation required")
+            self._check_shared_observation(db, actual, expected_token)
+            ctrl = self._control(db)
+            acct = db.execute("SELECT position_mode,asset_type FROM strategies WHERE strategy_id=?",
+                              (strategy,)).fetchone()
+            if (ctrl["blocked"] or not acct or acct["position_mode"] != "shared"
+                    or self._retired(db, strategy) or not self._can_own(acct["asset_type"], asset_type)):
+                raise AccountBlocked("build seed requires an active, reconciled shared strategy")
+            inst = self._instrument(db, security)
+            if inst and (inst["asset_type"] != asset_type or inst["owner"] not in (None, "UNASSIGNED")
+                         or inst["unassigned_quantity"] not in (0, requested["quantity"])):
+                raise AccountBlocked("security already belongs to a strategy or has inconsistent ownership")
+            if self._total_quantity(db, security) or actual.get(security, (0, 0))[0] != requested["quantity"]:
+                raise AccountBlocked("entire broker holding must be unowned and match the confirmed quantity")
+            self._shared_maintenance_ready(db, security)
+            self._check_shared_stock_cutover(db, security, asset_type)
+            if db.execute("SELECT 1 FROM intents WHERE security=? AND day>=? AND filled>0",
+                          (security, requested["trade_day"])).fetchone():
+                raise AccountBlocked("broker evidence overlaps an existing ledger trade")
+            if not apply:
+                return None
+            receipt_id = receipt["receipt_id"]
+            if db.execute("SELECT 1 FROM transfers WHERE transfer_id=?", (prefix + receipt_id,)).fetchone():
+                raise AccountBlocked("broker evidence was already used")
+            db.execute("INSERT INTO instruments(security,asset_type,position_mode,owner,sellable) "
+                       "VALUES(?,?,'shared',NULL,?) ON CONFLICT(security) DO UPDATE SET "
+                       "position_mode='shared',owner=NULL,sellable=excluded.sellable,unassigned_quantity=0",
+                       (security, asset_type, actual[security][1]))
+            db.execute("INSERT INTO strategy_positions(strategy_id,security,quantity,cost_cents) VALUES(?,?,?,?) "
+                       "ON CONFLICT(strategy_id,security) DO UPDATE SET "
+                       "quantity=excluded.quantity,cost_cents=excluded.cost_cents",
+                       (strategy, security, receipt["quantity"], receipt["cost_cents"]))
+            db.execute("DELETE FROM strategy_positions WHERE security=? AND quantity=0 AND strategy_id IN "
+                       "(SELECT strategy_id FROM strategies WHERE position_mode='exclusive')", (security,))
+            reason = {"requested": requested, "receipt": receipt,
+                      "adopted_day": datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")}
+            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                       (prefix + receipt_id, "UNASSIGNED", strategy, 0, json.dumps(reason), time.time()))
+            return receipt
+
     def enable_shared_strategy(self, strategy: str, codes: list[str], costs: dict,
                                broker_positions: list[dict], reason: str, *, expected_token=None) -> dict:
         if not strategy or not codes or not reason:
@@ -2213,6 +2309,10 @@ class SharedAccountLedger:
                 "(SELECT 1 FROM transfers t WHERE t.transfer_id='void-lost:'||i.intent_id)",(security,record_date)):
             sid = row["strategy_id"]
             quantities[sid] = quantities.get(sid,0) + (-row["quantity"] if row["side"]=="BUY" else row["quantity"])
+        for seed in ca.build_seed_receipts(db, security):
+            if record_date < seed["adopted_day"]:
+                sid = seed["strategy_id"]
+                quantities[sid] = quantities.get(sid, 0) - seed["receipt"]["quantity"]
         reasons = []
         stock = inst["asset_type"] == "STOCK"
         rate = bonus_per_share + gift_per_share

@@ -23,7 +23,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -237,6 +237,20 @@ class HoldingAdoptionPayload(BaseModel):
     quantity: int = Field(..., gt=0, strict=True)
 
 
+class BuildSeedPayload(BaseModel):
+    stock_code: str = Field(..., min_length=9, max_length=9)
+    quantity: int = Field(..., gt=0, strict=True)
+    source: Literal["today", "statement"]
+    trade_day: str = Field(..., pattern=r"^[0-9]{8}$")
+    cost_cents: int | None = Field(None, gt=0, strict=True)
+    statement_ref: str = Field("", max_length=160)
+
+
+class ConfirmBuildSeedPayload(BuildSeedPayload):
+    receipt_id: str = Field(..., pattern=r"^[a-f0-9]{64}$")
+    expected_cost_cents: int = Field(..., gt=0, strict=True)
+
+
 def _authorized_ledger(strategy_id: str, token: str | None) -> SharedAccountLedger:
     if settings.SHARED_ACCOUNT_MODE == "off":
         raise HTTPException(status_code=404, detail="Shared account is disabled")
@@ -327,6 +341,39 @@ async def adopt_strategy_holding(strategy_id: str, payload: HoldingAdoptionPaylo
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
     coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
     return {"adopted": await _call_api(coordinator.adopt_holding, strategy_id, payload.stock_code, payload.quantity)}
+
+
+def _build_seed_inputs(payload: BuildSeedPayload) -> dict:
+    operation = {"quantity": payload.quantity, "source": payload.source, "trade_day": payload.trade_day,
+                 "cost_cents": payload.cost_cents, "statement_ref": payload.statement_ref.strip()}
+    if payload.source == "today" and (operation["cost_cents"] is not None or operation["statement_ref"]):
+        raise HTTPException(status_code=400, detail="same-day cost must come from broker fills")
+    return operation
+
+
+@router.get("/strategy-accounts/{strategy_id}/build-state")
+async def get_shared_build_state(strategy_id: str, stock_code: str,
+                                 x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.shared_build_state, strategy_id, stock_code)
+
+
+@router.post("/strategy-accounts/{strategy_id}/build-seed/preview")
+async def preview_build_seed(strategy_id: str, payload: BuildSeedPayload,
+                             x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.build_seed, strategy_id, payload.stock_code, _build_seed_inputs(payload))
+
+
+@router.post("/strategy-accounts/{strategy_id}/build-seed")
+async def adopt_build_seed(strategy_id: str, payload: ConfirmBuildSeedPayload,
+                           x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.build_seed, strategy_id, payload.stock_code, _build_seed_inputs(payload),
+                           receipt_id=payload.receipt_id, expected_cost_cents=payload.expected_cost_cents)
 
 
 @router.post("/strategy-accounts/{strategy_id}/orders", status_code=202)
