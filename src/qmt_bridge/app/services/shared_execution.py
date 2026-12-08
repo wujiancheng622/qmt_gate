@@ -21,7 +21,7 @@ from . import corporate_actions
 from .fees import fee_cents, is_bond
 from .shared_account import (OPERATOR, AdmissionRejected, AccountBlocked, SharedAccountLedger,
                              SIM_CORRECTION_PREFIX, SIM_REPLACEMENT_PREFIX, rounded_broker_fee_cents, to_cents)
-from ...cancel_dispatch import CancelNotDispatched
+from ...cancel_dispatch import CancelNotDispatched, eligible_timeout_cancel
 
 
 @dataclass(frozen=True)
@@ -535,8 +535,9 @@ class SharedOrderCoordinator:
             return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
         if self.require_market_session and self._require_session().strftime("%Y%m%d") != day:
             raise AccountBlocked("trading date changed before dispatch")
+        cutoff = civil_time(14, 50) if replacement is not None and prior["allow_timeout_replacement"] else civil_time(14, 55)
         if (replacement is not None or request.simulation_corrects is not None) and self.market_clock().astimezone(
-                ZoneInfo("Asia/Shanghai")).time() >= civil_time(14, 55):
+                ZoneInfo("Asia/Shanghai")).time() >= cutoff:
             raise AccountBlocked("simulation replacement or correction cutoff passed before dispatch")
         if not self.ledger.claim_dispatch(intent, quote_snapshot=quote_snapshot or None):
             return self._replay_response(self.ledger.intent_view(intent))
@@ -839,7 +840,7 @@ class SharedOrderCoordinator:
                     "reason": 'FINAL_FEE_UNCONFIRMED'}
         return {**result, "reason": "BROKER_ORDER_STILL_WORKING"}
 
-    def cancel(self, strategy: str, intent_id: str) -> dict:
+    def cancel(self, strategy: str, intent_id: str, *, allow_timeout_replacement=False) -> dict:
         """One authorized cancel attempt; resource release requires refresh."""
         intent = self.ledger.intent_view(intent_id)
         if intent["strategy_id"] != strategy:
@@ -855,13 +856,20 @@ class SharedOrderCoordinator:
         refreshed = self.refresh(strategy, intent_id)
         if refreshed.get("reason") == "NO_AUTHORITATIVE_ORDER":
             raise AccountBlocked("current broker order identity cannot be verified for cancel")
-        pending = self.ledger.cancel_requested(strategy, intent_id)
+        if allow_timeout_replacement:
+            pending = self.ledger.cancel_requested(strategy, intent_id, allow_timeout_replacement=True)
+        else:
+            pending = self.ledger.cancel_requested(strategy, intent_id)
         results = []
         all_rejected = True
         all_not_dispatched = bool(pending)
         for _day, _exchange, order_id in pending:
             try:
-                code = self.broker.cancel_order(order_id)
+                context = eligible_timeout_cancel.set(allow_timeout_replacement)
+                try:
+                    code = self.broker.cancel_order(order_id)
+                finally:
+                    eligible_timeout_cancel.reset(context)
                 all_not_dispatched = False
                 accepted = type(code) is int and code == 0
                 all_rejected = all_rejected and type(code) is int and code != 0
@@ -995,6 +1003,49 @@ class SharedOrderCoordinator:
                     related_zero_fill_intent=pending[1]["intent_id"] if len(pending) == 2 else None,
                 )
         return self.ledger.simulation_replacement_review(strategy, day)
+
+    def replace_policy_timeout(self, original_id: str, *, arrived_at: float | None = None) -> dict:
+        current = self._require_session() if self.require_market_session else self.market_clock()
+        original = self.ledger.intent_view(original_id)
+        if (original["strategy_id"] != "policy" or original["trade_day"] != current.strftime("%Y%m%d")
+                or not original["allow_timeout_replacement"] or current.time() >= civil_time(14, 50)):
+            raise AccountBlocked("only a current Policy timeout before its closing cutoff may be replaced")
+        pairs = self.ledger.simulation_replacement_review("policy", original["trade_day"])
+        for pair in pairs:
+            if pair["original_intent_id"] == original_id:
+                return self._replay_response(self.ledger.intent_view(pair["replacement_intent_id"]))
+        prior = self.refresh("policy", original_id)
+        if prior["state"] != "CANCEL_PENDING" or prior.get("reason") != "BROKER_ORDER_STILL_WORKING":
+            raise AccountBlocked("original Policy order is not verified working")
+        remaining = prior["quantity"] - prior["filled"]
+        security = prior["security"]
+        buy = prior["side"] == "BUY"
+        if buy:
+            if not security.startswith(("688", "689")):
+                lot = 10 if is_bond(security) else 100
+                remaining = remaining // lot * lot
+            elif remaining < 200:
+                remaining = 0
+        if remaining <= 0:
+            raise AccountBlocked("remaining Policy quantity is below one executable lot")
+        quote = {}
+        self._market_buy_ceiling(security, current, quote_snapshot=quote)
+        side = "ask1" if buy else "bid1"
+        if not quote.get(side) or not quote.get(side + "_volume"):
+            raise AccountBlocked("fresh executable counterparty quote is unavailable")
+        price = Decimal(str(quote[side]))
+        original_price = prior.get("original_limit_price")
+        if original_price is None:
+            raise AccountBlocked("original Policy price constraint is unknown")
+        bound = Decimal(original_price)
+        if bound and (price > bound if buy else price < bound):
+            raise AccountBlocked("replacement would cross the original Policy limit")
+        price = format(price, "f")
+        req = StrategyOrder(request_id=SIM_REPLACEMENT_PREFIX + original_id, stock_code=security,
+                            direction=23 if buy else 24, volume=remaining, limit_price=price,
+                            reference_price=price, fee_ceiling=str(Decimal(prior["fee_cap_cents"]) / 100),
+                            simulation_replaces=original_id)
+        return self.submit("policy", req, arrived_at=arrived_at)
 
     def _correction_pair(self, strategy, original_id, current):
         original = self.ledger.intent_view(original_id)

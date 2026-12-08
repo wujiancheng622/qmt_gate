@@ -1,5 +1,10 @@
 """Explicit local cancellation refusal before entry into a financial sender."""
+from contextvars import ContextVar
+
 from .pipe_control import PipeControlError
+
+
+eligible_timeout_cancel = ContextVar("eligible_timeout_cancel", default=False)
 
 
 class CancelNotDispatched(PipeControlError):

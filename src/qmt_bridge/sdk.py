@@ -330,7 +330,7 @@ class QMTClient:
             if (self.base_url != "http://127.0.0.1:8001/api/v1"
                     or not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{32}", parent)
                     or order["request_id"] != f"sim-replace:{parent}"):
-                raise ValueError("simulation replacement requires the original 8001 intent ID")
+                raise ValueError("order replacement requires an eligible gateway and original intent ID")
             endpoint += f"/{parent}/simulation-replacement"
             payload = {k: order[k] for k in ("volume", "limit_price", "reference_price", "fee_ceiling")}
         status, data = await self._request_json_with_retry(
@@ -359,15 +359,31 @@ class QMTClient:
             raise RuntimeError("strategy reconciliation failed; do not retry trade")
         return data
 
-    async def cancel_strategy_order(self, strategy_id: str, token: str, intent_id: str) -> Dict:
+    async def cancel_strategy_order(self, strategy_id: str, token: str, intent_id: str,
+                                    *, allow_timeout_replacement: bool = False) -> Dict:
         path, headers = self._strategy_path(strategy_id, token)
         if not isinstance(intent_id, str) or intent_id in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", intent_id):
             raise ValueError("invalid intent identity")
-        status, data = await self._request_json_with_retry(
-            "POST", path + f"/orders/{intent_id}/cancel", headers=headers,
-        )
+        endpoint = path + f"/orders/{intent_id}/cancel"
+        if allow_timeout_replacement:
+            if self.base_url != "http://127.0.0.1:8003/api/v1" or strategy_id != "policy":
+                raise ValueError("timeout replacement eligibility is only available for real Policy")
+            endpoint += "?allow_timeout_replacement=true"
+        status, data = await self._request_json_with_retry("POST", endpoint, headers=headers)
         if status != 200:
             raise RuntimeError("cancel request uncertain; query broker state")
+        return data
+
+    async def replace_policy_timeout(self, strategy_id: str, token: str, intent_id: str) -> Dict:
+        if (self.base_url != "http://127.0.0.1:8003/api/v1" or strategy_id != "policy"
+                or not isinstance(intent_id, str) or not re.fullmatch(r"[0-9a-f]{32}", intent_id)):
+            raise ValueError("timeout replacement requires the real Policy gateway and original intent ID")
+        path, headers = self._strategy_path(strategy_id, token)
+        status, data = await self._request_json_with_retry(
+            "POST", f"{path}/orders/{intent_id}/simulation-replacement", headers=headers,
+        )
+        if status != 202 or not isinstance(data, dict) or not data.get("intent_id"):
+            raise RuntimeError("Policy replacement not confirmed; reconcile the original and its paired order")
         return data
 
     async def get_kline(

@@ -1,4 +1,4 @@
-"""Verify prior simulation replacements and email confirmed original fills. Never submits or cancels."""
+"""Reconcile paired replacements and optionally correct confirmed excess on the selected account."""
 import argparse
 from datetime import datetime, time, timedelta
 import json
@@ -26,11 +26,17 @@ def candidate_strategies(ledger, day):
         )]
 
 
-def verify_gateway(call):
+def verify_gateway(call, *, real_policy=False):
     meta = call("GET", "/api/v1/ops/overview")["meta"]
-    if meta.get("port") != 8001 or meta.get("real") is not False:
-        raise RuntimeError("Expected only the 8001 simulation gateway")
+    if meta.get("port") != (8003 if real_policy else 8001) or meta.get("real") is not real_policy:
+        raise RuntimeError("Gateway identity does not match the selected replacement scope")
     return call("GET", "/health")
+
+
+def replacement_tokens(settings_file, real_policy):
+    if real_policy:
+        return {"policy": settings_file.read_text(encoding="utf-8-sig").strip()}
+    return json.loads(dotenv_values(settings_file)["SHARED_ACCOUNT_TOKENS_JSON"])
 
 
 def save_receipt(directory, name, report):
@@ -40,18 +46,21 @@ def save_receipt(directory, name, report):
     Path(stream.name).replace(directory/name)
 
 
-def capture_closed_session(now, ledger, settings_file, receipt_root, call):
+def capture_closed_session(now, ledger, settings_file, receipt_root, call, *, real_policy=False):
     """Refresh only today's registered pairs while native trades still cover today."""
     if now.time() < time(15, 5):
         return {"status": "WAIT_FOR_CLOSE"}
-    health = verify_gateway(call)
-    if health.get("simulation_replacement_rollover_version") != 1:
+    health = verify_gateway(call, real_policy=real_policy)
+    if (health.get("real_policy_order_replacement_enabled") is not True if real_policy
+            else health.get("simulation_replacement_rollover_version") != 1):
         return {"status": "ROLLOVER_VERSION_UNAVAILABLE"}
     day = now.strftime("%Y%m%d")
     strategies = candidate_strategies(ledger, day)
+    if real_policy:
+        strategies = [s for s in strategies if s == "policy"]
     if not strategies:
         return {"status": "NO_REPLACEMENTS"}
-    tokens = json.loads(dotenv_values(settings_file)["SHARED_ACCOUNT_TOKENS_JSON"])
+    tokens = replacement_tokens(settings_file, real_policy)
     observed, errors = [], []
     for strategy in strategies:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", strategy):
@@ -85,11 +94,12 @@ def capture_closed_session(now, ledger, settings_file, receipt_root, call):
     return result
 
 
-def check(today, ledger, settings_file, receipt_root, call, deliver, *, correct=False, notify=True):
-    health = verify_gateway(call)
-    if health.get("simulation_order_replacement_enabled") is not True:
+def check(today, ledger, settings_file, receipt_root, call, deliver, *, correct=False, notify=True, real_policy=False):
+    health = verify_gateway(call, real_policy=real_policy)
+    gate = "real_policy_order_replacement_enabled" if real_policy else "simulation_order_replacement_enabled"
+    if health.get(gate) is not True:
         return {"status": "DISABLED"}
-    if health.get("simulation_replacement_rollover_version") != 1:
+    if not real_policy and health.get("simulation_replacement_rollover_version") != 1:
         return {"status": "ROLLOVER_VERSION_UNAVAILABLE"}
     today_key = today.strftime("%Y%m%d")
     dates = call("GET", "/api/v1/trading_calendar?" + urlencode({
@@ -102,9 +112,11 @@ def check(today, ledger, settings_file, receipt_root, call, deliver, *, correct=
     if previous is None:
         raise RuntimeError("No confirmed prior trading session")
     strategies = candidate_strategies(ledger, previous)
+    if real_policy:
+        strategies = [s for s in strategies if s == "policy"]
     if not strategies:
         return {"status": "NO_REPLACEMENTS"}
-    tokens = json.loads(dotenv_values(settings_file)["SHARED_ACCOUNT_TOKENS_JSON"])
+    tokens = replacement_tokens(settings_file, real_policy)
     observed, errors = [], []
     for strategy in strategies:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", strategy):
@@ -177,7 +189,7 @@ def check(today, ledger, settings_file, receipt_root, call, deliver, *, correct=
                     if any(r["original_intent_id"] == row["original_intent_id"] for r, _ in claimed):
                         lines.append(f"{row['strategy']} {row['security']} 修正状态 {row['result']}，"
                                      f"已确认成交 {row['filled'] if row['filled'] is not None else '待核实'} 份")
-                deliver(f"模拟盘 {previous} 原单后续成交", "\n".join(lines))
+                deliver(f"{'实盘 Policy' if real_policy else '模拟盘'} {previous} 原单后续成交", "\n".join(lines))
                 delivery = "SENT"
             except Exception:
                 delivery = "UNCONFIRMED"
@@ -191,7 +203,7 @@ def check(today, ledger, settings_file, receipt_root, call, deliver, *, correct=
             "corrections":corrections, "uncorrected":uncorrected, "errors": errors, "mail": mailed}
     result["observed_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
     result["review_session"] = today_key
-    result["gateway"] = "http://127.0.0.1:8001"
+    result["gateway"] = "http://127.0.0.1:8003" if real_policy else "http://127.0.0.1:8001"
     save_receipt(receipt_root, f"rollover_check_{previous}_{today_key}.json", result)
     return result
 
@@ -222,7 +234,8 @@ def verify_zero_fill(receipt, original_session, expected, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--correct", action="store_true", help="Use the simulation gateway's excess correction endpoint")
+    parser.add_argument("--correct", action="store_true", help="Submit only confirmed excess corrections on the selected gateway")
+    parser.add_argument("--real-policy", action="store_true", help="Use only the real Policy strategy on 8003")
     parser.add_argument("--no-mail", action="store_true", help="Only prepare the next session before open")
     parser.add_argument("--capture-today", action="store_true", help="Refresh today's authorized pairs after close")
     parser.add_argument("--verify-zero-fill", type=Path, metavar="RECEIPT", help="Validate a stored receipt without any gateway call")
@@ -230,7 +243,7 @@ def main():
     parser.add_argument("--expected-original", nargs=3, action="append", metavar=("STRATEGY","CODE","INTENT"))
     args = parser.parse_args()
     if args.verify_zero_fill is not None:
-        if (args.correct or args.capture_today or not re.fullmatch(r"[0-9]{8}", args.original_session or "")
+        if (args.real_policy or args.correct or args.capture_today or not re.fullmatch(r"[0-9]{8}", args.original_session or "")
                 or not args.expected_original):
             parser.error("Receipt validation requires its original session and specific intents")
         try:
@@ -246,18 +259,25 @@ def main():
         parser.error("Cannot correct and capture in the same run")
     opener = build_opener(ProxyHandler({}))
 
+    base_url = "http://127.0.0.1:8003" if args.real_policy else "http://127.0.0.1:8001"
+
     def call(method, path, token=None):
         headers = {"X-Strategy-Token": token} if token else {}
-        req = Request("http://127.0.0.1:8001" + path, method=method, headers=headers)
+        req = Request(base_url + path, method=method, headers=headers)
         with opener.open(req, timeout=12) as response:
             return json.load(response)
 
     try:
         now = datetime.now(ZoneInfo("Asia/Shanghai"))
-        common = (ROOT/"data/shared_account.sqlite3", ROOT/"runtime/service/backend.env",
-                  ROOT/"runtime/alert/simulation_replacement_rollover", call)
-        result = (capture_closed_session(now, *common) if args.capture_today else
-                  check(now.date(), *common, send_mail, correct=args.correct, notify=not args.no_mail))
+        if args.real_policy:
+            common = (ROOT/"data/real_rw/shared_account.sqlite3", ROOT/"data/real_rw/policy-token.txt",
+                      ROOT/"runtime/alert/real_policy_replacement_rollover", call)
+        else:
+            common = (ROOT/"data/shared_account.sqlite3", ROOT/"runtime/service/backend.env",
+                      ROOT/"runtime/alert/simulation_replacement_rollover", call)
+        result = (capture_closed_session(now, *common, real_policy=args.real_policy) if args.capture_today else
+                  check(now.date(), *common, send_mail, correct=args.correct, notify=not args.no_mail,
+                        real_policy=args.real_policy))
     except Exception as exc:
         print(json.dumps({"status":"REVIEW_REQUIRED","error":type(exc).__name__}))
         raise SystemExit(1) from None

@@ -96,6 +96,17 @@ class Settings:
                 and self.SHARED_ACCOUNT_MODE == "enforced"
                 and self.SHARED_ACCOUNT_ORDER_WRITES_ENABLED and self.TRADING_ENABLED)
 
+    @property
+    def real_policy_order_replacement_enabled(self) -> bool:
+        return (self.PORT == 8003 and self.QMT_ROLE == "full"
+                and self.REAL_POLICY_ORDER_REPLACEMENT_ENABLED
+                and self.SHARED_ACCOUNT_MODE == "enforced"
+                and self.SHARED_ACCOUNT_ORDER_WRITES_ENABLED and self.TRADING_ENABLED)
+
+    def order_replacement_enabled_for(self, strategy_id: str) -> bool:
+        return (self.simulation_order_replacement_enabled
+                or (strategy_id == "policy" and self.real_policy_order_replacement_enabled))
+
     def __init__(self):
         # ============ 基础配置 ============
         # XTQUANT_PATH: xtquant 接口库所在目录（包含 xtquant 子目录的父目录）
@@ -184,6 +195,9 @@ class Settings:
         )
         self.SIMULATION_ORDER_REPLACEMENT_ENABLED = (
             os.getenv("SIMULATION_ORDER_REPLACEMENT_ENABLED", "False").strip().lower() == "true"
+        )
+        self.REAL_POLICY_ORDER_REPLACEMENT_ENABLED = (
+            os.getenv("REAL_POLICY_ORDER_REPLACEMENT_ENABLED", "False").strip().lower() == "true"
         )
         # Final fees from the fixed rule in services/fees.py instead of the counter's report.
         # False: the account-wide /ws/events (every strategy's orders, no token) is refused in enforced shared mode;

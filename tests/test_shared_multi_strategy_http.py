@@ -394,6 +394,81 @@ def test_simulation_replacement_refuses_real_port_and_unfunded_second_sell(share
         assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
 
 
+@pytest.mark.parametrize("late_fill", [False, True])
+@pytest.mark.parametrize("side", [23, 24])
+def test_real_replacement_requires_policy_opt_in_and_is_idempotent(tmp_path, monkeypatch, late_fill, side):
+    tokens = {"policy": "offline-policy-strategy-token", "other": "offline-other-strategy-token"}
+    book, counter = build_shared_http(tmp_path, monkeypatch, tokens, security="601288.SH", asset_type="STOCK")
+    monkeypatch.setattr(api.settings, "PORT", 8003)
+    monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+    monkeypatch.setattr(api.settings, "REAL_POLICY_ORDER_REPLACEMENT_ENABLED", False)
+    def quote(self, security, current, *, exact_price=None, quote_snapshot=None):
+        if quote_snapshot is not None:
+            quote_snapshot.update(bid1=4, bid1_volume=2000, ask1=4, ask1_volume=2000)
+        return 440
+
+    monkeypatch.setattr(SharedOrderCoordinator, "_market_buy_ceiling", quote)
+    with gateway() as client:
+        def post(strategy, suffix, payload=None):
+            return client.post(f"/api/v1/strategy-accounts/{strategy}/orders{suffix}",
+                               headers={"X-Strategy-Token": tokens[strategy]}, json=payload)
+
+        original = post("policy", "", request("original", 300, side=side, code="601288.SH"))
+        assert original.status_code == 202
+        parent = original.json()["intent_id"]
+        suffix = f"/{parent}/simulation-replacement"
+        assert post("policy", suffix).status_code == 403
+        monkeypatch.setattr(api.settings, "REAL_POLICY_ORDER_REPLACEMENT_ENABLED", True)
+        assert post("other", suffix).status_code == 403
+        assert post("policy", f"/{parent}/cancel?allow_timeout_replacement=true").status_code == 200
+        assert post("policy", suffix).status_code == 409
+        with sqlite3.connect(book.path) as db:
+            db.execute("UPDATE intents SET request_body=json_set(request_body,'$.cancel_requested_at',?) WHERE intent_id=?",
+                       (time.time() - 61, parent))
+        first = post("policy", suffix)
+        assert first.status_code == 202, first.text
+        second = post("policy", suffix)
+        assert second.status_code == 202, second.text
+        assert first.json()["intent_id"] == second.json()["intent_id"]
+        assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
+        assert len(counter.calls) == 2
+        counter.fill()
+        child = first.json()["intent_id"]
+        assert post("policy", f"/{child}/refresh").json()["state"] == "DONE"
+        if late_fill:
+            counter.orders.reverse()
+            counter.fill()
+        else:
+            counter.orders.clear()
+            counter.trades.clear()
+        day = book.intent_view(parent)["trade_day"]
+        tomorrow = (datetime.strptime(day, "%Y%m%d") + timedelta(days=1)).replace(
+            hour=10, tzinfo=ZoneInfo("Asia/Shanghai"))
+        while tomorrow.weekday() >= 5:
+            tomorrow += timedelta(days=1)
+        counter.get_trading_calendar = lambda market, start, end: [day, tomorrow.strftime("%Y%m%d")]
+        monkeypatch.setattr(api, "SharedOrderCoordinator", partial(
+            SharedOrderCoordinator, market_clock=lambda: tomorrow, fee_rule=True))
+        reconciled = client.post(f"/api/v1/strategy-accounts/policy/simulation-replacement-rollover?day={day}",
+                                 headers={"X-Strategy-Token": tokens["policy"]})
+        assert reconciled.status_code == 200, reconciled.text
+        pair = reconciled.json()["orders"][0]
+        assert pair["original_state"] == "DONE" and pair["confirmed_excess"] == (300 if late_fill else 0)
+        assert Decimal(book.intent_view(parent)["remaining_reserve"]) == 0
+        counter.orders.clear()
+        counter.trades.clear()
+        correction = f"/{parent}/simulation-excess-correction"
+        corrected = post("policy", correction)
+        assert corrected.status_code == 202, corrected.text
+        if late_fill:
+            replay = post("policy", correction)
+            assert replay.json()["intent_id"] == corrected.json()["intent_id"]
+            assert len(counter.calls) == 3 and counter.calls[-1].volume == 300
+            assert counter.calls[-1].direction.value == (24 if side == 23 else 23)
+        else:
+            assert corrected.json()["status"] == "NO_EXCESS" and len(counter.calls) == 2
+
+
 @pytest.mark.parametrize("replacement_filled", [0, 300])
 def test_zero_fill_original_expires_without_changing_replacement_fills(shared_http, monkeypatch, replacement_filled):
     book, counter = shared_http

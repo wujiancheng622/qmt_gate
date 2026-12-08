@@ -336,8 +336,8 @@ async def get_strategy_trades(strategy_id: str, x_strategy_token: str | None = H
 async def review_simulation_replacements(strategy_id: str, day: str,
                                          x_strategy_token: str | None = Header(None)):
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
-    if settings.PORT != 8001:
-        raise HTTPException(status_code=403, detail="Simulation review requires port 8001")
+    if settings.PORT != 8001 and not settings.order_replacement_enabled_for(strategy_id):
+        raise HTTPException(status_code=403, detail="Order replacement review is not enabled for this strategy")
     if not re.fullmatch(r"[0-9]{8}", day):
         raise HTTPException(status_code=422, detail="Use YYYYMMDD for the original session")
     return {"event_day": day, "orders": await _call_api(ledger.simulation_replacement_review, strategy_id, day)}
@@ -347,8 +347,8 @@ async def review_simulation_replacements(strategy_id: str, day: str,
 async def reconcile_simulation_replacements(strategy_id: str, day: str,
                                              x_strategy_token: str | None = Header(None)):
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
-    if not settings.simulation_order_replacement_enabled:
-        raise HTTPException(status_code=403, detail="Simulation replacement is not enabled")
+    if not settings.order_replacement_enabled_for(strategy_id):
+        raise HTTPException(status_code=403, detail="Order replacement is not enabled for this strategy")
     if not re.fullmatch(r"[0-9]{8}", day):
         raise HTTPException(status_code=422, detail="Use YYYYMMDD for the original session")
     coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
@@ -438,12 +438,26 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
 
 @router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/simulation-replacement", status_code=202)
 async def replace_pending_simulation_order(strategy_id: str, intent_id: str,
-                                           payload: SimulationReplacementPayload,
+                                           payload: SimulationReplacementPayload | None = None,
                                            x_strategy_token: str | None = Header(None)):
     arrived_at = time.monotonic()
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
-    if not settings.simulation_order_replacement_enabled:
-        raise HTTPException(status_code=403, detail="Simulation replacement is not enabled")
+    if not settings.order_replacement_enabled_for(strategy_id):
+        raise HTTPException(status_code=403, detail="Order replacement is not enabled for this strategy")
+    if settings.PORT == 8003:
+        prior = await _call_api(ledger.intent_view, intent_id)
+        requested_at = prior.get("cancel_requested_at")
+        if (prior["strategy_id"] != strategy_id or not prior["allow_timeout_replacement"]
+                or type(requested_at) not in (int, float)
+                or time.time() - requested_at < 60):
+            raise HTTPException(status_code=409, detail="An eligible Policy timeout cancellation must remain pending for at least 60 seconds")
+        if payload is not None:
+            raise HTTPException(status_code=422, detail="Real Policy replacement parameters are derived by the gateway")
+        coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+        return await _call_api(coordinator.replace_policy_timeout, intent_id, arrived_at=arrived_at,
+                               _executor=_SUBMIT_EXECUTOR)
+    if payload is None:
+        raise HTTPException(status_code=422, detail="A simulation replacement requires order parameters")
     original = await _call_api(ledger.intent_view, intent_id)
     if original["strategy_id"] != strategy_id:
         raise HTTPException(status_code=404, detail="No order under this strategy")
@@ -462,8 +476,8 @@ async def replace_pending_simulation_order(strategy_id: str, intent_id: str,
 async def correct_simulation_excess(strategy_id: str, intent_id: str,
                                     x_strategy_token: str | None = Header(None)):
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
-    if not settings.simulation_order_replacement_enabled:
-        raise HTTPException(status_code=403, detail="Simulation correction is not enabled")
+    if not settings.order_replacement_enabled_for(strategy_id):
+        raise HTTPException(status_code=403, detail="Order correction is not enabled for this strategy")
     coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
     return await _call_api(coordinator.correct_simulation_excess, strategy_id, intent_id,
                            _executor=_SUBMIT_EXECUTOR)
@@ -481,6 +495,7 @@ async def refresh_strategy_order(strategy_id: str, intent_id: str,
 
 @router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/cancel")
 async def cancel_strategy_order(strategy_id: str, intent_id: str,
+                                allow_timeout_replacement: bool = False,
                                 x_strategy_token: str | None = Header(None)):
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
     if (settings.SHARED_ACCOUNT_MODE != "enforced"
@@ -489,8 +504,10 @@ async def cancel_strategy_order(strategy_id: str, intent_id: str,
         raise HTTPException(status_code=403, detail="Shared-account order writes not enabled")
     if not qmt_service.connected or not qmt_service.write_ready:
         raise HTTPException(status_code=503, detail="Broker cancel path not ready")
+    if allow_timeout_replacement and not (strategy_id == "policy" and settings.real_policy_order_replacement_enabled):
+        raise HTTPException(status_code=403, detail="Real Policy timeout replacement is not enabled")
     return await _call_api(SharedOrderCoordinator(ledger, broker=qmt_service).cancel,
-                           strategy_id, intent_id)
+                           strategy_id, intent_id, allow_timeout_replacement=allow_timeout_replacement)
 
 @router.get("/assets")
 async def get_assets():

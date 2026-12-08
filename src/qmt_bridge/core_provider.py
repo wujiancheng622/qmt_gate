@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_read,
                           plan_bar_reads, merge_bar_frames, validate_bar_result)
 from .core_broker import CancelStillWorking, CoreRpcClient
+from .cancel_dispatch import eligible_timeout_cancel
 from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_call_sender
 
 SOURCE_COMMIT = "07642cd67612c81f5e4501085a66bb362066a6ea"
@@ -109,7 +110,7 @@ class _CoreClient(CoreRpcClient):
                 # The coordinator has already persisted CANCEL_PENDING and owns
                 # the symbol lock and reservations. Keep the RPC error visible
                 # without disarming unrelated orders on the simulation gateway.
-                if not self._provider._isolate_working_cancel:
+                if not (self._provider._isolate_working_cancel or eligible_timeout_cancel.get()):
                     self._provider._armed = False
                 raise
             except BaseException:

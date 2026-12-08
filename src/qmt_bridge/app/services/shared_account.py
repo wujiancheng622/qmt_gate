@@ -1375,7 +1375,7 @@ class SharedAccountLedger:
             db.execute("UPDATE fee_accounting SET booked_cents=0,final_cents=0 WHERE intent_id=?", (intent_id,))
         return {"intent_id": intent_id, "state": "DONE", "released_cents": row["remaining_reserve"]}
 
-    def cancel_requested(self, strategy: str, intent_id: str) -> list[tuple[str, str, str]]:
+    def cancel_requested(self, strategy: str, intent_id: str, *, allow_timeout_replacement=False) -> list[tuple[str, str, str]]:
         """One durable cancellation attempt owned by the requesting strategy.
 
         It is not a settlement; no cash or sellable shares are released here.
@@ -1400,6 +1400,7 @@ class SharedAccountLedger:
             body = json.loads(intent["request_body"])
             if isinstance(body, dict):
                 body["cancel_requested_at"] = time.time()
+                body["allow_timeout_replacement"] = allow_timeout_replacement
                 db.execute("UPDATE intents SET state='CANCEL_PENDING',request_body=? WHERE intent_id=?",
                            (json.dumps(body), intent_id))
             else:
@@ -3084,6 +3085,16 @@ class SharedAccountLedger:
         with self.read_only() as db:
             row=self._intent(db,intent_id)
             body = json.loads(row["request_body"])
+            allow_replacement = isinstance(body, dict) and body.get("allow_timeout_replacement") is True
+            original_price = None
+            if allow_replacement:
+                submission = body.get("submission")
+                try:
+                    economics = json.loads(submission) if isinstance(submission, str) else None
+                except json.JSONDecodeError:
+                    economics = None
+                if isinstance(economics, list) and len(economics) >= 4 and isinstance(economics[3], str):
+                    original_price = economics[3]
             fees = self._fee_accounting_source(db)
             fee = db.execute(f"SELECT * FROM {fees} WHERE intent_id=?", (intent_id,)).fetchone()
             if fee is None:
@@ -3095,6 +3106,7 @@ class SharedAccountLedger:
                 }
             return {"intent_id":row["intent_id"],"strategy_id":row["strategy_id"],
                     "request_id":row["request_id"],"security":row["security"],
+                    "original_limit_price":original_price,
                     "state":row["state"],"side":row["side"],"quantity":row["quantity"],
                     "filled":row["filled"],"remaining_reserve":amount(row["remaining_reserve"]),
                     "provisional_ack":row["provisional_ack"],
@@ -3108,6 +3120,7 @@ class SharedAccountLedger:
                     "booked_fee_cents":fee['booked_cents'],"final_fee_cents":fee['final_cents'],
                     "fee_source_id":fee['source_id'],
                     "cancel_requested_at":body.get("cancel_requested_at") if isinstance(body, dict) else None,
+                    "allow_timeout_replacement":allow_replacement,
                     **({"simulation_replaces": body["simulation_replaces"]}
                        if isinstance(body, dict) and "simulation_replaces" in body else {}),
                     "local_rejection":body.get("local_rejection") if isinstance(body, dict) else None,

@@ -46,23 +46,27 @@ def test_rollover_groups_confirmed_late_fills_in_one_email(tmp_path):
     assert all("simulation-replacement-rollover" in path for method,path in calls if method=="POST")
 
 
-def test_next_session_corrects_non_daily_strategy_and_keeps_v12_in_its_daily_planner(tmp_path):
+@pytest.mark.parametrize("real_policy", [False, True])
+def test_next_session_corrects_confirmed_excess_and_emails(tmp_path, real_policy):
     ledger=tmp_path/"sim.sqlite3"
     with sqlite3.connect(ledger) as db:
         db.execute("CREATE TABLE intents(strategy_id,day,request_id)")
         db.executemany("INSERT INTO intents VALUES(?,?,?)",
-                       [(strategy,"20261207","sim-replace:original") for strategy in ("v12","weekly")])
+                       [(strategy,"20261207","sim-replace:original")
+                        for strategy in (("policy","operator") if real_policy else ("v12","weekly"))])
     env=tmp_path/"sim.env"
-    env.write_text("""SHARED_ACCOUNT_TOKENS_JSON='{"v12":"v","weekly":"w"}'""")
+    env.write_text("w" if real_policy else """SHARED_ACCOUNT_TOKENS_JSON='{"v12":"v","weekly":"w"}'""")
     posts=[]
     def api(method,path,token=None):
         if path.endswith("/ops/overview"):
-            return {"meta":{"port":8001,"real":False}}
+            return {"meta":{"port":8003 if real_policy else 8001,"real":real_policy}}
         if path=="/health":
-            return {"simulation_order_replacement_enabled":True,"simulation_replacement_rollover_version":1}
+            return {"real_policy_order_replacement_enabled":True,"simulation_order_replacement_enabled":True,
+                    "simulation_replacement_rollover_version":1}
         if "/trading_calendar?" in path:
             return {"calendar":["20261207","20261208"]}
         if "simulation-replacement-rollover" in path:
+            assert not real_policy or "/policy/" in path
             return {"event_day":"20261207","orders":[{"original_intent_id":("a" if token=="w" else "b")*32,
                 "security":"159980.SZ","side":"SELL","late_original_filled":200,"replacement_filled":300,
                 "original_state":"DONE","replacement_state":"DONE","confirmed_excess":200}]}
@@ -74,9 +78,11 @@ def test_next_session_corrects_non_daily_strategy_and_keeps_v12_in_its_daily_pla
         return {"intent_id":"c"*32,"state":"DONE","filled":200}
 
     mails=[]
-    report=check(date(2026,12,8),ledger,env,tmp_path/"mail",api,lambda *args:mails.append(args),correct=True)
+    report=check(date(2026,12,8),ledger,env,tmp_path/"mail",api,lambda *args:mails.append(args),
+                 correct=True,real_policy=real_policy)
     assert report["status"]=="CHECKED" and report["corrections"][0]["filled"]==200
     assert len(posts)==2 and len(mails)==1 and "修正状态 DONE" in mails[0][1]
+    assert ("实盘 Policy" in mails[0][0]) is real_policy
 
 
 def test_close_capture_refreshes_pending_original_without_replacing_it(tmp_path):
