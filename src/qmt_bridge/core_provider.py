@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_read,
                           plan_bar_reads, merge_bar_frames, validate_bar_result)
-from .core_broker import CoreRpcClient
+from .core_broker import CancelStillWorking, CoreRpcClient
 from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_call_sender
 
 SOURCE_COMMIT = "07642cd67612c81f5e4501085a66bb362066a6ea"
@@ -105,6 +105,13 @@ class _CoreClient(CoreRpcClient):
                 raise
             try:
                 return super().call(method, p, account_id=account_id)
+            except CancelStillWorking:
+                # The coordinator has already persisted CANCEL_PENDING and owns
+                # the symbol lock and reservations. Keep the RPC error visible
+                # without disarming unrelated orders on the simulation gateway.
+                if not self._provider._isolate_working_cancel:
+                    self._provider._armed = False
+                raise
             except BaseException:
                 if financial:
                     self._provider._armed = False
@@ -199,7 +206,7 @@ class CoreProvider:
     """
     def __init__(self, *, sdk, sdk_version, transport, event_channel, account_id,
                  trade_day, pipe_name, secret=None, day_clock=None, read_only=False,
-                 query_limits=None, research_readonly=None):
+                 query_limits=None, research_readonly=None, isolate_working_cancel=False):
         # Compatibility alias from the short-lived research entry point:
         # it grants no different data scope, only read-only permission.
         if research_readonly is not None:
@@ -222,6 +229,7 @@ class CoreProvider:
             raise ValueError("explicit pipe name required")
         self._account_id, self._trade_day, self._pipe_name = account_id, trade_day, pipe_name
         self._read_only, self._query_limits = read_only, limits
+        self._isolate_working_cancel = isolate_working_cancel
         self._sdk, self._transport, self._channel = sdk, transport, event_channel
         self._day_clock = day_clock or _day
         self._lock = threading.RLock()
@@ -443,7 +451,7 @@ class CoreProvider:
 
 
 def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, read_only=False,
-                         query_limits=None, research_readonly=None):
+                         query_limits=None, research_readonly=None, isolate_working_cancel=False):
     """Explicit opt-in; never called by the legacy QMTService default path."""
     import bigqmt_signal_trader as package
     from bigqmt_signal_trader import xtquant_compat as sdk
@@ -457,4 +465,5 @@ def create_core_provider(*, account_id, trade_day, pipe_name, secret=None, read_
                         event_channel=PipeQuotePushChannel(connect_address=pipe_events_path(pipe_name, account_id)),
                         account_id=account_id, trade_day=trade_day,
                         pipe_name=pipe_name, secret=secret, read_only=read_only,
-                        query_limits=query_limits, research_readonly=research_readonly)
+                        query_limits=query_limits, research_readonly=research_readonly,
+                        isolate_working_cancel=isolate_working_cancel)

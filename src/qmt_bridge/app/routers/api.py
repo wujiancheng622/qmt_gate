@@ -42,7 +42,8 @@ from ...bar_queries import BarQueryError
 from ...financial_dat import FinancialQueryError, FinancialStore, FinancialUnavailable, encode_result
 from ..schemas.models import OrderRequest, OrderResponse
 from ..services import ops_activity
-from ..services.shared_account import AdmissionRejected, AccountBlocked, SharedAccountLedger
+from ..services.shared_account import (AdmissionRejected, AccountBlocked, SharedAccountLedger,
+                                       SIM_CORRECTION_PREFIX, SIM_REPLACEMENT_PREFIX)
 from ..services.shared_execution import SharedOrderCoordinator, StrategyOrder
 from ..services.qmt_handler import (
     CANCELLED_ORDER_STATUS,
@@ -232,6 +233,13 @@ class StrategyOrderPayload(BaseModel):
     reference_price: str | None = Field(None, max_length=32)
 
 
+class SimulationReplacementPayload(BaseModel):
+    volume: int = Field(..., gt=0, strict=True)
+    limit_price: str
+    fee_ceiling: str
+    reference_price: str = Field(..., max_length=32)
+
+
 class HoldingAdoptionPayload(BaseModel):
     stock_code: str = Field(..., min_length=9, max_length=20)
     quantity: int = Field(..., gt=0, strict=True)
@@ -310,6 +318,30 @@ async def get_strategy_trades(strategy_id: str, x_strategy_token: str | None = H
     return {"trades": scoped["trades"]}
 
 
+@router.get("/strategy-accounts/{strategy_id}/simulation-replacement-review")
+async def review_simulation_replacements(strategy_id: str, day: str,
+                                         x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if settings.PORT != 8001:
+        raise HTTPException(status_code=403, detail="Simulation review requires port 8001")
+    if not re.fullmatch(r"[0-9]{8}", day):
+        raise HTTPException(status_code=422, detail="Use YYYYMMDD for the original session")
+    return {"event_day": day, "orders": await _call_api(ledger.simulation_replacement_review, strategy_id, day)}
+
+
+@router.post("/strategy-accounts/{strategy_id}/simulation-replacement-rollover")
+async def reconcile_simulation_replacements(strategy_id: str, day: str,
+                                             x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if not settings.simulation_order_replacement_enabled:
+        raise HTTPException(status_code=403, detail="Simulation replacement is not enabled")
+    if not re.fullmatch(r"[0-9]{8}", day):
+        raise HTTPException(status_code=422, detail="Use YYYYMMDD for the original session")
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    orders = await _call_api(coordinator.reconcile_simulation_replacement_rollover, strategy_id, day)
+    return {"event_day": day, "orders": orders}
+
+
 @router.get("/strategy-accounts/{strategy_id}/orders/{intent_id}")
 async def get_strategy_order(strategy_id: str, intent_id: str,
                              x_strategy_token: str | None = Header(None)):
@@ -334,6 +366,8 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
                                 x_strategy_token: str | None = Header(None)):
     arrived_at = time.monotonic()
     ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if payload.request_id.startswith((SIM_REPLACEMENT_PREFIX, SIM_CORRECTION_PREFIX)):
+        raise HTTPException(status_code=422, detail="Reserved simulation internal request prefix")
     request = StrategyOrder(
         request_id=payload.request_id, stock_code=payload.stock_code,
         volume=payload.volume, direction=payload.direction,
@@ -352,6 +386,39 @@ async def create_strategy_order(strategy_id: str, payload: StrategyOrderPayload,
     # "Not ready" is refused inside submit() as a durable NOT_SUBMITTED (409), not a bare 503: a caller that
     # sees a 503 cannot tell whether the order was sent and must treat it as unknown.
     return await _call_api(coordinator.submit, strategy_id, request, arrived_at=arrived_at,
+                           _executor=_SUBMIT_EXECUTOR)
+
+
+@router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/simulation-replacement", status_code=202)
+async def replace_pending_simulation_order(strategy_id: str, intent_id: str,
+                                           payload: SimulationReplacementPayload,
+                                           x_strategy_token: str | None = Header(None)):
+    arrived_at = time.monotonic()
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if not settings.simulation_order_replacement_enabled:
+        raise HTTPException(status_code=403, detail="Simulation replacement is not enabled")
+    original = await _call_api(ledger.intent_view, intent_id)
+    if original["strategy_id"] != strategy_id:
+        raise HTTPException(status_code=404, detail="No order under this strategy")
+    request = StrategyOrder(
+        request_id=SIM_REPLACEMENT_PREFIX + intent_id,
+        stock_code=original["security"], direction=23 if original["side"] == "BUY" else 24,
+        volume=payload.volume, limit_price=payload.limit_price, fee_ceiling=payload.fee_ceiling,
+        reference_price=payload.reference_price, simulation_replaces=intent_id,
+    )
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.submit, strategy_id, request, arrived_at=arrived_at,
+                           _executor=_SUBMIT_EXECUTOR)
+
+
+@router.post("/strategy-accounts/{strategy_id}/orders/{intent_id}/simulation-excess-correction", status_code=202)
+async def correct_simulation_excess(strategy_id: str, intent_id: str,
+                                    x_strategy_token: str | None = Header(None)):
+    ledger = _authorized_ledger(strategy_id, x_strategy_token)
+    if not settings.simulation_order_replacement_enabled:
+        raise HTTPException(status_code=403, detail="Simulation correction is not enabled")
+    coordinator = SharedOrderCoordinator(ledger, broker=qmt_service)
+    return await _call_api(coordinator.correct_simulation_excess, strategy_id, intent_id,
                            _executor=_SUBMIT_EXECUTOR)
 
 

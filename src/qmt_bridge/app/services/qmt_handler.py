@@ -2204,7 +2204,9 @@ def _build_service():
 
     def factory(*, account_id, trade_day):
         return create_core_provider(account_id=account_id, trade_day=trade_day,
-                                    pipe_name=pipe_name, secret=secret, read_only=not writable)
+                                    pipe_name=pipe_name, secret=secret, read_only=not writable,
+                                    isolate_working_cancel=(writable and settings.PORT == 8001
+                                                            and settings.SHARED_ACCOUNT_MODE == "enforced"))
 
     build = QMTService.for_core_writable if writable else QMTService.for_core_readonly
     return build(provider_factory=factory, account_id=str(settings.ACCOUNT_ID))

@@ -324,8 +324,17 @@ class QMTClient:
         path, headers = self._strategy_path(strategy_id, token)
         if not isinstance(order, dict) or not order.get("request_id"):
             raise ValueError("persistent request_id required before sending")
+        endpoint, payload = path + "/orders", order
+        parent = order.get("simulation_replaces")
+        if parent is not None:
+            if (self.base_url != "http://127.0.0.1:8001/api/v1"
+                    or not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{32}", parent)
+                    or order["request_id"] != f"sim-replace:{parent}"):
+                raise ValueError("simulation replacement requires the original 8001 intent ID")
+            endpoint += f"/{parent}/simulation-replacement"
+            payload = {k: order[k] for k in ("volume", "limit_price", "reference_price", "fee_ceiling")}
         status, data = await self._request_json_with_retry(
-            "POST", path + "/orders", headers=headers, json=order,
+            "POST", endpoint, headers=headers, json=payload,
         )
         evidence = data.get("detail") if isinstance(data, dict) and status == 409 else data
         if (isinstance(evidence, dict)

@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from . import corporate_actions
 from .fees import fee_cents, is_bond
 from .shared_account import (OPERATOR, AdmissionRejected, AccountBlocked, SharedAccountLedger,
-                             rounded_broker_fee_cents, to_cents)
+                             SIM_CORRECTION_PREFIX, SIM_REPLACEMENT_PREFIX, rounded_broker_fee_cents, to_cents)
 from ...cancel_dispatch import CancelNotDispatched
 
 
@@ -35,6 +35,8 @@ class StrategyOrder:
     order_remark: str = ""
     send_price: str | None = None
     reference_price: str | None = None
+    simulation_replaces: str | None = None
+    simulation_corrects: str | None = None
 
 
 # One order is admitted at a time: concurrent submits invalidate each other's optimistic broker-cash observation
@@ -304,6 +306,10 @@ class SharedOrderCoordinator:
                 raise ValueError("reference_price must be a positive decimal price between 1e-8 and 1e12 (exclusive upper bound)")
             # Preserve the existing identity for callers that omit the reference.
             identity.append(format(reference.normalize(), "f"))
+        if request.simulation_replaces is not None:
+            identity.append({"simulation_replaces": request.simulation_replaces})
+        if request.simulation_corrects is not None:
+            identity.append({"simulation_corrects": request.simulation_corrects})
         return json.dumps(identity, separators=(",", ":"))
 
     @staticmethod
@@ -337,6 +343,10 @@ class SharedOrderCoordinator:
                 or type(request.volume) is not int or request.volume <= 0
                 or request.direction not in (23, 24)):
             raise ValueError("invalid shared order identity")
+        if request.request_id.startswith(SIM_REPLACEMENT_PREFIX) != (request.simulation_replaces is not None):
+            raise ValueError("invalid simulation replacement identity")
+        if request.request_id.startswith(SIM_CORRECTION_PREFIX) != (request.simulation_corrects is not None):
+            raise ValueError("invalid simulation correction identity")
         key = hashlib.sha256(f"{strategy}:{request.request_id}".encode()).hexdigest()[:16]
         remark = request.order_remark or f"SA:{key}"
         submission = self._request_identity(request, remark)
@@ -408,6 +418,21 @@ class SharedOrderCoordinator:
         if reason:
             raise AccountBlocked(reason)   # becomes a durable NOT_SUBMITTED refusal in submit()
         current = self._require_session() if self.require_market_session else self.market_clock()
+        replacement = request.simulation_replaces
+        if replacement is not None:
+            if current.time() >= civil_time(14, 55):
+                raise AccountBlocked("simulation replacement cutoff passed")
+            prior = self.refresh(strategy, replacement)
+            if (prior["state"] != "CANCEL_PENDING" or prior.get("reason") != "BROKER_ORDER_STILL_WORKING"):
+                raise AccountBlocked("original simulation cancellation is no longer verified pending")
+        if request.simulation_corrects is not None:
+            pair = self._correction_pair(strategy, request.simulation_corrects, current)
+            expected_side = 23 if pair["side"] == "SELL" else 24
+            if (request.request_id != SIM_CORRECTION_PREFIX + request.simulation_corrects
+                    or request.stock_code != pair["security"] or request.direction != expected_side
+                    or not 0 < request.volume <= (pair["confirmed_excess"] or 0)
+                    or pair.get("correction") or self._correction_symbol_used(strategy, pair["security"])):
+                raise AccountBlocked("correction no longer matches the settled excess or the symbol already traded")
         requested = self._price_cents_ceiling(request.limit_price)
         intended_send = request.limit_price if request.send_price is None else request.send_price
         send_amount = self._price_cents_ceiling(intended_send)
@@ -452,6 +477,8 @@ class SharedOrderCoordinator:
         kind = registered["asset_type"] if registered is not None else self.ledger._asset_type(request.stock_code)
         if shared and not self.ledger._can_own(strategy_view["asset_type"],kind):
             raise AccountBlocked("shared security does not match the strategy asset class")
+        if replacement is not None and (not shared or kind not in ("ETF", "STOCK") or send_amount == 0):
+            raise AccountBlocked("simulation replacement requires a shared ETF or stock limit order")
         shared_stock = shared and kind == "STOCK"
         if shared_stock:
             try:
@@ -481,7 +508,7 @@ class SharedOrderCoordinator:
             if shared:
                 if owned is None or request.volume > owned["quantity"]:
                     raise AccountBlocked("strategy owned shares insufficient")
-                if owned["symbol_busy"]:
+                if owned["symbol_busy"] and replacement is None:
                     raise AccountBlocked("SHARED_SYMBOL_BUSY: security has unfinished execution; not sent")
                 if (native is None or native["volume"] != owned["account_quantity"]
                         or type(native.get("can_use_volume")) is not int):
@@ -502,11 +529,15 @@ class SharedOrderCoordinator:
             strategy, request.request_id, request.stock_code, side, request.volume,
             limit, fees, intent_id=proposed_id, trade_day=day,
             order_remark=remark, submission=submission, broker_held=held, broker_sellable=broker_sellable,
+            simulation_replaces=replacement,
         )
         if intent != proposed_id:
             return self._replay_response(self.ledger.find_request(strategy, request.request_id, submission))
         if self.require_market_session and self._require_session().strftime("%Y%m%d") != day:
             raise AccountBlocked("trading date changed before dispatch")
+        if (replacement is not None or request.simulation_corrects is not None) and self.market_clock().astimezone(
+                ZoneInfo("Asia/Shanghai")).time() >= civil_time(14, 55):
+            raise AccountBlocked("simulation replacement or correction cutoff passed before dispatch")
         if not self.ledger.claim_dispatch(intent, quote_snapshot=quote_snapshot or None):
             return self._replay_response(self.ledger.intent_view(intent))
         try:
@@ -724,8 +755,8 @@ class SharedOrderCoordinator:
         if intent["trade_day"] != today:
             raise AccountBlocked("old trading-day order cannot cancel a possibly reused broker ID")
         if civil_time(14, 57) <= now.time() < civil_time(15, 0):
-            # Closing call auction: the counter ignores cancels until 15:00, the core waits out its settle window and
-            # then disarms every write for the rest of the day (E11, 2026-10-28). The order simply expires at the close.
+            # Closing call auction: the counter does not accept cancels.
+            # Keep the order pending until authoritative end-of-day reconciliation.
             raise AccountBlocked("cancels are refused 14:57-15:00 (closing auction); the order expires at the close")
         refreshed = self.refresh(strategy, intent_id)
         if refreshed.get("reason") == "NO_AUTHORITATIVE_ORDER":
@@ -822,3 +853,117 @@ class SharedOrderCoordinator:
             if day > today:
                 raise ValueError("future event day is not allowed")
         return self.ledger.accepted_events(strategy, day)
+
+    def reconcile_simulation_replacement_rollover(self, strategy: str, day: str) -> list[dict]:
+        """Expire prior-day zero-fill simulation orders only with same-symbol broker evidence."""
+        clock = self.market_clock().astimezone(ZoneInfo("Asia/Shanghai"))
+        today = clock.strftime("%Y%m%d")
+        if day >= today or day not in self.broker.get_trading_calendar("SH", day, day):
+            raise AccountBlocked("a verified earlier trading session is required")
+        if today not in self.broker.get_trading_calendar("SH", today, today):
+            raise AccountBlocked("broker has not verified today's trade date")
+        for pair in self.ledger.simulation_replacement_review(strategy, day):
+            ids = (pair["original_intent_id"], pair["replacement_intent_id"])
+            pending = [self.ledger.intent_view(i) for i in ids]
+            pending = [v for v in pending if v["state"] != "DONE"]
+            # Some previous-session replies are still visible after rollover.
+            # Ingest them by the original remark and date before assessing expiry.
+            for order in pending:
+                self._refresh(strategy, order["intent_id"])
+            pending = [self.ledger.intent_view(i) for i in ids]
+            pending = [v for v in pending if v["state"] != "DONE"]
+            if not pending:
+                continue
+            if any(v["filled"] or v["state"] not in ("ACTIVE", "CANCEL_PENDING") for v in pending):
+                continue
+            archive = self.scoped_events(strategy, day)
+            pending_ids = {v["intent_id"] for v in pending}
+            if any(trade.get("intent_id") in pending_ids for trade in archive["trades"]):
+                continue
+            for old in pending:
+                expected = {c["broker_order_id"]: c["quantity"] for c in old["children"]}
+                rows = [r for r in archive["orders"] if r["intent_id"] == old["intent_id"]]
+                if (not expected or len(rows) != len(expected)
+                        or {r["order_id"]: r["order_volume"] for r in rows} != expected
+                        or any(r["traded_volume"] or r["order_status"] == 56 for r in rows)):
+                    break
+            else:
+                token = self.ledger.observation_token()
+                positions = self._check_broker_identity_and_positions(reconcile=False)
+                orders = self.broker.query_orders(False)
+                trades = self.broker.query_trades()
+                if self.market_clock().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d") != today:
+                    raise AccountBlocked("broker observation crossed the session boundary")
+                self.ledger.expire_past_day_order(
+                    pending[0]["intent_id"],
+                    f"Simulation rollover from {day}: zero-fill archive, native orders, trades and sellable shares verified.",
+                    positions, today, broker_orders=orders, broker_trades=trades, expected_token=token,
+                    related_zero_fill_intent=pending[1]["intent_id"] if len(pending) == 2 else None,
+                )
+        return self.ledger.simulation_replacement_review(strategy, day)
+
+    def _correction_pair(self, strategy, original_id, current):
+        original = self.ledger.intent_view(original_id)
+        if original["strategy_id"] != strategy:
+            raise AccountBlocked("correction is outside this strategy")
+        today = current.strftime("%Y%m%d")
+        previous = original["trade_day"]
+        sessions = self.broker.get_trading_calendar("SH", previous, today)
+        if (previous >= today or today not in sessions or previous not in sessions
+                or max((d for d in sessions if d < today), default=None) != previous):
+            raise AccountBlocked("correction is for the next actual trading session only")
+        pairs = [p for p in self.ledger.simulation_replacement_review(strategy, previous)
+                 if p["original_intent_id"] == original_id]
+        if len(pairs) != 1 or pairs[0]["confirmed_excess"] is None:
+            raise AccountBlocked("both original and replacement executions must be settled")
+        replacement = self.ledger.intent_view(pairs[0]["replacement_intent_id"])
+        if not original["fees_confirmed"] or not replacement["fees_confirmed"]:
+            raise AccountBlocked("simulation correction requires confirmed costs on both orders")
+        return pairs[0]
+
+    def _correction_symbol_used(self, strategy, security):
+        orders = self.broker.query_orders(False)
+        trades = self.broker.query_trades()
+        if not isinstance(orders, list) or not isinstance(trades, list):
+            raise AccountBlocked("native order and trade observation is unavailable")
+        return any(row.get("stock_code") == security and row.get("strategy_name") in ("", None, strategy)
+                   for row in orders + trades)
+
+    def correct_simulation_excess(self, strategy: str, original_id: str) -> dict:
+        """Undo only the fill in excess of the original leg, within the now verified portfolio."""
+        current = self._require_session()
+        if current.time() >= civil_time(14, 55):
+            raise AccountBlocked("simulation correction cutoff passed")
+        pair = self._correction_pair(strategy, original_id, current)
+        if pair.get("correction"):
+            return {"status": "ALREADY_RECORDED", **pair["correction"]}
+        if not pair["confirmed_excess"]:
+            return {"status": "NO_EXCESS"}
+        security = pair["security"]
+        self._retry_observation(self._check_broker_identity_and_positions)
+        account = self.ledger.view(strategy)
+        position = next((p for p in account["positions"] if p["security"] == security), None)
+        if account["position_mode"] != "shared" or self._correction_symbol_used(strategy, security):
+            raise AccountBlocked("existing trading activity or account mode prevents stale correction")
+        # Undo an excess sale with a buy; undo an excess buy only using current owned/sellable shares.
+        buy = pair["side"] == "SELL"
+        shares = pair["confirmed_excess"]
+        held = position["quantity"] if position else 0
+        if not buy:
+            shares = min(shares, position["sellable"] if position else 0)
+        if buy or shares != held:
+            shares = shares // 100 * 100
+        if shares <= 0 or (buy and security.startswith(("688", "689")) and shares < 200):
+            return {"status": "NO_EXECUTABLE_LOT"}
+        quote = {}
+        self._market_buy_ceiling(security, current, quote_snapshot=quote)
+        side = "ask1" if buy else "bid1"
+        if not quote.get(side) or not quote.get(side + "_volume"):
+            raise AccountBlocked("fresh executable counterparty quote is unavailable")
+        price = format(Decimal(str(quote[side])), "f")
+        request = StrategyOrder(
+            request_id=SIM_CORRECTION_PREFIX + original_id,
+            stock_code=security, direction=23 if buy else 24, volume=shares,
+            limit_price=price, fee_ceiling="5", reference_price=price, simulation_corrects=original_id,
+        )
+        return self.submit(strategy, request)
