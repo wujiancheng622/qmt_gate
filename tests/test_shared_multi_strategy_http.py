@@ -1,4 +1,5 @@
 """Shared ETF order lifecycles through the real HTTP routes and a fake counter."""
+import json
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,10 +13,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from test_core_provider import ORDER as CORE_ORDER, make as make_core
 from test_shared_review_fixes import ACCOUNT, Counter
 
 from qmt_bridge.app.routers import api
-from qmt_bridge.app.services.shared_account import OpeningHolding, SharedAccountLedger
+from qmt_bridge.app.services.shared_account import AccountBlocked, OpeningHolding, SharedAccountLedger
 from qmt_bridge.app.services.shared_execution import SharedOrderCoordinator
 
 ETF = "510300.SH"
@@ -249,6 +251,239 @@ def test_shared_partial_sell_cancel_waits_for_counter_and_keeps_costs_separate(s
             assert row["sellable"] == 0 and row["symbol_busy"] is False
 
 
+@pytest.mark.parametrize("side", [23, 24])
+def test_sim_core_working_cancel_keeps_only_its_symbol_and_reservations(
+        shared_http, monkeypatch, side):
+    book, counter = shared_http
+    provider, wire, _ = make_core(isolate_working_cancel=True)
+    read = wire._read_with_watchdog
+
+    def cancel_reply(handle, timeout):
+        reply = json.loads(read(handle, timeout))
+        if reply["method"] == "cancel_order":
+            oid = wire.request["params"]["order_sysid"]
+            reply["data"] = {"success": False, "message":
+                             f"cancel was not confirmed after 313 lookup(s): order {oid} is still status 50"}
+        return json.dumps(reply).encode()
+
+    def cancel(order_id):
+        return provider.trader.client.call(
+            "cancel_order_stock_sysid", {"market": "", "order_sysid": order_id}
+        )
+
+    submit_native = counter.submit_order
+
+    def submit_through_core(req):
+        provider.trader.client.call("order_stock", dict(
+            CORE_ORDER, stock_code=req.stock_code, order_volume=req.volume,
+            order_type=req.direction.value, price=req.price, order_remark=req.order_remark,
+        ))
+        return submit_native(req)
+
+    wire._read_with_watchdog = cancel_reply
+    monkeypatch.setattr(counter, "cancel_order", cancel)
+    monkeypatch.setattr(counter, "submit_order", submit_through_core)
+    provider.start(object())
+    provider.arm_writes()
+    try:
+        with gateway() as client:
+            first = submit(client, "v12", request("original", 100, side=side))["intent_id"]
+            if side == 24:
+                counter.partial_sale(40)
+                assert refresh(client, "v12", first)["filled"] == 40
+            before = call(client, "v12")
+            cancel_path = f"/orders/{first}/cancel"
+            result = call(client, "v12", cancel_path, method="POST")
+            assert result["status"] == "CANCEL_PENDING" and result["confirmed"] is False
+            call(client, "v12", cancel_path, method="POST", status=409)
+            assert provider._armed and book.intent_view(first)["state"] == "CANCEL_PENDING"
+            after = call(client, "v12")
+            for field in ("accounting_cash", "available_cash", "reserved_cash",
+                          "reserved_sale_fees", "unsettled_sale_proceeds"):
+                assert after[field] == before[field]
+            occupied = "reserved_cash" if side == 23 else "unsettled_sale_proceeds"
+            assert Decimal(after[occupied]) > 0
+            holding = next(row for row in after["positions"] if row["security"] == ETF)
+            assert holding["symbol_busy"] and holding["sellable"] == 0
+
+            collision = submit(client, "other", request("collision", 100, side=23), 409)
+            assert collision["detail"]["reason"].startswith("SHARED_SYMBOL_BUSY")
+            other_buy = submit(client, "other", request("independent", 100, side=23, code=OTHER_ETF))
+            counter.fill()
+            assert refresh(client, "other", other_buy["intent_id"])["state"] == "DONE"
+            assert book.intent_view(first)["state"] == "CANCEL_PENDING"
+
+            # A delta on a different, fully settled security still blocks the
+            # entire account, including a third symbol with no own conflict.
+            third = "159915.SZ"
+            book.register_shared_security(third, 0, "test account-wide reconciliation")
+            counter.pos[OTHER_ETF] += 100
+            denial = submit(client, "other", request("global-block", 100, side=23, code=third), 409)
+            assert "broker/strategy owned shares differ" in denial["detail"]["reason"]
+            assert book.view("other")["blocked"] is True
+            assert sum(x["method"] == "cancel_order" for x in wire.calls) == 1
+            assert sum(x["method"] == "submit_order" for x in wire.calls) == 2
+    finally:
+        provider.stop()
+
+
+@pytest.mark.parametrize("side", [23, 24])
+def test_simulation_replacement_reserves_both_and_books_both_fills(shared_http, monkeypatch, side):
+    book, counter = shared_http
+    monkeypatch.setattr(api.settings, "PORT", 8001)
+    monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+    with gateway() as client:
+        parent = submit(client, "v12", request("original", 300, side=side))["intent_id"]
+        assert call(client, "v12", f"/orders/{parent}/cancel", method="POST")["status"] == "CANCEL_PENDING"
+        path = f"/orders/{parent}/simulation-replacement"
+        body = dict(volume=300, limit_price="4.10", fee_ceiling="30", reference_price="4.12")
+        call(client, "other", path, method="POST", body=body, status=404)
+        replacement = call(client, "v12", path, method="POST", body=body, status=202)["intent_id"]
+        assert replacement != parent
+        assert call(client, "v12", path, method="POST", body=body, status=202)["intent_id"] == replacement
+        call(client, "v12", path, method="POST", body={**body, "volume": 200}, status=409)
+        assert book.intent_view(replacement)["simulation_replaces"] == parent
+        assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
+        if side == 23:
+            assert all(Decimal(book.intent_view(i)["remaining_reserve"]) > 0 for i in [parent, replacement])
+        else:
+            holding = next(r for r in book.view("v12")["positions"] if r["security"] == ETF)
+            assert holding["account_sellable"] == 400
+        assert len(counter.calls) == 2
+
+        # Both native orders can fill before either result reaches the gateway.
+        counter.fill()
+        counter.orders.reverse()
+        counter.fill()
+        assert refresh(client, "v12", parent)["reason"] == "BROKER_POSITION_PENDING"
+        assert refresh(client, "v12", replacement)["state"] == "DONE"
+        assert refresh(client, "v12", parent)["state"] == "DONE"
+        assert all(book.intent_view(i)["filled"] == 300 for i in [parent, replacement])
+        day = book.intent_view(parent)["trade_day"]
+        review = call(client, "v12", f"/simulation-replacement-review?day={day}")["orders"]
+        assert len(review) == 1
+        assert (review[0]["original_execution"], review[0]["original_filled"],
+                review[0]["replacement_filled"]) == ("FILLED", 300, 300)
+        assert review[0]["late_original_filled"] == 300
+        assert call(client, "other", f"/simulation-replacement-review?day={day}")["orders"] == []
+        holding = next(r for r in book.view("v12")["positions"] if r["security"] == ETF)
+        assert holding["quantity"] == counter.pos[ETF] == (1600 if side == 23 else 400)
+
+
+def test_simulation_replacement_refuses_real_port_and_unfunded_second_sell(shared_http, monkeypatch):
+    book, counter = shared_http
+    monkeypatch.setattr(api.settings, "PORT", 8001)
+    with gateway() as client:
+        parent = submit(client, "v12", request("original", 600))["intent_id"]
+        path = f"/orders/{parent}/simulation-replacement"
+        body = dict(volume=600, limit_price="4.00", fee_ceiling="30", reference_price="4.00")
+        monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", False)
+        call(client, "v12", path, method="POST", body=body, status=403)
+        monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+        monkeypatch.setattr(api.settings, "PORT", 8003)
+        call(client, "v12", path, method="POST", body=body, status=403)
+        day = book.intent_view(parent)["trade_day"]
+        call(client, "v12", f"/simulation-replacement-review?day={day}", status=403)
+        call(client, "v12", f"/simulation-replacement-rollover?day={day}", method="POST", status=403)
+        call(client, "v12", f"/orders/{parent}/simulation-excess-correction", method="POST", status=403)
+        monkeypatch.setattr(api.settings, "PORT", 8001)
+        call(client, "v12", f"/orders/{parent}/cancel", method="POST")
+        denied = call(client, "v12", path, method="POST", body=body, status=409)
+        assert "owned shares insufficient" in denied["detail"]["reason"]
+        assert len(counter.calls) == 1
+        assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
+
+
+@pytest.mark.parametrize("replacement_filled", [0, 300])
+def test_zero_fill_original_expires_without_changing_replacement_fills(shared_http, monkeypatch, replacement_filled):
+    book, counter = shared_http
+    monkeypatch.setattr(api.settings, "PORT", 8001)
+    monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+    with gateway() as client:
+        parent = submit(client, "v12", request("original", 300))["intent_id"]
+        call(client, "v12", f"/orders/{parent}/cancel", method="POST")
+        child = call(client, "v12", f"/orders/{parent}/simulation-replacement", method="POST", status=202,
+                     body=dict(volume=300, limit_price="4.00", fee_ceiling="30", reference_price="4.00"))["intent_id"]
+        if replacement_filled:
+            counter.fill()
+        assert refresh(client, "v12", child)["state"] == ("DONE" if replacement_filled else "ACTIVE")
+        day = book.intent_view(parent)["trade_day"]
+        tomorrow = (datetime.strptime(day, "%Y%m%d") + timedelta(days=1)).strftime("%Y%m%d")
+        if not replacement_filled:
+            evidence = "Test: zero fills in both original day archives after broker rollover."
+            with pytest.raises(AccountBlocked, match="requires reconciliation"):
+                book.expire_past_day_order(parent, evidence, counter.get_positions(), tomorrow,
+                                           broker_orders=[], broker_trades=[], expected_token=book.observation_token())
+        rollover = f"/simulation-replacement-rollover?day={day}"
+        call(client, "v12", rollover, method="POST", status=409)
+        monkeypatch.setattr(api, "SharedOrderCoordinator", partial(
+            SharedOrderCoordinator, market_clock=lambda: datetime.strptime(tomorrow, "%Y%m%d").replace(
+                hour=9, minute=20, tzinfo=ZoneInfo("Asia/Shanghai"))))
+        call(client, "v12", rollover, method="POST", status=409)  # Native orders still present.
+        assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
+        counter.orders.clear()
+        counter.trades.clear()
+        counter.pos[ETF] -= 100
+        call(client, "v12", rollover, method="POST", status=409)
+        assert book.intent_view(parent)["state"] == "CANCEL_PENDING"
+        counter.pos[ETF] += 100
+        result = call(client, "v12", rollover, method="POST")["orders"][0]
+        assert result["original_intent_id"] == parent and result["replacement_intent_id"] == child
+        assert all(book.intent_view(i)["state"] == "DONE" for i in [parent, child])
+        review = call(client, "v12", f"/simulation-replacement-review?day={day}")["orders"][0]
+        assert review["original_execution"] == "NO_FILL"
+        assert review["replacement_filled"] == replacement_filled
+        assert len(book.accepted_events("v12", day)["trades"]) == bool(replacement_filled)
+        assert book.intent_view(child)["final_fee_cents"] == (500 if replacement_filled else 0)
+        holding = next(r for r in book.view("v12")["positions"] if r["security"] == ETF)
+        assert holding["sellable"] == holding["quantity"] == 1000-replacement_filled
+
+
+def test_next_day_simulation_correction_only_reverses_confirmed_excess(shared_http, monkeypatch):
+    book, counter = shared_http
+    monkeypatch.setattr(api.settings, "PORT", 8001)
+    monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+    with gateway() as client:
+        parent = submit(client, "v12", request("original", 300))["intent_id"]
+        call(client, "v12", f"/orders/{parent}/cancel", method="POST")
+        child = call(client, "v12", f"/orders/{parent}/simulation-replacement", method="POST",
+                     status=202, body=dict(volume=200, limit_price="4.00", fee_ceiling="30",
+                                           reference_price="4.00"))["intent_id"]
+        counter.fill()
+        assert refresh(client, "v12", child)["state"] == "DONE"
+        counter.orders.reverse()
+        counter.fill()
+        day = book.intent_view(parent)["trade_day"]
+        correction = f"/orders/{parent}/simulation-excess-correction"
+        assert book.intent_view(parent)["filled"] == 0
+        call(client, "v12", correction, method="POST", status=409)
+        tomorrow = datetime.strptime(day, "%Y%m%d").replace(hour=10, tzinfo=ZoneInfo("Asia/Shanghai"))
+        while True:
+            tomorrow += timedelta(days=1)
+            if tomorrow.weekday() < 5:
+                break
+        counter.get_trading_calendar = lambda market, start, end: sorted({day, tomorrow.strftime("%Y%m%d")})
+        monkeypatch.setattr(api, "SharedOrderCoordinator", partial(
+            SharedOrderCoordinator, market_clock=lambda: tomorrow, fee_rule=True))
+        pair = call(client, "v12", f"/simulation-replacement-rollover?day={day}", method="POST")["orders"][0]
+        assert pair["original_state"] == "DONE" and pair["late_original_filled"] == 300
+        assert pair["confirmed_excess"] == 200
+        counter.orders.clear()
+        counter.trades.clear()
+
+        def quote(self, security, current, *, exact_price=None, quote_snapshot=None):
+            if quote_snapshot is not None:
+                quote_snapshot.update(ask1=4.02, ask1_volume=2000, bid1=4.01, bid1_volume=2000)
+            return 440
+
+        monkeypatch.setattr(SharedOrderCoordinator, "_market_buy_ceiling", quote)
+        result = call(client, "v12", correction, method="POST", status=202)
+        replay = call(client, "v12", correction, method="POST", status=202)
+        assert replay["status"] == "ALREADY_RECORDED" and replay["intent_id"] == result["intent_id"]
+        assert counter.calls[-1].volume == 200 and counter.calls[-1].direction.value == 23
+        assert len(counter.calls) == 3
+
+
 def test_missing_ack_keeps_same_symbol_locked_across_gateway_recreation(shared_http):
     book, counter = shared_http
     first_request = request("same-id", 100, side=23)
@@ -431,6 +666,30 @@ def test_shared_stock_orders_reconcile_through_strategy_http(stock_http):
         assert call(client, "other")["positions"][0]["quantity"] == 400
         assert call(client, "policy")["positions"][0]["quantity"] == 1000
 
+
+
+def test_stock_simulation_replacement_preserves_other_owner_and_both_fills(stock_http, monkeypatch):
+    book, counter, code = stock_http()
+    monkeypatch.setattr(api.settings, "PORT", 8001)
+    monkeypatch.setattr(api.settings, "SIMULATION_ORDER_REPLACEMENT_ENABLED", True)
+    with gateway() as client:
+        start = submit(client, "other", request("stock-opening", 500, side=23, code=code))
+        counter.fill()
+        assert refresh(client, "other", start["intent_id"])["state"] == "DONE"
+        first = submit(client, "other", request("stock-sale", 100, code=code))["intent_id"]
+        call(client, "other", f"/orders/{first}/cancel", method="POST")
+        second = call(client, "other", f"/orders/{first}/simulation-replacement", method="POST",
+                      body=dict(volume=100, limit_price="4.00", fee_ceiling="30", reference_price="4.00"),
+                      status=202)["intent_id"]
+        assert book.intent_view(first)["state"] == "CANCEL_PENDING"
+        counter.fill()
+        assert refresh(client, "other", second)["state"] == "DONE"
+        counter.orders[-2], counter.orders[-1] = counter.orders[-1], counter.orders[-2]
+        counter.fill()
+        assert refresh(client, "other", first)["state"] == "DONE"
+        assert call(client, "policy")["positions"][0]["quantity"] == 1000
+        assert call(client, "other")["positions"][0]["quantity"] == 300
+        assert counter.pos[code] == 1300
 
 
 def test_stock_factor_failure_proves_nothing_sent_and_can_retry(stock_http, monkeypatch):

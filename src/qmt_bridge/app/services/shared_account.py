@@ -31,6 +31,8 @@ from .fees import is_bond, is_fund
 
 
 OPERATOR = "operator"
+SIM_REPLACEMENT_PREFIX = "sim-replace:"
+SIM_CORRECTION_PREFIX = "sim-fix:"
 """Orders that belong to no strategy (user's decision, 2026-11-09): tests and hand-style trades sent through the
 gateway. They use cash and holdings that belong to no strategy; see reserve() and release_operator()."""
 
@@ -635,6 +637,7 @@ class SharedAccountLedger:
         broker_orders: list[dict] | None = None,
         broker_trades: list[dict] | None = None,
         expected_token: tuple | None = None,
+        related_zero_fill_intent: str | None = None,
     ) -> dict:
         """Close an order of an earlier trading day that never reached a terminal status here.
 
@@ -651,31 +654,47 @@ class SharedAccountLedger:
         with self._transaction() as db:
             self._control(db)
             intent = self._intent(db, intent_id)
-            if intent["state"] == "DONE" or intent["filled"]:
-                raise AccountBlocked("only an unfinished order without fills can expire")
-            if db.execute("SELECT 1 FROM fills WHERE intent_id=?", (intent_id,)).fetchone():
-                raise AccountBlocked("order has fills")
-            children = db.execute("SELECT * FROM children WHERE intent_id=?", (intent_id,)).fetchall()
-            if not children or any(c["trade_day"] >= today or c["reported_filled"] for c in children):
-                raise AccountBlocked("only orders of an earlier trading day with nothing reported filled can expire")
+            security = intent["security"]
+            instrument = self._instrument(db, security)
+            intents = [intent]
+            if related_zero_fill_intent is not None:
+                related = self._intent(db, related_zero_fill_intent)
+                def replaces(row, parent):
+                    body = json.loads(row["request_body"])
+                    return (isinstance(body, dict) and body.get("simulation_replaces") == parent["intent_id"]
+                            and row["request_id"] == SIM_REPLACEMENT_PREFIX + parent["intent_id"])
+                if (not instrument or instrument["position_mode"] != "shared" or instrument["asset_type"] not in ("ETF", "STOCK")
+                        or any(intent[k] != related[k] for k in ("strategy_id", "security", "side", "day"))
+                        or not (replaces(intent, related) or replaces(related, intent))):
+                    raise AccountBlocked("only a verified shared replacement pair can expire together")
+                intents.append(related)
+            children = []
+            for row in intents:
+                if row["state"] == "DONE" or row["filled"]:
+                    raise AccountBlocked("only an unfinished order without fills can expire")
+                if db.execute("SELECT 1 FROM fills WHERE intent_id=?", (row["intent_id"],)).fetchone():
+                    raise AccountBlocked("order has fills")
+                own_children = db.execute("SELECT * FROM children WHERE intent_id=?", (row["intent_id"],)).fetchall()
+                if not own_children or any(c["trade_day"] >= today or c["reported_filled"] for c in own_children):
+                    raise AccountBlocked("only orders of an earlier trading day with nothing reported filled can expire")
+                children.extend(own_children)
             held = self._total_quantity(db, intent["security"])
             if actual.get(intent["security"], 0) != held:
                 raise AccountBlocked("broker position differs from the ledger; the order may have traded")
-            security = intent["security"]
-            instrument = self._instrument(db, security)
             if instrument and instrument["position_mode"] == "shared":
                 if (not isinstance(broker_orders, list) or not isinstance(broker_trades, list)
                         or expected_token is None or expected_token != self._observation_token(db)):
                     raise AccountBlocked("shared expiration requires a fresh, consistent broker observation")
-                if (intent["state"] not in ("ACTIVE", "CANCEL_PENDING")
+                selected = {row["intent_id"] for row in intents}
+                unfinished = {row["intent_id"] for row in db.execute(
+                    "SELECT intent_id FROM intents WHERE security=? AND state!='DONE'", (security,))}
+                if (any(row["state"] not in ("ACTIVE", "CANCEL_PENDING") for row in intents)
                         or len({child["trade_day"] for child in children}) != 1
                         or any(child["status"] == 56 for child in children)
-                        or instrument["blocked"] or db.execute(
-                            "SELECT 1 FROM intents WHERE security=? AND intent_id!=? AND state!='DONE'",
-                            (security, intent_id),
-                        ).fetchone()):
+                        or instrument["blocked"] or unfinished != selected):
                     raise AccountBlocked("shared order identity or security state requires reconciliation")
-                if any(row.get("order_remark") == intent["order_remark"] or row.get("stock_code") == security
+                remarks = {row["order_remark"] for row in intents}
+                if any(row.get("order_remark") in remarks or row.get("stock_code") == security
                        for row in broker_orders + broker_trades):
                     raise AccountBlocked("native order or trade still exists for the shared security")
                 position = [row for row in broker_positions if row.get("stock_code") == security]
@@ -685,14 +704,19 @@ class SharedAccountLedger:
                             or type(position[0].get("can_use_volume")) is not int
                             or position[0]["can_use_volume"] != held):
                         raise AccountBlocked("shared broker position is still frozen or unverified")
-                if intent["side"] == "SELL" and instrument["sellable"] + intent["quantity"] > held:
+                if intent["side"] == "SELL" and instrument["sellable"] + sum(r["quantity"] for r in intents) > held:
                     raise AccountBlocked("shared expiration would over-release sellable shares")
-            db.execute("UPDATE children SET status=54 WHERE intent_id=? AND status NOT IN (53,54,56,57)", (intent_id,))
-            db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
-                       ("expire:" + intent_id, intent["strategy_id"], intent["strategy_id"], 0, evidence.strip(), time.time()))
-            reserve = intent["remaining_reserve"]
-            self._settle_fee(db, intent_id, 0)
-            return {"intent_id": intent_id, "security": intent["security"], "released_reserve_cents": reserve}
+            for row in intents:
+                iid = row["intent_id"]
+                db.execute("UPDATE children SET status=54 WHERE intent_id=? AND status NOT IN (53,54,56,57)", (iid,))
+                db.execute("INSERT INTO transfers VALUES(?,?,?,?,?,?)",
+                           ("expire:" + iid, row["strategy_id"], row["strategy_id"], 0, evidence.strip(), time.time()))
+                self._settle_fee(db, iid, 0)
+            result = {"intent_id": intent_id, "security": security,
+                      "released_reserve_cents": sum(row["remaining_reserve"] for row in intents)}
+            if related_zero_fill_intent is not None:
+                result["related_intent_id"] = related_zero_fill_intent
+            return result
 
     def reassign_security(self, security: str, owner: str, reason: str) -> bool:
         """Move an emptied security to another strategy of the same asset class (e.g. test leftovers to etf_r5).
@@ -1109,6 +1133,21 @@ class SharedAccountLedger:
                         json.dumps({"reason":reason,"day":today,"positions":baseline},ensure_ascii=False),time.time()))
             return {"strategy_id":strategy,"position_mode":"shared","changed":True,"positions":baseline}
 
+    def _simulation_replacement_remaining(self, db, parent_id, strategy, security, side, trade_day):
+        parent = self._intent(db, parent_id)
+        if (parent["strategy_id"] != strategy or parent["security"] != security
+                or parent["side"] != side or parent["day"] != trade_day
+                or parent["state"] != "CANCEL_PENDING"
+                or parent["request_id"].startswith(SIM_REPLACEMENT_PREFIX)
+                or not parent["send_done"] or not parent["child_set_verified"]):
+            raise AccountBlocked("a same-day, verified pending cancellation is required")
+        children = db.execute("SELECT * FROM children WHERE intent_id=?", (parent_id,)).fetchall()
+        if (len(children) != 1 or children[0]["status"] not in (50, 51, 52, 55)
+                or children[0]["quantity"] != parent["quantity"]
+                or children[0]["reported_filled"] != parent["filled"]):
+            raise AccountBlocked("original broker order or fill count no longer supports replacement")
+        return parent["quantity"] - parent["filled"]
+
     def reserve(
         self, strategy: str, request_id: str, security: str, side: str,
         quantity: int, price_cap_cents: int, fee_cap_cents: int,
@@ -1117,6 +1156,7 @@ class SharedAccountLedger:
         submission: str | None = None,
         broker_held: int | None = None,
         broker_sellable: int | None = None,
+        simulation_replaces: str | None = None,
     ) -> str:
         """Atomic admission and reservation; repeated request never resubmits.
 
@@ -1139,6 +1179,11 @@ class SharedAccountLedger:
         remark = order_remark or f"SA:{key}"
         funding = [security, side, quantity, price_cap_cents, fee_cap_cents, trade_day, remark]
         body = json.dumps({"funding": funding, "submission": submission}) if submission is not None else json.dumps(funding)
+        if simulation_replaces is not None:
+            if request_id != SIM_REPLACEMENT_PREFIX + simulation_replaces or submission is None:
+                raise ValueError("replacement request ID must identify the original intent")
+            body = json.dumps({"funding": funding, "submission": submission,
+                               "simulation_replaces": simulation_replaces})
         with self._transaction() as db:
             existing = db.execute("SELECT intent_id,request_body FROM intents WHERE strategy_id=? AND request_id=?",
                                   (strategy, request_id)).fetchone()
@@ -1160,12 +1205,25 @@ class SharedAccountLedger:
                 raise AccountBlocked("strategy retired")
             position = self._instrument(db, security)
             shared = bool(acct and acct["position_mode"] == "shared")
+            original_remaining = 0
+            if simulation_replaces is not None:
+                if not shared or not position or position["asset_type"] not in ("ETF", "STOCK"):
+                    raise AccountBlocked("simulation replacement requires a shared ETF or stock")
+                original_remaining = self._simulation_replacement_remaining(
+                    db, simulation_replaces, strategy, security, side, trade_day)
+                if quantity > original_remaining:
+                    raise AccountBlocked("replacement exceeds the unfilled original quantity")
+                details = json.loads(body)
+                details["original_filled_at_replacement"] = (
+                    self._intent(db, simulation_replaces)["quantity"] - original_remaining
+                )
+                body = json.dumps(details)
             if position and acct and position["position_mode"] != acct["position_mode"]:
                 raise AccountBlocked("POSITION_MODE_CONFLICT: strategy and security modes differ")
             if shared:
                 if position is None:
                     raise AccountBlocked("SHARED_SECURITY_NOT_REGISTERED: register the security before submitting")
-                if self._security_execution_pending(db,security):
+                if simulation_replaces is None and self._security_execution_pending(db,security):
                     raise AccountBlocked("SHARED_SYMBOL_BUSY: security has unfinished execution; not sent")
                 if position["asset_type"] == "STOCK" and self._shared_stock_action_pending(db, security):
                     raise AccountBlocked("shared stock corporate action requires reconciliation before trading")
@@ -1191,8 +1249,9 @@ class SharedAccountLedger:
             # license to re-send the same security under another request ID.
             pending_orders = db.execute("SELECT * FROM intents WHERE security=? AND state!='DONE' "
                                         "AND state!='SELL_SETTLEMENT_PENDING'", (security,)).fetchall()
-            if any(not (side == 'SELL' and row['strategy_id'] == strategy
-                        and self._closed_buy_execution(db, row)) for row in pending_orders):
+            if any(row["intent_id"] != simulation_replaces
+                   and not (simulation_replaces is None and side == 'SELL' and row['strategy_id'] == strategy
+                            and self._closed_buy_execution(db, row)) for row in pending_orders):
                 raise AccountBlocked("another unsettled intent owns this security")
             reserve = 0
             if side == "BUY":
@@ -1225,7 +1284,7 @@ class SharedAccountLedger:
                     raise AccountBlocked("strategy or global broker cash insufficient")
                 db.execute("UPDATE control SET headroom=headroom-? WHERE id=1", (reserve,))
             else:
-                if quantity > position["quantity"]:
+                if quantity + original_remaining > position["quantity"]:
                     raise AccountBlocked("strategy owned shares insufficient" if shared else "strategy sellable shares insufficient")
                 if quantity > position["sellable"]:
                     raise AccountBlocked("SHARED_SELLABLE_INSUFFICIENT: shared sellable allowance insufficient"
@@ -1269,8 +1328,14 @@ class SharedAccountLedger:
                 if cash < held + self._unsettled_sale_proceeds(db, intent['strategy_id']) + self._sale_fee_reserve(db, intent['strategy_id']) + self._buy_fee_reserve(db, intent['strategy_id']):
                     raise AccountBlocked('strategy cash no longer backs prepared orders and fee budgets')
             body = intent["request_body"]
+            request = json.loads(body)
+            duplicate_of = request.get("simulation_replaces") if isinstance(request, dict) else None
+            if duplicate_of is not None:
+                remaining = self._simulation_replacement_remaining(
+                    db, duplicate_of, intent["strategy_id"], intent["security"], intent["side"], intent["day"])
+                if intent["quantity"] > remaining:
+                    raise AccountBlocked("original order changed before replacement dispatch")
             if quote_snapshot is not None:
-                request = json.loads(body)
                 request["pretrade_quote"] = {**quote_snapshot, "dispatch_time": time.time()}
                 body = json.dumps(request, allow_nan=False)
             return db.execute("UPDATE intents SET state='DISPATCHING',request_body=? "
@@ -1332,7 +1397,13 @@ class SharedAccountLedger:
                        for row in children if row["status"] not in (53, 54, 56, 57)]
             if not working:
                 raise AccountBlocked("no confirmed working child order to cancel")
-            db.execute("UPDATE intents SET state='CANCEL_PENDING' WHERE intent_id=?", (intent_id,))
+            body = json.loads(intent["request_body"])
+            if isinstance(body, dict):
+                body["cancel_requested_at"] = time.time()
+                db.execute("UPDATE intents SET state='CANCEL_PENDING',request_body=? WHERE intent_id=?",
+                           (json.dumps(body), intent_id))
+            else:
+                db.execute("UPDATE intents SET state='CANCEL_PENDING' WHERE intent_id=?", (intent_id,))
             return working
 
     def save_provisional_ack(self, intent_id: str, broker_response_id: str) -> None:
@@ -2965,6 +3036,50 @@ class SharedAccountLedger:
                 "SELECT 1 FROM intents WHERE state NOT IN ('DONE','SELL_SETTLEMENT_PENDING') LIMIT 1"
             ).fetchone())
 
+    def simulation_replacement_review(self, strategy: str, day: str) -> list[dict]:
+        """Read recorded fills of both orders without inferring a cancel from a missing native row."""
+        with self.read_only() as db:
+            rows = db.execute(
+                "SELECT * FROM intents WHERE strategy_id=? AND day=? AND request_id LIKE ? ORDER BY created_at",
+                (strategy, day, SIM_REPLACEMENT_PREFIX + "%"),
+            ).fetchall()
+            reviews = []
+            for replacement in rows:
+                original_id = replacement["request_id"][len(SIM_REPLACEMENT_PREFIX):]
+                body = json.loads(replacement["request_body"])
+                if body.get("local_rejection"):
+                    continue
+                if body.get("simulation_replaces") != original_id:
+                    raise AccountBlocked("replacement archive is missing its original identity")
+                original = self._intent(db, original_id)
+                if any(original[k] != replacement[k] for k in ("strategy_id", "day", "security", "side")):
+                    raise AccountBlocked("replacement archive identity does not match the original")
+                original_state = original["state"]
+                initial_fill = body.get("original_filled_at_replacement")
+                if initial_fill is not None and not 0 <= initial_fill <= original["filled"]:
+                    raise AccountBlocked("replacement archive has inconsistent original fill totals")
+                reviews.append({
+                    "original_intent_id": original_id, "replacement_intent_id": replacement["intent_id"],
+                    "security": original["security"], "side": original["side"],
+                    "original_quantity": original["quantity"],
+                    "original_filled": original["filled"], "replacement_filled": replacement["filled"],
+                    "late_original_filled": None if initial_fill is None else original["filled"] - initial_fill,
+                    "confirmed_excess": (max(0, original["filled"] + replacement["filled"] - original["quantity"])
+                                         if original_state == replacement["state"] == "DONE" else None),
+                    "original_state": original_state, "replacement_state": replacement["state"],
+                    "original_execution": ("FILLED" if original["filled"] else
+                                           "NO_FILL" if original_state == "DONE" else "UNRESOLVED"),
+                })
+                correction = db.execute(
+                    "SELECT intent_id,state,filled,quantity,day,request_body FROM intents WHERE strategy_id=? AND request_id=?",
+                    (strategy, SIM_CORRECTION_PREFIX + original_id),
+                ).fetchone()
+                if correction:
+                    status = dict(correction)
+                    status["local_rejection"] = json.loads(status.pop("request_body")).get("local_rejection")
+                    reviews[-1]["correction"] = status
+            return reviews
+
     def intent_view(self, intent_id: str) -> dict:
         with self.read_only() as db:
             row=self._intent(db,intent_id)
@@ -2992,5 +3107,8 @@ class SharedAccountLedger:
                                   'LEGACY_BOOKED_UNKNOWN' if fee['booked_cents'] is None else 'UNCONFIRMED'),
                     "booked_fee_cents":fee['booked_cents'],"final_fee_cents":fee['final_cents'],
                     "fee_source_id":fee['source_id'],
+                    "cancel_requested_at":body.get("cancel_requested_at") if isinstance(body, dict) else None,
+                    **({"simulation_replaces": body["simulation_replaces"]}
+                       if isinstance(body, dict) and "simulation_replaces" in body else {}),
                     "local_rejection":body.get("local_rejection") if isinstance(body, dict) else None,
                     "children":[dict(k) for k in db.execute("SELECT trade_day,exchange,broker_order_id,quantity,status,reported_filled FROM children WHERE intent_id=? ORDER BY broker_order_id",(intent_id,))]}

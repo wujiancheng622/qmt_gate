@@ -146,6 +146,8 @@ async def health():
         **deployment_version_fields(qmt_service),
         "bridge_version_match": getattr(qmt_service, "bridge_version_match", False),
         "write_ready": getattr(qmt_service, "write_ready", False),
+        "simulation_order_replacement_enabled": settings.simulation_order_replacement_enabled,
+        "simulation_replacement_rollover_version": 1 if settings.simulation_order_replacement_enabled else None,
         "write_block_reason": getattr(qmt_service, "write_block_reason", "unknown"),
         "broker_account_status": getattr(qmt_service, "last_account_status", None),
     }

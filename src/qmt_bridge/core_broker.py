@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
+import re
 from typing import Callable
 
 from .pipe_control import PipeControlError, READ_METHODS
@@ -27,6 +28,14 @@ _UNCERTAIN_CANCEL_PREFIXES = (
     "cancel was not confirmed after",
     "cancel status lookup failed after",
 )
+_STILL_WORKING_CANCEL = re.compile(
+    r"cancel was not confirmed after [1-9][0-9]* lookup\(s\): order (\S+) is still status (\d{2})"
+)
+_NONTERMINAL_ORDER_STATUSES = frozenset({48, 49, 50, 51, 52, 55})
+
+
+class CancelStillWorking(TimeoutError):
+    """The matched core reply identifies the original order as still working."""
 
 
 def _uncertain_cancel_message(message: str) -> bool:
@@ -138,5 +147,9 @@ class CoreRpcClient:
             # deadline. It has not proved native rejection. Returning this
             # dict would let the .65 SDK collapse it into -1, causing the
             # coordinator to misclassify an uncertain cancel as rejected.
-            raise TimeoutError("cancel outcome remains unconfirmed; reconcile without retry")
+            message = restored["message"].strip()
+            observed = _STILL_WORKING_CANCEL.fullmatch(message)
+            error = (CancelStillWorking if observed and observed[1] == identity
+                     and int(observed[2]) in _NONTERMINAL_ORDER_STATUSES else TimeoutError)
+            raise error("cancel outcome remains unconfirmed; reconcile without retry")
         return restored
