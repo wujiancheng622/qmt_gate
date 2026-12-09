@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import threading
+import time
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -16,7 +17,10 @@ from .bar_queries import (BarReadLimits, validate_bar_read, validate_core_bar_re
                           plan_bar_reads, merge_bar_frames, validate_bar_result)
 from .core_broker import CancelStillWorking, CoreRpcClient
 from .cancel_dispatch import eligible_timeout_cancel
-from .pipe_control import PipeControl, PipeControlError, READ_METHODS, single_call_sender
+from .pipe_control import (
+    EXTENDED_READ_METHODS, READ_METHODS, ExtendedReadTimeout, ExtendedReadUnavailable,
+    PipeControl, PipeControlError, single_call_sender,
+)
 
 SOURCE_COMMIT = "07642cd67612c81f5e4501085a66bb362066a6ea"
 SDK_VERSION = "0.3.71"
@@ -119,6 +123,55 @@ class _CoreClient(CoreRpcClient):
                 raise
 
 
+    def call_extended(self, method, params, deadline_mono, *, account_id=None):
+        if type(method) is not str or method not in EXTENDED_READ_METHODS:
+            raise PipeControlError("unsupported extended read method")
+        if self._control.account_id != self.account_id or account_id not in (None, self.account_id):
+            raise PipeControlError("immutable controller account mismatch")
+        provider = self._provider
+        now = time.monotonic()
+        deadline = min(deadline_mono, now + self._control.timeout_seconds)
+        with provider._extended_state_lock:
+            if provider._extended_probe or now < provider._extended_retry_at:
+                raise ExtendedReadUnavailable()
+            probe = provider._extended_retry_at != 0
+            if probe:
+                provider._extended_probe = True
+        acquired = False
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not provider._lock.acquire(timeout=remaining):
+                raise ExtendedReadTimeout()
+            acquired = True
+            if time.monotonic() >= deadline:
+                raise ExtendedReadTimeout()
+            if provider._closed or not provider._started:
+                raise ExtendedReadUnavailable()
+            with provider._extended_state_lock:
+                if not probe and (provider._extended_probe or provider._extended_retry_at):
+                    raise ExtendedReadUnavailable()
+            try:
+                response = self._control.exchange_extended(
+                    method, params, deadline, provider._extended_pipe.send)
+            except (ExtendedReadTimeout, ExtendedReadUnavailable) as exc:
+                if exc.dispatched or probe and isinstance(exc, ExtendedReadUnavailable):
+                    with provider._extended_state_lock:
+                        provider._extended_retry_at = time.monotonic() + 2
+                raise
+            except Exception:
+                provider._extended_pipe.close()
+                raise
+            with provider._extended_state_lock:
+                provider._extended_retry_at = 0
+            return self._restore(self._control.read_result(method, response))
+        finally:
+            if probe:
+                with provider._extended_state_lock:
+                    provider._extended_probe = False
+            if acquired:
+                provider._lock.release()
+
+
 class _CoreMarketData:
     """General market bars without SDK heal/download fallback.
 
@@ -126,8 +179,8 @@ class _CoreMarketData:
     fetch. Native bar subscriptions are owned by the running QMT strategy;
     closing this provider only closes its RPC and execution-event resources.
     """
-    def __init__(self, data, provider):
-        self._data, self._provider = data, provider
+    def __init__(self, data, provider, client=None):
+        self._data, self._provider, self._client = data, provider, client
 
     def get_market_data_ex(self, **kwargs):
         kwargs = self._provider.validate_bar_request(kwargs)
@@ -192,6 +245,16 @@ class _CoreMarketData:
     def get_sector_list(self, allow_fallback=False):
         return list(self.KNOWN_SECTORS)
 
+    def call_readonly_rpc(self, method, params=None, *, deadline_mono=None):
+        if type(method) is not str or method not in EXTENDED_READ_METHODS:
+            raise PipeControlError("unsupported extended read method")
+        client = self._client
+        if client is None:
+            raise ExtendedReadUnavailable()
+        if deadline_mono is None:
+            deadline_mono = time.monotonic() + client._control.timeout_seconds
+        return client.call_extended(method, params, deadline_mono)
+
 
 class CoreProvider:
     """Own one RPC transport and one explicit execution-event subscription.
@@ -234,6 +297,12 @@ class CoreProvider:
         self._sdk, self._transport, self._channel = sdk, transport, event_channel
         self._day_clock = day_clock or _day
         self._lock = threading.RLock()
+        self._extended_state_lock = threading.Lock()
+        self._extended_retry_at = 0
+        self._extended_probe = False
+        from .extended_pipe import ExtendedPipeClient
+
+        self._extended_pipe = ExtendedPipeClient(getattr(transport, "path", None))
         self._control = PipeControl(single_call_sender(transport), secret, account_id,
                                     financial_timeout_seconds=FINANCIAL_RPC_TIMEOUT_SECONDS)
         self._has_key = secret is not None
@@ -250,7 +319,8 @@ class CoreProvider:
         self.account = sdk.StockAccount(account_id, "STOCK")
         # Same account id, HK Connect sub-accounts: position reads only (the core refuses them for anything else).
         self.hk_accounts = tuple((kind, sdk.StockAccount(account_id, kind)) for kind in ("HUGANGTONG", "SHENGANGTONG"))
-        self.xtdata = _CoreMarketData(sdk.BigQmtXtData(_CoreClient(self, readonly=True)), self)
+        readonly_client = _CoreClient(self, readonly=True)
+        self.xtdata = _CoreMarketData(sdk.BigQmtXtData(readonly_client), self, client=readonly_client)
 
     @property
     def account_id(self):
@@ -442,6 +512,7 @@ class CoreProvider:
             if self._cleanup_complete:
                 return
             self._closed, self._armed = True, False
+            self._extended_pipe.close()
         try:
             self._channel.stop()
             if self._channel.active_subscribers():

@@ -71,12 +71,21 @@ _MARKET_PATHS = frozenset((
     "/instrument", "/trading_calendar", "/trading_dates", "/dividends", "/data/download",
     "/financial/tables", "/financial/status", "/financial/query",
 ))
+_EXTENDED_MARKET_PATHS = frozenset((
+    "/etf/info", "/industry/stock", "/industry/members", "/sectors/tree",
+    "/index/weight", "/turnover_rate", "/holders/count", "/holders/top10",
+    "/options/chain", "/options/detail", "/options/bsm", "/futures/main",
+    "/quote/extended", "/history/st", "/history/index_weight",
+    "/history/contracts", "/history/sector_stocks", "/ipo",
+))
 if settings.QMT_ROLE == "market":
     market_router = APIRouter()
-    market_router.routes.extend(r for r in api.router.routes if getattr(r, "path", None) in _MARKET_PATHS)
+    market_router.routes.extend(r for r in api.router.routes if getattr(r, "path", None) in (_MARKET_PATHS | _EXTENDED_MARKET_PATHS))
     app.include_router(market_router, prefix="/api/v1")
 else:
-    app.include_router(api.router, prefix="/api/v1")
+    full_router = APIRouter()
+    full_router.routes.extend(r for r in api.router.routes if getattr(r, "path", None) not in _EXTENDED_MARKET_PATHS)
+    app.include_router(full_router, prefix="/api/v1")
     if settings.SHARED_ACCOUNT_MODE != "off":
         # Read-only operator page (/ops/): GET only, local only, ledger opened mode=ro.
         app.include_router(ops.router, prefix="/api/v1/ops")

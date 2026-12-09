@@ -16,7 +16,13 @@ from .pipe_auth import AUTH_PARAM, make_authorization
 FAMILY = 'qmt-gate-core-pipe-v1'
 REQUEST_ID_PARAM = '__qmt_gate_request_id__'
 SIGNED_METHODS = frozenset(('submit_order', 'cancel_order', 'control_probe', 'prepare_history'))
-READ_METHODS = frozenset((
+EXTENDED_READ_METHODS = frozenset((
+    'get_etf_info_ext', 'get_industry_info', 'get_sector_tree',
+    'get_index_weight', 'get_turnover_rate', 'get_holders',
+    'get_option_info', 'get_future_info', 'get_quote_extended',
+    'get_history_meta', 'get_ipo_info_ext',
+))
+READ_METHODS = EXTENDED_READ_METHODS | frozenset((
     'ping', 'get_deployment_info', 'probe_capabilities', 'query_account_infos',
     'query_account_status', 'get_asset', 'get_positions', 'query_orders',
     'query_trades', 'get_value_by_order_id', 'get_ticks', 'get_instrument',
@@ -30,6 +36,19 @@ READ_METHODS = frozenset((
 
 class PipeControlError(RuntimeError):
     """Protocol or capability rejection; never licenses an automatic resend."""
+
+
+class ExtendedReadTimeout(TimeoutError):
+    def __init__(self, *, dispatched=False):
+        super().__init__('QMT extended read deadline exceeded')
+        self.dispatched = dispatched
+
+
+class ExtendedReadUnavailable(ConnectionError):
+    def __init__(self, message='QMT extended read unavailable', *, dispatched=False):
+        super().__init__(message)
+        self.dispatched = dispatched
+
 
 
 def _identity(value, minimum=1, maximum=128):
@@ -209,6 +228,50 @@ class PipeControl:
         response = self.send_request(dict(schema_version=1, request_id=request_id,
                     account_id=self.account_id, method=method, params={} if params is None else params),
                     self.financial_timeout_seconds if method in ('submit_order', 'cancel_order') else self.timeout_seconds)
+        return self.read_result(method, response)
+
+    def exchange_extended(self, method, params, deadline_mono, sender):
+        if type(method) is not str or method not in EXTENDED_READ_METHODS:
+            raise PipeControlError('unsupported extended read method')
+        params = _copy_json({} if params is None else params)
+        if AUTH_PARAM in params or REQUEST_ID_PARAM in params:
+            raise PipeControlError('controller owns pipe authorization')
+        for field in ('account_id', 'accountID', 'acct_id'):
+            if field in params and params[field] != self.account_id:
+                raise PipeControlError('parameter account mismatch')
+        if params.get('account_type', 'STOCK') != 'STOCK':
+            raise PipeControlError('only the configured cash-stock account is supported')
+        rid = binascii.hexlify(os.urandom(16)).decode('ascii')
+        request = dict(schema_version=1, request_id=rid, account_id=self.account_id,
+                       method=method, params=params)
+        response = sender(request, deadline_mono)
+        if (type(response) is not dict or type(response.get('schema_version')) is not int
+                or response['schema_version'] != 1 or response.get('request_id') != rid
+                or response.get('account_id') != self.account_id or response.get('method') != method
+                or type(response.get('ok')) is not bool):
+            raise PipeControlError('pipe response identity mismatch; reconcile without retry')
+        return response
+
+    @staticmethod
+    def read_result(method, response):
         if not response['ok']:
+            error = response.get('error')
+            if method in EXTENDED_READ_METHODS and isinstance(error, str):
+                from .readonly_bsm import QmtReadInputError, QmtReadUnsupported
+
+                error_type, _, detail = error.partition(':')
+                if error_type == 'QmtReadUnsupported':
+                    raise QmtReadUnsupported('QMT read capability is not supported')
+                if error_type == 'QmtReadInputError':
+                    message = detail.strip()
+                    if message not in ('option price outside no-arbitrage bounds',
+                                       'rounded price does not identify a finite positive IV',
+                                       'is_his is unsupported for expiry-month queries'):
+                        message = 'QMT rejected the read parameters'
+                    raise QmtReadInputError(message)
+                if error_type == 'RequestExpired':
+                    raise ExtendedReadTimeout()
+                if error == 'RuntimeError: QMT could not produce a positive IV':
+                    raise PipeControlError('QMT could not produce a positive IV')
             raise PipeControlError('pipe request rejected; do not infer a safe resend')
         return response.get('data')

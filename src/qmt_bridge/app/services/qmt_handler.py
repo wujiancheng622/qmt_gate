@@ -1566,6 +1566,72 @@ class QMTService(XtQuantTraderCallback):
         xtdata = self._market_data_source("get_stock_list_in_sector")
         return xtdata.get_stock_list_in_sector(sector_name)
 
+    def call_readonly_rpc(self, method: str, params: dict | None = None, *, deadline_mono=None):
+        """调用 core 只读扩展 RPC 方法（不涉及账户或交易）。"""
+        from ...pipe_control import EXTENDED_READ_METHODS, ExtendedReadUnavailable
+
+        if type(method) is not str or method not in EXTENDED_READ_METHODS:
+            raise ValueError("unsupported extended read method")
+        if self._uses_core_readonly() and not self.connected:
+            raise ExtendedReadUnavailable()
+        xtdata = self._market_data_source("call_readonly_rpc")
+        call = getattr(xtdata, "call_readonly_rpc", None)
+        if not callable(call):
+            raise ExtendedReadUnavailable("extended reads require a core provider")
+        return call(method, params, deadline_mono=deadline_mono)
+
+    def get_etf_info_ext(self, code: str, *, deadline_mono=None):
+        return self.call_readonly_rpc("get_etf_info_ext", {"code": code}, deadline_mono=deadline_mono)
+
+    def get_industry_of_stock(self, code: str, standard: str = "SW", *, deadline_mono=None):
+        return self.call_readonly_rpc("get_industry_info", {"mode": "stock", "code": code, "standard": standard}, deadline_mono=deadline_mono)
+
+    def get_industry_members(self, industry: str, *, deadline_mono=None):
+        return self.call_readonly_rpc("get_industry_info", {"mode": "members", "industry": industry}, deadline_mono=deadline_mono)
+
+    def get_sector_tree(self, sector: str = "", *, deadline_mono=None):
+        return self.call_readonly_rpc("get_sector_tree", {"sector": sector}, deadline_mono=deadline_mono)
+
+    def get_index_weight(self, index_code: str, stock_code: str, *, deadline_mono=None):
+        return self.call_readonly_rpc("get_index_weight", {"index_code": index_code, "stock_code": stock_code}, deadline_mono=deadline_mono)
+
+    def get_turnover_rate(self, stock_list: list[str], start_time: str, end_time: str, *, deadline_mono=None):
+        return self.call_readonly_rpc(
+            "get_turnover_rate",
+            {"stock_list": list(stock_list), "start_time": start_time, "end_time": end_time},
+            deadline_mono=deadline_mono,
+        )
+
+    def get_holders(self, mode: str, stock_list: list[str], start_time: str, end_time: str, holder_type: str = "holder", *, deadline_mono=None):
+        payload = {
+            "mode": mode,
+            "stock_list": list(stock_list),
+            "start_time": start_time,
+            "end_time": end_time,
+        }
+        if mode == "top10":
+            payload["holder_type"] = holder_type
+        return self.call_readonly_rpc("get_holders", payload, deadline_mono=deadline_mono)
+
+    def get_option_info(self, mode: str, *, deadline_mono=None, **kwargs):
+        payload = {"mode": mode}
+        payload.update(kwargs)
+        return self.call_readonly_rpc("get_option_info", payload, deadline_mono=deadline_mono)
+
+    def get_future_info(self, code: str, *, deadline_mono=None):
+        return self.call_readonly_rpc("get_future_info", {"code": code}, deadline_mono=deadline_mono)
+
+    def get_quote_extended(self, code: str, *, deadline_mono=None):
+        return self.call_readonly_rpc("get_quote_extended", {"code": code}, deadline_mono=deadline_mono)
+
+    def get_history_meta(self, mode: str, *, deadline_mono=None, **kwargs):
+        payload = {"mode": mode}
+        payload.update(kwargs)
+        return self.call_readonly_rpc("get_history_meta", payload, deadline_mono=deadline_mono)
+
+    def get_ipo_info_ext(self, ipo_type: str = "", *, deadline_mono=None):
+        return self.call_readonly_rpc("get_ipo_info_ext", {"ipo_type": ipo_type}, deadline_mono=deadline_mono)
+
     def get_instrument_detail(self, stock_code: str):
         """获取证券基础信息，查不到返回 None。
 

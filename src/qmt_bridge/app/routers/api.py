@@ -862,6 +862,337 @@ async def get_dividends(stock_code: str):
     return await _call_api(qmt_service.get_divid_factors, stock_code)
 
 
+# --- 扩展只读研究接口（大 QMT innerApi 实测可用能力） ---
+
+from datetime import timedelta, timezone
+import threading
+from typing import Annotated
+
+from pydantic import BeforeValidator
+
+from ...pipe_control import ExtendedReadTimeout, ExtendedReadUnavailable, PipeControlError
+from ...readonly_bsm import QmtReadInputError, QmtReadUnsupported, validate_bsm
+
+_EXTENDED_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="extended-read")
+_EXTENDED_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _extended_deadline():
+    return time.monotonic() + min(settings.API_REQUEST_TIMEOUT, settings.QMT_OPERATION_TIMEOUT)
+
+
+async def _call_extended(deadline, fn, *args, **kwargs):
+    slots = _EXTENDED_SLOTS
+
+    def work():
+        if time.monotonic() >= deadline:
+            raise ExtendedReadTimeout()
+        result = fn(*args, deadline_mono=deadline, **kwargs)
+        if type(result) is not dict:
+            raise PipeControlError("invalid QMT extended response")
+        return result
+
+    def consume(future):
+        if not future.cancelled():
+            future.exception()
+
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, "QMT extended read capacity exhausted")
+    try:
+        worker = _EXTENDED_EXECUTOR.submit(work)
+    except Exception:
+        slots.release()
+        raise HTTPException(500, "QMT extended worker submission failed") from None
+    worker.add_done_callback(lambda _: slots.release())
+    future = asyncio.wrap_future(worker)
+    future.add_done_callback(consume)
+    try:
+        return await asyncio.wait_for(asyncio.shield(future), max(0, deadline - time.monotonic()))
+    except (asyncio.TimeoutError, ExtendedReadTimeout):
+        raise HTTPException(504, "QMT extended read deadline exceeded") from None
+    except ExtendedReadUnavailable:
+        raise HTTPException(503, "QMT extended read unavailable") from None
+    except QmtReadInputError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except QmtReadUnsupported:
+        raise HTTPException(501, "QMT read capability is not supported") from None
+    except PipeControlError as exc:
+        raise HTTPException(500, str(exc)) from None
+    except Exception:
+        raise HTTPException(500, "QMT extended read failed") from None
+
+
+def _parse_code_csv(codes: str, max_count: int) -> list[str]:
+    items = [c.strip() for c in codes.split(",")]
+    if not all(items) or len(items) > max_count:
+        raise HTTPException(status_code=422, detail=f"codes requires 1..{max_count} items")
+    return items
+
+
+def _check_yyyymmdd(name: str, value: str):
+    if not re.fullmatch(r"[0-9]{8}", value):
+        raise HTTPException(status_code=422, detail=f"{name} must be an 8-digit YYYYMMDD date")
+    try:
+        return datetime.strptime(value, "%Y%m%d").date()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{name} is not a valid calendar date") from exc
+
+
+def _check_not_future(name: str, value: str):
+    if value > datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d"):
+        raise HTTPException(status_code=422, detail=f"{name} must not be later than today")
+
+
+def _check_extension_name(name: str, value: str):
+    if any(ord(char) < 32 or char == "\x7f" for char in value):
+        raise HTTPException(status_code=422, detail=f"{name} must not contain ASCII control characters")
+
+
+def _check_history_budget(codes: list[str], start_time: str, end_time: str, *, turnover: bool = False):
+    _check_market_args(codes)
+    start = _check_yyyymmdd("start_time", start_time)
+    end = _check_yyyymmdd("end_time", end_time)
+    _check_not_future("end_time", end_time)
+    if start > end:
+        raise HTTPException(status_code=422, detail="start_time must not be later than end_time")
+    if turnover and len(codes) == 1:
+        from calendar import monthrange
+
+        year = start.year + 40
+        if end.year >= year and end > start.replace(year=year, day=min(start.day, monthrange(year, start.month)[1])):
+            raise HTTPException(status_code=422, detail="single-code turnover window must be at most 40 years")
+    elif len(codes) * ((end - start).days + 1) > 36500:
+        raise HTTPException(status_code=422, detail="query budget exceeds 36500 code-days")
+
+
+@router.get("/etf/info")
+async def get_etf_info_ext(code: str):
+    """获取 ETF 申赎清单与实时 IOPV。"""
+    deadline = _extended_deadline()
+    _check_market_args([code])
+    data = await _call_extended(deadline, qmt_service.get_etf_info_ext, code)
+    if not data or not data.get("found"):
+        raise HTTPException(status_code=404, detail=f"ETF not found: {code}")
+    return data
+
+
+@router.get("/industry/stock")
+async def get_industry_of_stock(code: str, standard: str = "SW"):
+    """按行业分类标准（默认 SW 申万）查询个股所属行业。"""
+    deadline = _extended_deadline()
+    _check_market_args([code])
+    standard = standard.strip().upper()
+    if standard not in ("SW", "CSRC"):
+        raise HTTPException(status_code=422, detail="standard must be SW or CSRC")
+    data = await _call_extended(deadline, qmt_service.get_industry_of_stock, code, standard)
+    if data.get("found") is False:
+        raise HTTPException(404, "Instrument not found")
+    return data
+
+
+@router.get("/industry/members")
+async def get_industry_members(industry: str):
+    """查询指定行业（如 SW1银行）成分股列表。"""
+    deadline = _extended_deadline()
+    _check_extension_name("industry", industry)
+    if not industry.strip():
+        raise HTTPException(status_code=422, detail="industry is required")
+    return await _call_extended(deadline, qmt_service.get_industry_members, industry.strip())
+
+
+@router.get("/sectors/tree")
+async def get_sectors_tree(sector: str = ""):
+    """查询大 QMT 完整板块目录树（空串返回 13 个一级分类）。"""
+    deadline = _extended_deadline()
+    _check_extension_name("sector", sector)
+    return await _call_extended(deadline, qmt_service.get_sector_tree, sector.strip())
+
+
+@router.get("/index/weight")
+async def get_index_weight(index_code: str, stock_code: str):
+    """查询个股在指数中的当前权重。"""
+    deadline = _extended_deadline()
+    _check_market_args([index_code, stock_code])
+    data = await _call_extended(deadline, qmt_service.get_index_weight, index_code, stock_code)
+    if data.get("found") is False:
+        raise HTTPException(404, "Instrument not found")
+    return data
+
+
+@router.get("/turnover_rate")
+async def get_turnover_rate(codes: str, start_time: str, end_time: str):
+    """查询历史日换手率序列（codes 逗号分隔，最多 50 只）。"""
+    deadline = _extended_deadline()
+    code_list = _parse_code_csv(codes, 50)
+    _check_history_budget(code_list, start_time, end_time, turnover=True)
+    return await _call_extended(deadline, qmt_service.get_turnover_rate, code_list, start_time, end_time)
+
+
+@router.get("/holders/count")
+async def get_holders_count(codes: str, start_time: str, end_time: str):
+    """查询股东户数历史序列（codes 逗号分隔，最多 20 只）。"""
+    deadline = _extended_deadline()
+    code_list = _parse_code_csv(codes, 20)
+    _check_history_budget(code_list, start_time, end_time)
+    return await _call_extended(deadline, qmt_service.get_holders, "count", code_list, start_time, end_time)
+
+
+@router.get("/holders/top10")
+async def get_holders_top10(
+    codes: str,
+    start_time: str,
+    end_time: str,
+    holder_type: Literal["holder", "flow_holder"] = "holder",
+):
+    """查询十大股东 / 十大流通股东（holder_type 仅支持 holder 或 flow_holder）。"""
+    deadline = _extended_deadline()
+    code_list = _parse_code_csv(codes, 20)
+    _check_history_budget(code_list, start_time, end_time)
+    return await _call_extended(deadline, qmt_service.get_holders, "top10", code_list, start_time, end_time, holder_type)
+
+
+@router.get("/options/chain")
+async def get_options_chain(undl_code: str, month: str = "", opt_type: str = "", is_his: bool = False):
+    """查询期权合约链（传 month=YYYYMM 按到期月查，留空查全部挂牌期权）。"""
+    deadline = _extended_deadline()
+    _check_market_args([undl_code])
+    if month and not re.fullmatch(r"[0-9]{4}(?:0[1-9]|1[0-2])", month):
+        raise HTTPException(status_code=422, detail="month must be YYYYMM with a month from 01 to 12")
+    opt_type_norm = opt_type.strip().upper()
+    if opt_type_norm not in ("", "CALL", "PUT"):
+        raise HTTPException(status_code=422, detail="opt_type must be '', CALL or PUT")
+    if is_his:
+        raise HTTPException(422, "is_his is unsupported for expiry-month queries")
+    if not month and opt_type_norm:
+        raise HTTPException(422, "month is required to filter by opt_type")
+    return await _call_extended(
+        deadline,
+        qmt_service.get_option_info,
+        "chain",
+        undl_code=undl_code,
+        month=month,
+        opt_type=opt_type_norm,
+        is_his=is_his,
+    )
+
+
+@router.get("/options/detail")
+async def get_options_detail(code: str):
+    """查询单个期权合约的 27 项详情、标的代码与隐含波动率。"""
+    deadline = _extended_deadline()
+    if not re.fullmatch(r"[0-9]{8}\.(SHO|SZO)", code):
+        raise HTTPException(status_code=422, detail="code must be an 8-digit SHO or SZO option code")
+    data = await _call_extended(deadline, qmt_service.get_option_info, "detail", code=code)
+    if not data or not data.get("detail"):
+        raise HTTPException(status_code=404, detail=f"Option not found: {code}")
+    return data
+
+
+def _parse_bsm_days(value):
+    if type(value) is int:
+        return value
+    if type(value) is str and re.fullmatch(r"[0-9]{1,5}", value):
+        return int(value)
+    raise ValueError("days must be a whole number")
+
+
+@router.get("/options/bsm")
+async def get_options_bsm(
+    mode: Literal["price", "iv"] = "price",
+    opt_type: Literal["C", "P"] = "C",
+    target_price: float = 0.0,
+    strike_price: float = 0.0,
+    risk_free: float = 0.02,
+    days: Annotated[int, BeforeValidator(_parse_bsm_days)] = 20,
+    sigma: Optional[float] = None,
+    opt_price: Optional[float] = None,
+    dividend: float = 0.0,
+):
+    """BSM 期权理论价 / 隐含波动率计算。"""
+    deadline = _extended_deadline()
+    native_mode = {"price": "bsm_price", "iv": "bsm_iv"}.get(mode)
+    params = dict(opt_type=opt_type, target_price=target_price, strike_price=strike_price,
+                  risk_free=risk_free, days=days, sigma=sigma, opt_price=opt_price, dividend=dividend)
+    try:
+        validate_bsm(native_mode, **params)
+    except QmtReadInputError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return await _call_extended(deadline, qmt_service.get_option_info, native_mode, **params)
+
+
+@router.get("/futures/main")
+async def get_futures_main(code: str):
+    """查询期货主力合约代码、合约乘数与到期日（如 IF00.IF）。"""
+    deadline = _extended_deadline()
+    if not re.fullmatch(r"[A-Za-z]{1,4}00\.(IF|SF|DF|ZF|INE|GF)", code):
+        raise HTTPException(status_code=422, detail="code must be a continuous main futures code, e.g. IF00.IF")
+    data = await _call_extended(deadline, qmt_service.get_future_info, code)
+    if not data or not data.get("found"):
+        raise HTTPException(status_code=404, detail=f"Futures main contract not available: {code}")
+    return data
+
+
+@router.get("/quote/extended")
+async def get_quote_extended(code: str):
+    """查询扩展行情与基础信息字段（内外盘、停牌、流通/总股本、昨收、上市日、市场时间、无风险利率）。"""
+    deadline = _extended_deadline()
+    _check_market_args([code])
+    data = await _call_extended(deadline, qmt_service.get_quote_extended, code)
+    if not data or not data.get("found"):
+        raise HTTPException(status_code=404, detail=f"Instrument not found: {code}")
+    return data
+
+
+@router.get("/history/sector_stocks")
+async def get_history_sector_stocks(sector_name: str, date: str):
+    """获取指定历史日期的板块成分股。"""
+    deadline = _extended_deadline()
+    _check_extension_name("sector_name", sector_name)
+    sector_name = sector_name.strip()
+    if not sector_name:
+        raise HTTPException(status_code=422, detail="sector_name is required")
+    _check_yyyymmdd("date", date)
+    _check_not_future("date", date)
+    data = await _call_extended(deadline, qmt_service.get_history_meta, "sector", sector=sector_name, date=date)
+    return {"sector": sector_name, "date": date, "stocks": data["stocks"]}
+
+
+@router.get("/history/st")
+async def get_history_st(code: str):
+    """预留通道：查询历史 ST 状态（需终端已下载过期合约/ST 数据）。"""
+    deadline = _extended_deadline()
+    _check_market_args([code])
+    return await _call_extended(deadline, qmt_service.get_history_meta, "st", code=code)
+
+
+@router.get("/history/index_weight")
+async def get_history_index_weight(index_code: str):
+    """预留通道：查询历史指数权重（需终端已下载历史权重数据）。"""
+    deadline = _extended_deadline()
+    _check_market_args([index_code])
+    return await _call_extended(deadline, qmt_service.get_history_meta, "index_weight", index_code=index_code)
+
+
+@router.get("/history/contracts")
+async def get_history_contracts(market: str = "SHO"):
+    """预留通道：查询过期合约列表（需终端已下载过期合约数据）。"""
+    deadline = _extended_deadline()
+    market = market.strip().upper()
+    if market not in ("SHO", "SZO", "IF", "SF", "DF", "ZF", "INE", "GF", "SH", "SZ"):
+        raise HTTPException(status_code=422, detail="market must be SHO, SZO, IF, SF, DF, ZF, INE, GF, SH or SZ")
+    return await _call_extended(deadline, qmt_service.get_history_meta, "contracts", market=market)
+
+
+@router.get("/ipo")
+async def get_ipo_info_ext(ipo_type: str = ""):
+    """预留通道：查询当日新股/新债申购信息（空串/STOCK/BOND）。"""
+    deadline = _extended_deadline()
+    norm = ipo_type.strip().upper()
+    if norm not in ("", "STOCK", "BOND"):
+        raise HTTPException(status_code=422, detail="ipo_type must be '', STOCK or BOND")
+    return await _call_extended(deadline, qmt_service.get_ipo_info_ext, norm)
+
+
 # --- 财务报表（QMT 本地 DAT 文件，只读） ---
 
 _financial_store: Optional[FinancialStore] = None
