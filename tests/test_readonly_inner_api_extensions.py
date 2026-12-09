@@ -652,7 +652,7 @@ def test_role_routes_and_original_api_bytes(monkeypatch):
 
     source = (ROOT / "src/qmt_bridge/app/routers/api.py").read_bytes().replace(b"\r\n", b"\n")
     baseline = subprocess.check_output(
-        ["git", "show", "HEAD:src/qmt_bridge/app/routers/api.py"], cwd=ROOT,
+        ["git", "show", "8cb0ad95d95ec5a8eb649963866e38b29a5db5a3:src/qmt_bridge/app/routers/api.py"], cwd=ROOT,
     ).replace(b"\r\n", b"\n")
     start = source.index("# --- 扩展只读".encode())
     stop = source.index("# --- 财务报表".encode(), start)

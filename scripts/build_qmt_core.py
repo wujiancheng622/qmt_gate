@@ -436,9 +436,12 @@ def _handle_get_turnover_rate(self, params):
 
 def _core_report_date(self, value):
     from datetime import date, datetime
+    from numbers import Integral
     import re
     if isinstance(value, date):
         return value.strftime('%Y-%m-%d')
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        value = str(int(value))
     if isinstance(value, str):
         if re.fullmatch(r'[0-9]{8}', value):
             return datetime.strptime(value, '%Y%m%d').date().isoformat()
