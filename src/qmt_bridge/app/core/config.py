@@ -110,7 +110,7 @@ class Settings:
     def __init__(self):
         # ============ 基础配置 ============
         # XTQUANT_PATH: xtquant 接口库所在目录（包含 xtquant 子目录的父目录）
-        # 例如: D:/src/etf/QMT-bridge/xtquant_250516
+        # 例如: D:/src/qmt_gate/xtquant_250516
         # 如果设置了，会自动加到 sys.path，使 import xtquant 能正常工作
         self.XTQUANT_PATH = os.getenv("XTQUANT_PATH", "")
         if self.XTQUANT_PATH:
